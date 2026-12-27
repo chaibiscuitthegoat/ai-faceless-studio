@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from .director import create_plan
+from .image_studio import ImageProviderNotConfigured, generate_image
 from .storage import create_project, initialize, list_projects
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
@@ -65,6 +66,24 @@ async def post_project(payload: ProjectCreate):
     name = (payload.name or brief.splitlines()[0]).strip()[:80] or "Untitled project"
     created_at = datetime.now(timezone.utc).isoformat()
     return {"project": create_project(str(uuid4()), name, brief, created_at)}
+
+
+class ImageRequest(BaseModel):
+    prompt: str = Field(min_length=5, max_length=2000)
+    size: str = Field(default="1024x1024", pattern="^(1024x1024|1024x1536|1536x1024)$")
+
+
+@app.post("/api/image/generate", tags=["image-studio"])
+async def image_generate(payload: ImageRequest):
+    try:
+        image_url, provider = await generate_image(payload.prompt.strip(), payload.size)
+        return {"image_url": image_url, "provider": provider}
+    except ImageProviderNotConfigured as exc:
+        raise HTTPException(status_code=503, detail="Image generation is not configured yet. Add IMAGE_API_BASE_URL, IMAGE_API_KEY, and IMAGE_MODEL to the API server environment.") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="The image provider could not complete the request. Check provider configuration and try again.") from exc
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=502, detail="The image provider returned an unsupported response.") from exc
 
 
 class PlanRequest(BaseModel):
