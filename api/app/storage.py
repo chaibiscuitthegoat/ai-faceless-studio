@@ -110,6 +110,18 @@ def initialize() -> None:
         """)
         db.execute("CREATE INDEX IF NOT EXISTS idx_chat_owner_updated ON chat_conversations(owner_id, updated_at DESC)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_chat_messages_conversation ON chat_messages(conversation_id, created_at)")
+        db.execute("""CREATE TABLE IF NOT EXISTS youtube_video_snapshots (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            owner_id TEXT NOT NULL,
+            video_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            published_at TEXT NOT NULL,
+            views INTEGER NOT NULL DEFAULT 0,
+            likes INTEGER NOT NULL DEFAULT 0,
+            comments INTEGER NOT NULL DEFAULT 0,
+            observed_at TEXT NOT NULL
+        )""")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_youtube_snapshots_owner_video_time ON youtube_video_snapshots(owner_id, video_id, observed_at DESC)")
         db.execute("""CREATE TABLE IF NOT EXISTS youtube_connections (
             owner_id TEXT PRIMARY KEY,
             encrypted_token TEXT NOT NULL,
