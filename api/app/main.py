@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, HttpUrl
 
 from .auth import require_user
 from .director import create_plan
+from .chat_studio import reply as chat_reply
 
 from .character_studio import create_character_profile, create_world_profile
 from .audio_studio import create_audio_plan
@@ -23,7 +24,7 @@ from .animation_studio import create_animation_plan
 from .runway_video import VideoProviderNotConfigured, create_video_task, get_video_task, video_provider_status
 from .image_studio import ImageProviderNotConfigured, generate_image
 from .media_storage import MediaStorageNotConfigured, create_download_url, delete_object, storage_status, upload_bytes
-from .storage import asset_library_stats, create_asset, create_asset_folder, create_project, delete_asset, delete_asset_folder, delete_project, get_asset, get_project, initialize, list_asset_folders, list_assets, list_projects, save_project_reference, update_asset, update_asset_folder, update_assets_bulk, update_project
+from .storage import create_chat_conversation, list_chat_conversations, get_chat_conversation, list_chat_messages, add_chat_message, update_chat_title, delete_chat_conversation, asset_library_stats, create_asset, create_asset_folder, create_project, delete_asset, delete_asset_folder, delete_project, get_asset, get_project, initialize, list_asset_folders, list_assets, list_projects, save_project_reference, update_asset, update_asset_folder, update_assets_bulk, update_project
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -62,6 +63,65 @@ async def health():
 @app.get("/api", tags=["system"])
 async def api_info():
     return {"name": "AI Faceless Studio", "message": "Project API is ready."}
+
+
+
+class ChatConversationCreate(BaseModel):
+    title: str = Field(default="New conversation", min_length=1, max_length=80)
+
+
+class ChatMessageCreate(BaseModel):
+    content: str = Field(min_length=1, max_length=12000)
+
+
+@app.get("/api/chat/conversations", tags=["chat-studio"])
+async def get_chat_conversations(user: dict = Depends(require_user)):
+    return {"conversations": list_chat_conversations(user["sub"])}
+
+
+@app.post("/api/chat/conversations", status_code=201, tags=["chat-studio"])
+async def post_chat_conversation(payload: ChatConversationCreate, user: dict = Depends(require_user)):
+    now = datetime.now(timezone.utc).isoformat()
+    conversation = create_chat_conversation(str(uuid4()), user["sub"], payload.title.strip() or "New conversation", now)
+    return {"conversation": conversation, "messages": []}
+
+
+@app.get("/api/chat/conversations/{conversation_id}", tags=["chat-studio"])
+async def get_chat_conversation_detail(conversation_id: str, user: dict = Depends(require_user)):
+    conversation = get_chat_conversation(conversation_id, user["sub"])
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    return {"conversation": conversation, "messages": list_chat_messages(conversation_id, user["sub"])}
+
+
+@app.post("/api/chat/conversations/{conversation_id}/messages", tags=["chat-studio"])
+async def post_chat_message(conversation_id: str, payload: ChatMessageCreate, user: dict = Depends(require_user)):
+    conversation = get_chat_conversation(conversation_id, user["sub"])
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    content = payload.content.strip()
+    if not content:
+        raise HTTPException(status_code=422, detail="Message cannot be empty.")
+    now = datetime.now(timezone.utc).isoformat()
+    add_chat_message(str(uuid4()), conversation_id, user["sub"], "user", content, None, now)
+    history = [{"role": item["role"], "content": item["content"]} for item in list_chat_messages(conversation_id, user["sub"], 20)]
+    try:
+        answer, provider = await chat_reply(history)
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=502, detail="The configured AI provider rejected the chat request.") from exc
+    except (httpx.HTTPError, ValueError, KeyError, IndexError) as exc:
+        raise HTTPException(status_code=502, detail="The AI provider could not complete this reply. Your message has been saved; you can retry.") from exc
+    assistant_message = add_chat_message(str(uuid4()), conversation_id, user["sub"], "assistant", answer, provider, datetime.now(timezone.utc).isoformat())
+    if conversation["title"] == "New conversation":
+        update_chat_title(conversation_id, user["sub"], content[:70])
+    return {"message": assistant_message, "provider": provider}
+
+
+@app.delete("/api/chat/conversations/{conversation_id}", tags=["chat-studio"])
+async def remove_chat_conversation(conversation_id: str, user: dict = Depends(require_user)):
+    if not delete_chat_conversation(conversation_id, user["sub"]):
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    return {"deleted": True, "conversation_id": conversation_id}
 
 
 @app.get("/api/projects", tags=["projects"])
