@@ -15,6 +15,7 @@ from .director import create_plan
 from .character_studio import create_character_profile, create_world_profile
 from .audio_studio import create_audio_plan
 from .animation_studio import create_animation_plan
+from .runway_video import VideoProviderNotConfigured, create_video_task, get_video_task, video_provider_status
 from .image_studio import ImageProviderNotConfigured, generate_image
 from .storage import create_project, get_project, initialize, list_projects, save_project_reference
 
@@ -149,6 +150,42 @@ async def storyboard_generate(payload: StoryboardRequest):
         raise HTTPException(status_code=502, detail="The configured AI provider could not create the storyboard.") from exc
     except (ValueError, KeyError, TypeError) as exc:
         raise HTTPException(status_code=502, detail="The AI provider returned an invalid storyboard plan.") from exc
+
+
+class VideoGenerateRequest(BaseModel):
+    prompt: str = Field(min_length=5, max_length=1000)
+    ratio: str = Field(default="1280:720", pattern="^(1280:720|720:1280)$")
+
+
+@app.get("/api/video/providers", tags=["video-studio"])
+async def video_providers():
+    return video_provider_status()
+
+
+@app.post("/api/video/generate", tags=["video-studio"])
+async def video_generate(payload: VideoGenerateRequest):
+    try:
+        return await create_video_task(payload.prompt, payload.ratio)
+    except VideoProviderNotConfigured as exc:
+        raise HTTPException(status_code=503, detail="Runway API is not configured. Add RUNWAYML_API_SECRET to the API server environment; ChatGPT app authorization is separate.") from exc
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=502, detail=f"Runway rejected the video request (HTTP {exc.response.status_code}). Check model access, credits, and prompt requirements.") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="Could not reach the Runway video API. Check server connectivity and try again.") from exc
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=502, detail="Runway returned an unsupported task response.") from exc
+
+
+@app.get("/api/video/tasks/{task_id}", tags=["video-studio"])
+async def video_task_status(task_id: str):
+    try:
+        return await get_video_task(task_id)
+    except VideoProviderNotConfigured as exc:
+        raise HTTPException(status_code=503, detail="Runway API is not configured.") from exc
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=502, detail=f"Could not retrieve the Runway task (HTTP {exc.response.status_code}).") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="Could not reach the Runway task service.") from exc
 
 
 class AnimationPlanRequest(BaseModel):
