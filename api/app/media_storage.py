@@ -1,0 +1,74 @@
+import os
+from functools import lru_cache
+from typing import Any
+
+import boto3
+from botocore.config import Config
+
+
+class MediaStorageNotConfigured(Exception):
+    pass
+
+
+def _settings() -> dict[str, str]:
+    return {
+        "bucket": os.getenv("S3_BUCKET", "").strip(),
+        "region": os.getenv("S3_REGION", "auto").strip() or "auto",
+        "endpoint": os.getenv("S3_ENDPOINT_URL", "").strip(),
+        "access_key": os.getenv("S3_ACCESS_KEY_ID", "").strip(),
+        "secret_key": os.getenv("S3_SECRET_ACCESS_KEY", "").strip(),
+    }
+
+
+def storage_status() -> dict[str, Any]:
+    settings = _settings()
+    configured = all((settings["bucket"], settings["access_key"], settings["secret_key"]))
+    return {
+        "configured": configured,
+        "provider": "s3-compatible",
+        "bucket_set": bool(settings["bucket"]),
+        "endpoint_set": bool(settings["endpoint"]),
+        "note": "Media objects are private. Downloads use short-lived signed URLs.",
+    }
+
+
+@lru_cache(maxsize=1)
+def _client():
+    settings = _settings()
+    if not all((settings["bucket"], settings["access_key"], settings["secret_key"])):
+        raise MediaStorageNotConfigured
+    options: dict[str, Any] = {
+        "service_name": "s3",
+        "region_name": settings["region"],
+        "aws_access_key_id": settings["access_key"],
+        "aws_secret_access_key": settings["secret_key"],
+        "config": Config(signature_version="s3v4"),
+    }
+    if settings["endpoint"]:
+        options["endpoint_url"] = settings["endpoint"]
+    return boto3.client(**options)
+
+
+def upload_bytes(key: str, body: bytes, content_type: str) -> str:
+    settings = _settings()
+    if not storage_status()["configured"]:
+        raise MediaStorageNotConfigured
+    _client().put_object(
+        Bucket=settings["bucket"],
+        Key=key,
+        Body=body,
+        ContentType=content_type,
+        ServerSideEncryption="AES256",
+    )
+    return key
+
+
+def create_download_url(key: str, expires_seconds: int = 300) -> str:
+    settings = _settings()
+    if not storage_status()["configured"]:
+        raise MediaStorageNotConfigured
+    return _client().generate_presigned_url(
+        "get_object",
+        Params={"Bucket": settings["bucket"], "Key": key},
+        ExpiresIn=expires_seconds,
+    )
