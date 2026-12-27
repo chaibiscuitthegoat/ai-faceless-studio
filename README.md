@@ -85,6 +85,17 @@ AUDIO_TTS_MODEL=your-tts-model
 
 Video Studio continues to use the authenticated Runway Developer API workflow: submit a selected animation shot, edit its prompt before submission, check task status, preview the provider output, and archive completed MP4 output to private storage. Runway output URLs remain temporary unless explicitly archived. The ChatGPT Runway app connection does not configure the website's Developer API credentials.
 
+## Creative Production Pipeline
+
+The Production Pipeline connects saved projects and media into a persistent production board.
+
+- Open **Production Pipeline**, choose a project, and create a scene/task timeline.
+- Each timeline item supports scene order, description, duration, transition, narration, progress status, and links to saved My Assets items.
+- Track overall production status and keep project-level production notes.
+- Boards are saved per project and scoped to the signed-in owner. The API rejects foreign projects and assets.
+- Endpoints: `GET /api/projects/{project_id}/production` and `PUT /api/projects/{project_id}/production`.
+- The timeline is a production tracker and export-preparation foundation, not yet a rendered nonlinear video editor or a media export/muxing engine.
+
 ## Current limitations
 
 Character and World profile builders currently produce structured planning references, not generated character or environment artwork. Media generation beyond the configured Image Studio adapter, YouTube analytics, clipping, game-engine integrations, and production deployment are not yet implemented. Supabase sign-in and owner-scoped project/asset APIs are implemented, but must be configured in the deployment environment before multi-user use.
