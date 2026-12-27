@@ -17,6 +17,7 @@ from .runway_video import create_video_task, get_video_task
 from .video_archive import download_runway_output
 from .video_render import render_video
 from .audio_provider import audio_provider_status, synthesize_speech, create_srt
+from .sfx_provider import sound_effects_provider_status, generate_sound_effect
 from .chat_studio import provider_status as chat_provider_status, reply as chat_reply
 from .storage import create_asset, get_auto_job, update_auto_job, create_project, save_production_board
 
@@ -175,7 +176,39 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
                          "cue_count": sum(len(row.get("cues", [])) for row in sound_design.get("scenes", []))},
             "owner_id": owner_id
         })
-        _progress(job_id, owner_id, "running", "rendering", 78, "Preparing narration and subtitles.", {"sound_design_asset": sound_design_asset})
+        sound_effect_tracks = []
+        sound_effect_assets = []
+        sfx_status = sound_effects_provider_status()
+        if os.getenv("AUTO_STUDIO_SFX_ENABLED", "").strip().lower() == "true" and sfx_status["configured"]:
+            _progress(job_id, owner_id, "running", "generating_sound_effects", 76, "Generating selected scene sound effects.")
+            for scene_index, scene_cues in enumerate(sound_design.get("scenes", [])):
+                cues = scene_cues.get("cues") or []
+                if not cues:
+                    continue
+                cue = cues[0]
+                description = str(cue.get("description") or "").strip()
+                if not description or description.lower().startswith("choose a subtle"):
+                    continue
+                effect_bytes, effect_info = await generate_sound_effect(description, duration_seconds=2.5)
+                effect_id = str(uuid4())
+                effect_key = f"projects/{project_id}/audio/{effect_id}.mp3"
+                await asyncio.to_thread(upload_bytes, effect_key, effect_bytes, "audio/mpeg")
+                effect_asset = create_asset({
+                    "id": effect_id, "project_id": project_id,
+                    "name": f"{title} — Scene {scene_index + 1} Sound Effect",
+                    "asset_type": "audio", "source_url": f"s3://{os.getenv('S3_BUCKET').strip()}/{effect_key}",
+                    "provider": "elevenlabs-sfx", "prompt": description, "created_at": _now(),
+                    "metadata": {"storage_key": effect_key, "content_type": "audio/mpeg",
+                                 "size_bytes": len(effect_bytes), "durable": True, "auto_job_id": job_id,
+                                 "scene_number": scene_index + 1, "timing": cue.get("timing"),
+                                 "mix_gain": 0.28, "provider_info": effect_info},
+                    "owner_id": owner_id
+                })
+                sound_effect_assets.append(effect_asset)
+                sound_effect_tracks.append({
+                    "audio": effect_bytes, "start_seconds": scene_index * 8,
+                    "gain": 0.28,
+                })
         clips = [await asyncio.to_thread(download_bytes, key) for _, key in archived]
         scene_notes = [
             {"scene_number": i, "title": str(scene.get("step") or f"Scene {i}"),
@@ -204,7 +237,7 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
         if narration_text.strip() and audio_provider_status()["configured"]:
             audio_bytes, audio_format = await synthesize_speech(narration_text[:5000], voice="alloy", response_format="mp3")
             audio_info = {"format": audio_format, "size_bytes": len(audio_bytes)}
-        final_bytes = await asyncio.to_thread(render_video, clips, ratio, audio_bytes, subtitles_srt or None)
+        final_bytes = await asyncio.to_thread(render_video, clips, ratio, audio_bytes, subtitles_srt or None, sound_effects=sound_effect_tracks)
         subtitle_asset = None
         if subtitles_srt:
             subtitle_id = str(uuid4())
@@ -233,7 +266,7 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
         _progress(job_id, owner_id, "completed", "complete", 100, "Your final MP4 is rendered and saved in My Assets.", {
             "project_id": project_id, "project_title": title,
             "asset_ids": [a["id"] for a, _ in archived], "final_asset": final_asset,
-            "subtitle_asset": subtitle_asset, "sound_design_asset": sound_design_asset, "sound_design_status": sound_design.get("status"), "audio_generated": bool(audio_info), "audio_info": audio_info,
+            "subtitle_asset": subtitle_asset, "sound_design_asset": sound_design_asset, "sound_design_status": sound_design.get("status"), "sound_effect_assets": sound_effect_assets, "sound_effects_generated": len(sound_effect_assets), "audio_generated": bool(audio_info), "audio_info": audio_info,
             "download_url": download_url, "size_bytes": len(final_bytes)
         })
     except Exception as exc:
