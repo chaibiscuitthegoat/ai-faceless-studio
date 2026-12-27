@@ -325,7 +325,13 @@ status, but execution currently uses the API process background-task facility; f
 production-grade crash recovery, multi-worker scaling, retries/cancellation, and
 long-running workloads, deploy a dedicated durable queue/worker service.
 
-Current scope: video-only scene generation, sequential provider polling, private
-archival, and hard-cut MP4 assembly. It does not yet generate narration, music,
-captions, or transitions, and does not publish to YouTube. Image-set output is
-not supported by this runner.
+Current scope: up to four video scenes, sequential provider polling, private
+archival, and hard-cut MP4 assembly. When the AI chat provider is configured,
+Auto Studio drafts an original voiceover script. When the text-to-speech provider
+is also configured, it synthesizes narration and mixes it into the final MP4.
+Auto Studio creates an editable SRT file and embeds a soft subtitle track in the
+MP4; subtitle timing is estimated from text and should be reviewed. If either
+optional provider is unavailable, the video can still complete without generated
+voice audio (and scene-description captions may be used). Background music,
+transitions, caption burn-in, waveform-aligned subtitles, durable queue recovery,
+and YouTube publishing are not included. Image-set output is not supported.
