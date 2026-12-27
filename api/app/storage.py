@@ -110,6 +110,14 @@ def initialize() -> None:
         """)
         db.execute("CREATE INDEX IF NOT EXISTS idx_chat_owner_updated ON chat_conversations(owner_id, updated_at DESC)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_chat_messages_conversation ON chat_messages(conversation_id, created_at)")
+        db.execute("""CREATE TABLE IF NOT EXISTS youtube_connections (
+            owner_id TEXT PRIMARY KEY,
+            encrypted_token TEXT NOT NULL,
+            channel_id TEXT NOT NULL,
+            channel_title TEXT NOT NULL,
+            thumbnail_url TEXT,
+            connected_at TEXT NOT NULL
+        )""")
 
 
 def create_project(project_id: str, name: str, brief: str, created_at: str, owner_id: str | None = None) -> dict[str, Any]:
