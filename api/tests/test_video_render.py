@@ -40,3 +40,41 @@ def test_renderer_accepts_video_without_optional_tracks(monkeypatch):
 
     monkeypatch.setattr(video_render.subprocess, "run", fake_run)
     assert video_render.render_video([b"clip-bytes"]) == b"rendered"
+
+
+def test_renderer_mixes_background_music_under_narration(monkeypatch):
+    calls = []
+    fake_ffmpeg = SimpleNamespace(get_ffmpeg_exe=lambda: "ffmpeg-test")
+    monkeypatch.setitem(sys.modules, "imageio_ffmpeg", fake_ffmpeg)
+
+    def fake_run(command, check, capture_output, timeout):
+        calls.append(command)
+        with open(command[-1], "wb") as output:
+            output.write(b"rendered")
+
+    monkeypatch.setattr(video_render.subprocess, "run", fake_run)
+    result = video_render.render_video(
+        [b"clip-bytes"], "1280:720", b"voice", None, b"music"
+    )
+    assert result == b"rendered"
+    command = calls[-1]
+    assert "-stream_loop" in command
+    assert "0.18" in command
+    assert "amix=inputs=2" in command
+    assert "[aout]" in command
+
+
+def test_renderer_supports_music_without_narration(monkeypatch):
+    calls = []
+    fake_ffmpeg = SimpleNamespace(get_ffmpeg_exe=lambda: "ffmpeg-test")
+    monkeypatch.setitem(sys.modules, "imageio_ffmpeg", fake_ffmpeg)
+
+    def fake_run(command, check, capture_output, timeout):
+        calls.append(command)
+        with open(command[-1], "wb") as output:
+            output.write(b"rendered")
+
+    monkeypatch.setattr(video_render.subprocess, "run", fake_run)
+    video_render.render_video([b"clip-bytes"], music=b"music")
+    assert "0.18" in calls[-1]
+    assert "-stream_loop" in calls[-1]
