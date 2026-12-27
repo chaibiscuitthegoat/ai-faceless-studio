@@ -127,3 +127,14 @@ def list_assets(project_id: str | None = None) -> list[dict[str, Any]]:
         asset["metadata"] = json.loads(asset["metadata"])
         assets.append(asset)
     return assets
+
+
+def get_asset(asset_id: str) -> dict[str, Any] | None:
+    import json
+    with connect() as db:
+        row = db.execute("SELECT * FROM assets WHERE id = ?", (asset_id,)).fetchone()
+    if row is None:
+        return None
+    asset = dict(row)
+    asset["metadata"] = json.loads(asset["metadata"])
+    return asset
