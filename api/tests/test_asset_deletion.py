@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from fastapi.testclient import TestClient
 
 from app import main as main_module, storage
@@ -5,50 +7,53 @@ from app.auth import require_user
 from app.main import app
 
 
-def _create_asset(client, **overrides):
-    payload = {
-        "name": "Reference image",
-        "asset_type": "image",
-        "source_url": "https://cdn.example.test/reference.png",
-    }
-    payload.update(overrides)
-    response = client.post("/api/assets", json=payload)
-    assert response.status_code == 201
-    return response.json()["asset"]
+def _stored_asset(asset_id: str, key: str):
+    return storage.create_asset({
+        "id": asset_id,
+        "project_id": None,
+        "name": "Stored media",
+        "asset_type": "video" if key.endswith(".mp4") else "image",
+        "source_url": f"s3://studio-private/{key}",
+        "provider": "test",
+        "prompt": "",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "metadata": {"storage_key": key, "durable": True},
+        "owner_id": "alice",
+    })
 
 
 def test_delete_asset_is_owner_scoped_and_removes_external_reference(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "DB_PATH", tmp_path / "delete-asset.db")
     app.dependency_overrides[require_user] = lambda: {"sub": "alice"}
     with TestClient(app) as client:
-        asset = _create_asset(client)
+        created = client.post("/api/assets", json={
+            "name": "Reference image", "asset_type": "image",
+            "source_url": "https://cdn.example.test/reference.png",
+        })
+        asset_id = created.json()["asset"]["id"]
     app.dependency_overrides[require_user] = lambda: {"sub": "bob"}
     with TestClient(app) as client:
-        assert client.delete(f"/api/assets/{asset['id']}").status_code == 404
+        assert client.delete(f"/api/assets/{asset_id}").status_code == 404
     app.dependency_overrides[require_user] = lambda: {"sub": "alice"}
     with TestClient(app) as client:
-        deleted = client.delete(f"/api/assets/{asset['id']}")
+        deleted = client.delete(f"/api/assets/{asset_id}")
         assert deleted.status_code == 200
         assert deleted.json() == {
-            "deleted": True, "asset_id": asset["id"], "stored_file_deleted": False
+            "deleted": True, "asset_id": asset_id, "stored_file_deleted": False
         }
         assert client.get("/api/assets").json()["assets"] == []
-        assert client.delete(f"/api/assets/{asset['id']}").status_code == 404
+        assert client.delete(f"/api/assets/{asset_id}").status_code == 404
 
 
 def test_delete_asset_removes_private_object_before_database_record(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "DB_PATH", tmp_path / "delete-stored-asset.db")
     monkeypatch.setenv("S3_BUCKET", "studio-private")
+    key = "projects/unassigned/images/asset-uuid-123.png"
+    asset = _stored_asset("asset-uuid-123", key)
     app.dependency_overrides[require_user] = lambda: {"sub": "alice"}
-    monkeypatch.setattr(main_module, "uuid4", lambda: "asset-uuid-123")
+    calls = []
+    monkeypatch.setattr(main_module, "delete_object", lambda object_key: calls.append(object_key))
     with TestClient(app) as client:
-        asset_id = "asset-uuid-123"
-        key = f"projects/unassigned/images/{asset_id}.png"
-        asset = _create_asset(client, source_url=f"s3://studio-private/{key}", metadata={
-            "storage_key": key, "durable": True
-        })
-        calls = []
-        monkeypatch.setattr(main_module, "delete_object", lambda object_key: calls.append(object_key))
         response = client.delete(f"/api/assets/{asset['id']}")
         assert response.status_code == 200
         assert response.json()["stored_file_deleted"] is True
@@ -59,14 +64,14 @@ def test_delete_asset_removes_private_object_before_database_record(tmp_path, mo
 def test_delete_asset_rejects_unsafe_storage_key_without_deleting(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "DB_PATH", tmp_path / "delete-unsafe-asset.db")
     monkeypatch.setenv("S3_BUCKET", "studio-private")
+    asset = _stored_asset(
+        "asset-uuid-789",
+        "projects/unassigned/images/someone-elses-asset.png",
+    )
     app.dependency_overrides[require_user] = lambda: {"sub": "alice"}
+    calls = []
+    monkeypatch.setattr(main_module, "delete_object", lambda key: calls.append(key))
     with TestClient(app) as client:
-        asset = _create_asset(client, metadata={
-            "storage_key": "projects/unassigned/images/someone-elses-asset.png",
-            "durable": True,
-        })
-        calls = []
-        monkeypatch.setattr(main_module, "delete_object", lambda key: calls.append(key))
         response = client.delete(f"/api/assets/{asset['id']}")
         assert response.status_code == 409
         assert calls == []
@@ -76,17 +81,13 @@ def test_delete_asset_rejects_unsafe_storage_key_without_deleting(tmp_path, monk
 def test_delete_asset_preserves_record_when_storage_delete_fails(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "DB_PATH", tmp_path / "delete-storage-failure.db")
     monkeypatch.setenv("S3_BUCKET", "studio-private")
+    key = "projects/unassigned/videos/asset-uuid-456.mp4"
+    asset = _stored_asset("asset-uuid-456", key)
     app.dependency_overrides[require_user] = lambda: {"sub": "alice"}
-    monkeypatch.setattr(main_module, "uuid4", lambda: "asset-uuid-456")
+    def fail_delete(_key):
+        raise RuntimeError("storage unavailable")
+    monkeypatch.setattr(main_module, "delete_object", fail_delete)
     with TestClient(app) as client:
-        asset_id = "asset-uuid-456"
-        key = f"projects/unassigned/videos/{asset_id}.mp4"
-        asset = _create_asset(client, asset_type="video", source_url=f"s3://studio-private/{key}", metadata={
-            "storage_key": key, "durable": True
-        })
-        def fail_delete(_key):
-            raise RuntimeError("storage unavailable")
-        monkeypatch.setattr(main_module, "delete_object", fail_delete)
         response = client.delete(f"/api/assets/{asset['id']}")
         assert response.status_code == 502
         assert len(client.get("/api/assets").json()["assets"]) == 1
