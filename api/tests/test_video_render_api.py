@@ -23,6 +23,7 @@ def _seed_project_and_assets(tmp_path, monkeypatch):
 
 
 def test_project_render_creates_durable_mp4_asset(tmp_path, monkeypatch):
+    monkeypatch.setenv("S3_BUCKET", "test-bucket")
     _seed_project_and_assets(tmp_path, monkeypatch)
     monkeypatch.setattr("app.main.storage_status", lambda: {"configured": True})
     monkeypatch.setattr("app.main.download_bytes", lambda key, *args: b"source:" + key.encode())
@@ -44,6 +45,7 @@ def test_project_render_creates_durable_mp4_asset(tmp_path, monkeypatch):
 
 
 def test_project_render_rejects_foreign_or_external_assets(tmp_path, monkeypatch):
+    monkeypatch.setenv("S3_BUCKET", "test-bucket")
     _seed_project_and_assets(tmp_path, monkeypatch)
     storage.create_asset({
         "id": "external-video", "project_id": "project-1", "name": "External",
@@ -60,6 +62,7 @@ def test_project_render_rejects_foreign_or_external_assets(tmp_path, monkeypatch
 
 
 def test_project_render_requires_private_storage(tmp_path, monkeypatch):
+    monkeypatch.setenv("S3_BUCKET", "test-bucket")
     _seed_project_and_assets(tmp_path, monkeypatch)
     monkeypatch.setattr("app.main.storage_status", lambda: {"configured": False})
     with TestClient(app) as client:
