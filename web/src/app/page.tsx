@@ -276,6 +276,16 @@ export default function Home() {
     const timer = window.setInterval(() => void refresh(), 8000);
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [autoJobId]);
+  useEffect(() => {
+    if (active !== 'Auto Studio' || !userId || autoJobId) return;
+    let cancelled = false;
+    void apiFetch(API + '/api/auto/jobs').then(response => response.json()).then(data => {
+      if (cancelled) return;
+      const running = (data.jobs || []).find((job: any) => job.status === 'queued' || job.status === 'running');
+      if (running) { setAutoJob(running); setAutoJobId(running.id); }
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [active, userId, autoJobId]);
   async function createAutoProduction() {
     if (!autoPrompt.trim()) { setNotice('Describe what you want to create first.'); return; }
     setAutoBusy(true); setAutoResult(null); setAutoJob(null); setAutoJobId(null); setNotice('');
