@@ -155,3 +155,20 @@ Repeat `--project-id` and `--asset-id` for each selected record. Omit the option
 The My Assets screen provides a confirmation step before deletion. The authenticated `DELETE /api/assets/{asset_id}` route only looks up assets owned by the caller. For private generated media, it validates that the stored object key is under the generated-media namespace, matches the asset's own ID, and matches the configured bucket before deleting the object. The database row is removed only after object deletion succeeds. If storage is unavailable or deletion fails, the asset record remains so the operation can be retried. External source references remove only the library record; the remote source is not deleted.
 
 Project deletion is different: it preserves assets and unassigns them. Deleting an asset is permanent for private stored media. Signed URLs already issued before deletion may remain usable until their short expiry; use short signed URL lifetimes and private buckets.
+
+
+## My Assets: folders and library management
+
+The authenticated Asset Library supports owner-private folders, folder rename/delete, asset tags, favorites, sorting, type/project/folder filters, text search, thumbnail previews, and bulk organization. Bulk operations support moving selected assets between folders, assigning projects, favoriting, and deleting selected records. Private image previews use short-lived signed URLs; previews are not made public.
+
+New authenticated API routes:
+
+- `GET /api/asset-folders`, `POST /api/asset-folders`
+- `PATCH /api/asset-folders/{folder_id}`, `DELETE /api/asset-folders/{folder_id}`
+- `GET /api/assets/stats`
+- `GET /api/assets/{asset_id}/preview`
+- `PATCH /api/assets/bulk-update`
+
+Deleting a folder only moves its assets to Unfiled; it never deletes asset records or stored media. Bulk asset deletion uses the existing owner-scoped deletion path, including private-object safety validation. Folder names are unique per account (case-insensitive). Existing assets receive a null folder, no tags, and a non-favorite state through an additive SQLite migration.
+
+Library storage totals are estimates based on recorded media byte sizes. External files and provider URLs are not included unless their size metadata is known. Duplicate detection compares matching stored object keys, content hashes, or source URLs; it only flags possible duplicates and does not automatically remove anything.
