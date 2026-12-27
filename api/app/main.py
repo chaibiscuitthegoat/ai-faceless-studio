@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, HttpUrl
 
 from .auth import require_user
 from .director import create_plan
-from .chat_studio import reply as chat_reply
+from .chat_studio import provider_status as chat_provider_status, reply as chat_reply
 
 from .character_studio import create_character_profile, create_world_profile
 from .audio_studio import create_audio_plan
@@ -66,7 +66,7 @@ async def api_info():
 
 
 
-class ChatConversationCreate(BaseModel):
+@app.get("/api/chat/status", tags=["chat-studio"])\nasync def get_chat_status():\n    return chat_provider_status()\n\n\nclass ChatConversationCreate(BaseModel):
     title: str = Field(default="New conversation", min_length=1, max_length=80)
 
 
