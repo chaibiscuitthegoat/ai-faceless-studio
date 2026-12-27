@@ -162,7 +162,14 @@ export default function Home() {
   const [chatDraft, setChatDraft] = useState("");
   const [chatBusy, setChatBusy] = useState(false);
   const [chatLoading, setChatLoading] = useState(false);
-  const [chatProviderReady, setChatProviderReady] = useState(false);\n  const [youtubeStatus, setYoutubeStatus] = useState<any>(null);\n  const [youtubeOverview, setYoutubeOverview] = useState<any>(null);\n  const [youtubeBusy, setYoutubeBusy] = useState(false);\n  const [youtubeTrendQuery, setYoutubeTrendQuery] = useState("");\n  const [youtubeTrendResults, setYoutubeTrendResults] = useState<any[]>([]);\n  const [youtubeTitleTopic, setYoutubeTitleTopic] = useState("");\n  const [youtubeTitleIdeas, setYoutubeTitleIdeas] = useState("");
+  const [chatProviderReady, setChatProviderReady] = useState(false);
+  const [youtubeStatus, setYoutubeStatus] = useState<any>(null);
+  const [youtubeOverview, setYoutubeOverview] = useState<any>(null);
+  const [youtubeBusy, setYoutubeBusy] = useState(false);
+  const [youtubeTrendQuery, setYoutubeTrendQuery] = useState("");
+  const [youtubeTrendResults, setYoutubeTrendResults] = useState<any[]>([]);
+  const [youtubeTitleTopic, setYoutubeTitleTopic] = useState("");
+  const [youtubeTitleIdeas, setYoutubeTitleIdeas] = useState("");
   useEffect(() => {
     if (active === "YouTube Intelligence" && userId) void loadYouTubeStatus();
   }, [active, userId]);
