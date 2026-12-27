@@ -273,3 +273,36 @@ def test_asset_update_rejects_missing_asset_or_project(tmp_path, monkeypatch):
         asset_id = created.json()["asset"]["id"]
         missing_project = client.patch(f"/api/assets/{asset_id}", json={"project_id": "missing"})
         assert missing_project.status_code == 404
+
+
+def test_s3_adapter_deletes_exact_private_object(monkeypatch):
+    from app import media_storage
+
+    calls = []
+    class FakeS3Client:
+        def delete_object(self, **kwargs):
+            calls.append(kwargs)
+
+    monkeypatch.setenv("S3_BUCKET", "studio-private")
+    monkeypatch.setenv("S3_ACCESS_KEY_ID", "test-access")
+    monkeypatch.setenv("S3_SECRET_ACCESS_KEY", "test-secret")
+    monkeypatch.setattr(media_storage, "_client", lambda: FakeS3Client())
+
+    media_storage.delete_object("projects/unassigned/images/asset-123.png")
+    assert calls == [{
+        "Bucket": "studio-private",
+        "Key": "projects/unassigned/images/asset-123.png",
+    }]
+
+
+def test_s3_adapter_rejects_traversal_key(monkeypatch):
+    from app import media_storage
+
+    monkeypatch.setenv("S3_BUCKET", "studio-private")
+    monkeypatch.setenv("S3_ACCESS_KEY_ID", "test-access")
+    monkeypatch.setenv("S3_SECRET_ACCESS_KEY", "test-secret")
+    try:
+        media_storage.delete_object("projects/../other/secret.png")
+        assert False, "Expected traversal key to be rejected"
+    except ValueError as error:
+        assert "Invalid" in str(error)
