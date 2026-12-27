@@ -22,6 +22,7 @@ def render_video(
     audio: bytes | None = None,
     subtitles_srt: str | None = None,
     music: bytes | None = None,
+    sound_effects: Sequence[dict] | None = None,
 ) -> bytes:
     """Normalize owned source clips and assemble a downloadable MP4."""
     if not clips or len(clips) > MAX_RENDER_CLIPS:
@@ -34,6 +35,14 @@ def render_video(
         raise ValueError("Narration audio exceeds the 200 MB render limit.")
     if music is not None and len(music) > MAX_AUDIO_BYTES:
         raise ValueError("Background music exceeds the 200 MB render limit.")
+    effects = list(sound_effects or [])
+    if len(effects) > 12:
+        raise ValueError("A render supports at most 12 timed sound effects.")
+    if sum(len(item.get("audio") or b"") for item in effects) > MAX_AUDIO_BYTES:
+        raise ValueError("Combined sound effects exceed the 200 MB audio limit.")
+    for item in effects:
+        if not isinstance(item.get("audio"), bytes) or not 0 <= float(item.get("start_seconds", 0)) <= 600:
+            raise ValueError("Each sound effect requires audio bytes and a valid start time.")
 
     try:
         import imageio_ffmpeg
@@ -87,13 +96,38 @@ def render_video(
             command.extend(["-stream_loop", "-1", "-i", str(music_path)])
             music_index = input_index
             input_index += 1
+        effect_indices = []
+        for effect_number, effect in enumerate(effects):
+            effect_path = root / f"sound-effect-{effect_number:02d}.audio"
+            effect_path.write_bytes(effect["audio"])
+            command.extend(["-i", str(effect_path)])
+            effect_indices.append((input_index, float(effect.get("start_seconds", 0)), max(0.0, min(1.0, float(effect.get("gain", 0.35))))))
+            input_index += 1
         if subtitles_srt:
             subtitle_path = root / "subtitles.srt"
             subtitle_path.write_text(subtitles_srt, encoding="utf-8")
             command.extend(["-i", str(subtitle_path)])
             subtitle_index = input_index
         command.extend(["-map", "0:v:0", "-c:v", "copy"])
-        if audio and music:
+        if effects:
+            filters = []
+            mix_labels = []
+            if audio:
+                filters.append("[1:a]volume=1.0[narr]")
+                mix_labels.append("[narr]")
+            if music:
+                filters.append(f"[{music_index}:a]volume=0.18[music]")
+                mix_labels.append("[music]")
+            for effect_number, (effect_index, start_seconds, gain) in enumerate(effect_indices):
+                delay_ms = round(start_seconds * 1000)
+                filters.append(f"[{effect_index}:a]adelay={delay_ms}|{delay_ms},volume={gain:.3f}[fx{effect_number}]")
+                mix_labels.append(f"[fx{effect_number}]")
+            duration_mode = "first" if audio or music else "longest"
+            filters.append("".join(mix_labels) + f"amix=inputs={len(mix_labels)}:duration={duration_mode}:dropout_transition=2[aout]")
+            command.extend(["-filter_complex", ";".join(filters), "-map", "[aout]", "-c:a", "aac", "-b:a", "192k"])
+            if audio or music:
+                command.append("-shortest")
+        elif audio and music:
             command.extend(["-filter_complex", f"[1:a]volume=1.0[narr];[{music_index}:a]volume=0.18[music];[narr][music]amix=inputs=2:duration=first:dropout_transition=2,apad[aout]", "-map", "[aout]", "-c:a", "aac", "-b:a", "192k"])
         elif audio:
             command.extend(["-map", "1:a:0", "-c:a", "aac", "-b:a", "192k", "-af", "apad"])
@@ -101,7 +135,7 @@ def render_video(
             command.extend(["-filter_complex", f"[{music_index}:a]volume=0.18,apad[aout]", "-map", "[aout]", "-c:a", "aac", "-b:a", "192k"])
         if subtitles_srt:
             command.extend(["-map", f"{subtitle_index}:0", "-c:s", "mov_text"])
-        if audio or music:
+        if (audio or music) and not effects:
             command.append("-shortest")
         command.extend(["-movflags", "+faststart", str(final)])
         try:
