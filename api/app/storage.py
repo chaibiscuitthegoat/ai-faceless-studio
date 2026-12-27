@@ -175,3 +175,46 @@ def update_asset(asset_id: str, updates: dict[str, Any], owner_id: str | None = 
         assignments = ', '.join(f'{column} = ?' for column in values)
         db.execute(f'UPDATE assets SET {assignments} WHERE id = ? AND owner_id IS ?', (*values.values(), asset_id, owner_id))
     return get_asset(asset_id, owner_id)
+
+
+def update_project(project_id: str, updates: dict[str, Any], owner_id: str) -> dict[str, Any] | None:
+    values = {key: value for key, value in updates.items() if key in {"name", "brief"}}
+    if not values:
+        return get_project(project_id, owner_id)
+    if "name" in values:
+        values["name"] = str(values["name"]).strip()
+        if not values["name"]:
+            raise ValueError("Project name cannot be empty")
+    if "brief" in values:
+        values["brief"] = str(values["brief"]).strip()
+        if len(values["brief"]) < 3:
+            raise ValueError("Project brief must contain at least 3 characters")
+    with connect() as db:
+        assignments = ", ".join(f"{column} = ?" for column in values)
+        cursor = db.execute(
+            f"UPDATE projects SET {assignments} WHERE id = ? AND owner_id = ?",
+            (*values.values(), project_id, owner_id),
+        )
+        if cursor.rowcount == 0:
+            return None
+    return get_project(project_id, owner_id)
+
+
+def delete_project(project_id: str, owner_id: str) -> bool:
+    with connect() as db:
+        row = db.execute(
+            "SELECT id FROM projects WHERE id = ? AND owner_id = ?",
+            (project_id, owner_id),
+        ).fetchone()
+        if row is None:
+            return False
+        # Preserve the owner's assets; deleting a project only unassigns them.
+        db.execute(
+            "UPDATE assets SET project_id = NULL WHERE project_id = ? AND owner_id = ?",
+            (project_id, owner_id),
+        )
+        db.execute(
+            "DELETE FROM projects WHERE id = ? AND owner_id = ?",
+            (project_id, owner_id),
+        )
+    return True
