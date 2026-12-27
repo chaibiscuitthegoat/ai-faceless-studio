@@ -60,6 +60,7 @@ export default function Home() {
   const nav = [{label:"Overview",icon:Compass},{label:"AI Director",icon:Sparkles},{label:"Image Studio",icon:Image},{label:"Storyboard Studio",icon:Clapperboard},{label:"Audio Studio",icon:AudioLines},{label:"Animation Studio",icon:WandSparkles},{label:"Character Studio",icon:UserRound},{label:"World Studio",icon:Globe2},{label:"My Projects",icon:FolderOpen},{label:"Studios",icon:Layers3}];
 
   useEffect(() => {
+    fetch(API + "/api/video/providers").then(response => response.json()).then(data => setVideoProviderReady(Boolean(data.runway?.configured))).catch(() => setVideoProviderReady(false));
     fetch(API + "/api/projects").then(async response => {
       if (!response.ok) throw new Error("Projects could not be loaded.");
       const data = await response.json();
