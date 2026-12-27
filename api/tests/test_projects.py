@@ -56,3 +56,18 @@ def test_image_generation_reports_missing_provider_configuration(monkeypatch):
         )
     assert response.status_code == 503
     assert "not configured" in response.json()["detail"].lower()
+
+
+def test_storyboard_generates_requested_number_of_scenes(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "storyboard-test.db")
+    monkeypatch.delenv("AI_BASE_URL", raising=False)
+    monkeypatch.delenv("AI_API_KEY", raising=False)
+    monkeypatch.delenv("AI_MODEL", raising=False)
+    with TestClient(app) as client:
+        response = client.post("/api/storyboard/generate", json={"brief": "A documentary about mysterious deep sea creatures", "scene_count": 5})
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data["scenes"]) == 5
+    assert data["scenes"][0]["scene_number"] == 1
+    assert data["scenes"][0]["shot"]
+    assert data["provider"] == "starter-planner"
