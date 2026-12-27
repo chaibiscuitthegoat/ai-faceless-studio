@@ -34,7 +34,9 @@ export default function Home() {
   const [storyBrief, setStoryBrief] = useState("");
   const [storyBusy, setStoryBusy] = useState(false);
   const [storyboard, setStoryboard] = useState<Storyboard | null>(null);
-  const [projects, setProjects] = useState<Project[]>([]);\n  const [selectedProjectId, setSelectedProjectId] = useState("");\n  const [savingReference, setSavingReference] = useState(false);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [selectedProjectId, setSelectedProjectId] = useState("");
+  const [savingReference, setSavingReference] = useState(false);
   const [profileBrief, setProfileBrief] = useState("");
   const [profileStyle, setProfileStyle] = useState("Cinematic");
   const [profileBusy, setProfileBusy] = useState(false);
