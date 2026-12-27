@@ -139,6 +139,7 @@ export default function Home() {
   const [productionItemAssets, setProductionItemAssets] = useState<string[]>([]);
   const [renderSelectedIds, setRenderSelectedIds] = useState<string[]>([]);
   const [renderAudioId, setRenderAudioId] = useState("");
+  const [renderMusicId, setRenderMusicId] = useState("");
   const [renderBusy, setRenderBusy] = useState(false);
   const [renderResult, setRenderResult] = useState<{ download_url: string; asset: Asset; size_bytes: number } | null>(null);
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
@@ -333,7 +334,7 @@ export default function Home() {
     try {
       const response = await apiFetch(API + "/api/projects/" + selectedProjectId + "/render", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ asset_ids: renderSelectedIds, audio_asset_id: renderAudioId || null, ratio: videoRatio }),
+        body: JSON.stringify({ asset_ids: renderSelectedIds, audio_asset_id: renderAudioId || null, music_asset_id: renderMusicId || null, ratio: videoRatio }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Final video rendering failed.");
@@ -990,7 +991,7 @@ export default function Home() {
               <div className="story-scene-top"><span>FINAL VIDEO EXPORT</span><span>FFMPEG · MP4</span></div>
               <p>Assemble archived video clips in the selected order. Optionally add a saved narration track. Only private, project-owned media is accepted.</p>
               <div className="production-asset-picker"><strong>Choose archived video clips (up to 20)</strong>{assets.filter(asset => asset.project_id === selectedProjectId && asset.asset_type === "video" && typeof asset.metadata.storage_key === "string" && asset.metadata.storage_key.toString().includes("/videos/")).map(asset => <label key={asset.id}><input type="checkbox" checked={renderSelectedIds.includes(asset.id)} onChange={e => setRenderSelectedIds(current => e.target.checked ? [...current, asset.id] : current.filter(id => id !== asset.id))} disabled={!renderSelectedIds.includes(asset.id) && renderSelectedIds.length >= 20}/>{asset.name}</label>)}{!assets.some(asset => asset.project_id === selectedProjectId && asset.asset_type === "video" && typeof asset.metadata.storage_key === "string" && asset.metadata.storage_key.toString().includes("/videos/")) && <span>No archived video clips for this project yet. Generate a clip and archive it first.</span>}</div>
-              <label className="asset-project-label">Optional narration track<select className="profile-style" value={renderAudioId} onChange={e => setRenderAudioId(e.target.value)}><option value="">No separate narration track</option>{assets.filter(asset => asset.project_id === selectedProjectId && asset.asset_type === "audio" && typeof asset.metadata.storage_key === "string").map(asset => <option key={asset.id} value={asset.id}>{asset.name}</option>)}</select></label>
+              <label className="asset-project-label">Optional narration track<select className="profile-style" value={renderAudioId} onChange={e => setRenderAudioId(e.target.value)}><option value="">No separate narration track</option>{assets.filter(asset => asset.project_id === selectedProjectId && asset.asset_type === "audio" && typeof asset.metadata.storage_key === "string").map(asset => <option key={asset.id} value={asset.id}>{asset.name}</option>)}</select></label><label className="asset-project-label">Optional background music<select className="profile-style" value={renderMusicId} onChange={e => setRenderMusicId(e.target.value)}><option value="">No background music</option>{assets.filter(asset => asset.project_id === selectedProjectId && asset.asset_type === "audio" && typeof asset.metadata.storage_key === "string" && asset.id !== renderAudioId).map(asset => <option key={asset.id} value={asset.id}>{asset.name}</option>)}</select></label><p className="notice">Background music is mixed at a lower level under narration and looped to cover the video duration. Only use audio you have permission to use.</p>
               <div className="video-controls"><select className="profile-style" value={videoRatio} onChange={e => setVideoRatio(e.target.value)}><option value="1280:720">Landscape 16:9</option><option value="720:1280">Portrait 9:16</option></select><button onClick={() => void renderProductionVideo()} disabled={renderBusy || !userId || !renderSelectedIds.length}>{renderBusy ? "Rendering MP4…" : "Render final MP4"}</button></div>
               {renderResult && <div className="video-task-status"><strong>Final MP4 ready</strong><span>{(renderResult.size_bytes / (1024 * 1024)).toFixed(1)} MB · Saved to My Assets</span><a href={renderResult.download_url} target="_blank" rel="noreferrer">Download rendered video</a></div>}
             </div>
