@@ -72,3 +72,13 @@ def create_download_url(key: str, expires_seconds: int = 300) -> str:
         Params={"Bucket": settings["bucket"], "Key": key},
         ExpiresIn=expires_seconds,
     )
+
+
+def delete_object(key: str) -> None:
+    """Permanently delete a private object by its exact storage key."""
+    settings = _settings()
+    if not storage_status()["configured"]:
+        raise MediaStorageNotConfigured
+    if not key or key.startswith("/") or ".." in key.split("/"):
+        raise ValueError("Invalid storage object key.")
+    _client().delete_object(Bucket=settings["bucket"], Key=key)
