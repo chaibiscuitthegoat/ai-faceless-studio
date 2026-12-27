@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { AudioLines, Clapperboard, Compass, FolderOpen, Image, Layers3, Menu, Mic2, Plus, Search, Settings2, Sparkles, Globe2, UserRound, WandSparkles, X, ListChecks } from "lucide-react";
+import { AudioLines, Clapperboard, Compass, FolderOpen, Image, Layers3, Menu, Mic2, Plus, Search, Settings2, Sparkles, Globe2, UserRound, WandSparkles, X, ListChecks, Youtube } from "lucide-react";
 
 type Project = { id: string; name: string; brief: string; status: string; created_at: string; character_reference?: StudioProfile | null; world_reference?: StudioProfile | null };
 type GeneratedImage = { image_url: string; provider: string; asset_id?: string; stored?: boolean; asset?: Asset };
@@ -162,8 +162,75 @@ export default function Home() {
   const [chatDraft, setChatDraft] = useState("");
   const [chatBusy, setChatBusy] = useState(false);
   const [chatLoading, setChatLoading] = useState(false);
-  const [chatProviderReady, setChatProviderReady] = useState(false);
-  const nav = [{label:"Overview",icon:Compass},{label:"Auto Studio",icon:WandSparkles},{label:"Production Pipeline",icon:ListChecks},{label:"Chat Studio",icon:Mic2},{label:"AI Director",icon:Sparkles},{label:"Image Studio",icon:Image}, {label:"Design Studio",icon:Layers3},{label:"Storyboard Studio",icon:Clapperboard},{label:"Audio Studio",icon:AudioLines},{label:"Animation Studio",icon:WandSparkles}, {label:"Video Studio",icon:Clapperboard},{label:"Character Studio",icon:UserRound},{label:"World Studio",icon:Globe2},{label:"My Projects",icon:FolderOpen},{label:"My Assets",icon:Image},{label:"Studios",icon:Layers3}];
+  const [chatProviderReady, setChatProviderReady] = useState(false);\n  const [youtubeStatus, setYoutubeStatus] = useState<any>(null);\n  const [youtubeOverview, setYoutubeOverview] = useState<any>(null);\n  const [youtubeBusy, setYoutubeBusy] = useState(false);\n  const [youtubeTrendQuery, setYoutubeTrendQuery] = useState("");\n  const [youtubeTrendResults, setYoutubeTrendResults] = useState<any[]>([]);\n  const [youtubeTitleTopic, setYoutubeTitleTopic] = useState("");\n  const [youtubeTitleIdeas, setYoutubeTitleIdeas] = useState("");
+  const nav = [{label:"Overview",icon:Compass},{label:"Auto Studio",icon:WandSparkles},{label:"YouTube Intelligence",icon:Youtube},{label:"Production Pipeline",icon:ListChecks},{label:"Chat Studio",icon:Mic2},{label:"AI Director",icon:Sparkles},{label:"Image Studio",icon:Image}, {label:"Design Studio",icon:Layers3},{label:"Storyboard Studio",icon:Clapperboard},{label:"Audio Studio",icon:AudioLines},{label:"Animation Studio",icon:WandSparkles}, {label:"Video Studio",icon:Clapperboard},{label:"Character Studio",icon:UserRound},{label:"World Studio",icon:Globe2},{label:"My Projects",icon:FolderOpen},{label:"My Assets",icon:Image},{label:"Studios",icon:Layers3}];
+
+
+  async function loadYouTubeStatus() {
+    try {
+      const response = await apiFetch(API + "/api/youtube/status");
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not check YouTube connection.");
+      setYoutubeStatus(data);
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not check YouTube connection."); }
+  }
+
+  async function connectYouTube() {
+    setYoutubeBusy(true); setNotice("");
+    try {
+      const response = await apiFetch(API + "/api/youtube/connect");
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "YouTube connection is not configured.");
+      window.location.href = data.authorization_url;
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not start YouTube authorization."); setYoutubeBusy(false); }
+  }
+
+  async function refreshYouTubeOverview() {
+    setYoutubeBusy(true); setNotice("");
+    try {
+      const response = await apiFetch(API + "/api/youtube/overview");
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not load channel analytics.");
+      setYoutubeOverview(data);
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not load YouTube analytics."); }
+    finally { setYoutubeBusy(false); }
+  }
+
+  async function searchYouTubeTrends() {
+    if (!youtubeTrendQuery.trim()) return;
+    setYoutubeBusy(true); setNotice("");
+    try {
+      const response = await apiFetch(API + "/api/youtube/trends", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({query:youtubeTrendQuery.trim(),region:"IN"}) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not research trends.");
+      setYoutubeTrendResults(data.videos || []);
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not research YouTube trends."); }
+    finally { setYoutubeBusy(false); }
+  }
+
+  async function generateYouTubeTitles() {
+    if (!youtubeTitleTopic.trim()) return;
+    setYoutubeBusy(true); setNotice("");
+    try {
+      const response = await apiFetch(API + "/api/youtube/title-ideas", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({topic:youtubeTitleTopic.trim()}) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not generate title ideas.");
+      setYoutubeTitleIdeas(data.ideas || "");
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not generate title ideas."); }
+    finally { setYoutubeBusy(false); }
+  }
+
+  async function disconnectYouTube() {
+    if (!window.confirm("Disconnect this YouTube channel from AI Faceless Studio?")) return;
+    setYoutubeBusy(true);
+    try {
+      const response = await apiFetch(API + "/api/youtube/connection", {method:"DELETE"});
+      if (!response.ok) throw new Error("Could not disconnect YouTube.");
+      setYoutubeStatus({configured:true,connected:false,channel:null,access:"read-only"});
+      setYoutubeOverview(null);
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not disconnect YouTube."); }
+    finally { setYoutubeBusy(false); }
+  }
 
   async function createAutoProduction() {
     if (!autoPrompt.trim()) { setNotice("Describe what you want to create first."); return; }
@@ -821,7 +888,19 @@ export default function Home() {
           {authMessage && <p className="auth-message">{authMessage}</p>}
           {!supabase && <p className="auth-message">Supabase is not configured yet. Add the two public web environment variables to enable sign-in.</p>}
         </section>
-                {active === "Auto Studio" && <section className="idea-panel production-panel auto-studio-panel">
+        
+        {active === "YouTube Intelligence" && <section className="idea-panel production-panel">
+          <div className="panel-top"><div><span className="eyebrow">CHANNEL INTELLIGENCE</span><h2>Your YouTube channel, understood by your AI studio.</h2><p>Connect your channel to review recent uploads, track available analytics, research public topic trends, and generate original titles in your channel's style.</p></div><div className="sparkle-icon"><Youtube size={21}/></div></div>
+          <div className="image-provider-row"><span className="module-status">{youtubeStatus?.connected ? "CHANNEL CONNECTED · READ ONLY" : "CHANNEL NOT CONNECTED"}</span><span className="subhead">No upload, edit, comment, or delete permissions are requested.</span></div>
+          {!youtubeStatus?.connected ? <div className="production-board-fields"><p>{youtubeStatus?.configured === false ? "Google OAuth setup is required on the API server before connecting." : "Connect with the Google account that owns the channel."}</p><button onClick={() => void connectYouTube()} disabled={youtubeBusy || !userId}>Connect YouTube channel</button><button className="text-button" onClick={() => void loadYouTubeStatus()}>Check connection setup</button></div> : <>
+            <div className="production-board-fields"><div><strong>{youtubeStatus.channel?.title}</strong><p className="subhead">Connected {youtubeStatus.channel?.connected_at || ""}</p></div><button onClick={() => void refreshYouTubeOverview()} disabled={youtubeBusy}>Refresh channel analytics</button><button className="text-button" onClick={() => void disconnectYouTube()} disabled={youtubeBusy}>Disconnect</button></div>
+            {youtubeOverview && <><div className="direction-grid"><article className="direction-card"><span>SUBSCRIBERS</span><strong>{youtubeOverview.channel.subscribers ?? "Hidden"}</strong></article><article className="direction-card"><span>CHANNEL VIEWS</span><strong>{youtubeOverview.channel.views.toLocaleString()}</strong></article><article className="direction-card"><span>VIDEOS</span><strong>{youtubeOverview.channel.video_count}</strong></article></div><h3>Recent uploads</h3><div className="module-grid">{youtubeOverview.videos.map((video:any)=><article className="module-card" key={video.id}>{video.thumbnail && <img className="asset-thumbnail" src={video.thumbnail} alt=""/>}<h3>{video.title}</h3><p>{video.views.toLocaleString()} views · {video.likes.toLocaleString()} likes</p><span className="card-link">{new Date(video.published_at).toLocaleDateString()}</span></article>)}</div><h3>28-day channel analytics</h3><pre className="production-notes-label">{JSON.stringify(youtubeOverview.analytics_28d,null,2)}</pre></>}
+            <h3>Research YouTube trends</h3><div className="asset-edit-row"><input value={youtubeTrendQuery} onChange={e=>setYoutubeTrendQuery(e.target.value)} placeholder="e.g. beginner animation storytelling"/><button onClick={()=>void searchYouTubeTrends()} disabled={youtubeBusy || youtubeTrendQuery.trim().length<2}>Find trends</button></div><div className="module-grid">{youtubeTrendResults.map(video=><article className="module-card" key={video.id}>{video.thumbnail && <img className="asset-thumbnail" src={video.thumbnail} alt=""/>}<h3>{video.title}</h3><p>{video.channel}</p><span className="card-link">{new Date(video.published_at).toLocaleDateString()}</span></article>)}</div>
+            <h3>Generate titles in your channel's style</h3><div className="asset-edit-row"><input value={youtubeTitleTopic} onChange={e=>setYoutubeTitleTopic(e.target.value)} placeholder="What is your next video about?"/><button onClick={()=>void generateYouTubeTitles()} disabled={youtubeBusy || youtubeTitleTopic.trim().length<3}>Suggest titles</button></div>{youtubeTitleIdeas && <pre className="production-notes-label">{youtubeTitleIdeas}</pre>}
+          </>}
+          <p className="plan-footnote">Analytics and recent uploads require channel authorization. Public trend research requires a YouTube Data API key. Trend results are discovery signals, not proof that a topic will perform well. Background scheduled monitoring and alerts are a later step.</p>
+        </section>}
+        {active === "Auto Studio" && <section className="idea-panel production-panel auto-studio-panel">
           <div className="panel-top"><div><span className="eyebrow">PHASE 8 · AUTO STUDIO</span><h2>One prompt. One finished creation journey.</h2><p>Describe your idea, choose a style and format, and Auto Studio will organize the production workflow. Manual editing stays optional.</p></div><div className="sparkle-icon"><WandSparkles size={21}/></div></div>
           <label className="production-notes-label">Your creative prompt<textarea value={autoPrompt} onChange={e => setAutoPrompt(e.target.value)} placeholder="A cinematic 60-second story about a tiny robot exploring an abandoned greenhouse…" rows={5} maxLength={4000}/></label>
           <div className="production-board-fields">
