@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, HttpUrl
 
 from .auth import require_user
 from . import youtube_integration as youtube
+from . import youtube_monitoring
 from .director import create_plan
 from .chat_studio import provider_status as chat_provider_status, reply as chat_reply
 
@@ -1058,6 +1059,33 @@ async def youtube_overview(user: dict = Depends(require_user)):
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail="YouTube could not return channel data. Reconnect if authorization has changed.") from exc
+
+
+class YouTubeMonitoringUpdate(BaseModel):
+    enabled: bool
+
+
+@app.get("/api/youtube/monitoring", tags=["youtube"])
+async def get_youtube_monitoring(user: dict = Depends(require_user)):
+    return youtube_monitoring.settings(user["sub"])
+
+
+@app.put("/api/youtube/monitoring", tags=["youtube"])
+async def update_youtube_monitoring(payload: YouTubeMonitoringUpdate, user: dict = Depends(require_user)):
+    try:
+        return youtube_monitoring.set_enabled(user["sub"], payload.enabled)
+    except LookupError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/internal/youtube-monitor/run", tags=["internal"])
+async def run_youtube_monitor(authorization: str | None = None):
+    # Called only by a deployment scheduler. The secret is never exposed to browsers.
+    secret = authorization.removeprefix("Bearer ").strip() if authorization else None
+    try:
+        return await youtube_monitoring.run_daily(secret)
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail="Scheduled monitor authorization failed.") from exc
 
 
 class YouTubeTrendRequest(BaseModel):
