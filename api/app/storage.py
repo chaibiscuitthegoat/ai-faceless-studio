@@ -75,6 +75,19 @@ def initialize() -> None:
         db.execute("CREATE INDEX IF NOT EXISTS idx_projects_owner_created ON projects(owner_id, created_at DESC)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_assets_owner_created ON assets(owner_id, created_at DESC)")
         db.execute("""
+            CREATE TABLE IF NOT EXISTS production_boards (
+                project_id TEXT PRIMARY KEY,
+                owner_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'planning',
+                items TEXT NOT NULL DEFAULT '[]',
+                notes TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
+            )
+        """)
+        db.execute("CREATE INDEX IF NOT EXISTS idx_production_boards_owner_updated ON production_boards(owner_id, updated_at DESC)")
+        db.execute("""
             CREATE TABLE IF NOT EXISTS chat_conversations (
                 id TEXT PRIMARY KEY,
                 owner_id TEXT NOT NULL,
@@ -497,3 +510,50 @@ def delete_chat_conversation(conversation_id: str, owner_id: str) -> bool:
         db.execute("DELETE FROM chat_messages WHERE conversation_id = ? AND owner_id = ?", (conversation_id, owner_id))
         cursor = db.execute("DELETE FROM chat_conversations WHERE id = ? AND owner_id = ?", (conversation_id, owner_id))
         return cursor.rowcount > 0
+
+
+
+def get_production_board(project_id: str, owner_id: str) -> dict[str, Any] | None:
+    import json
+    with connect() as db:
+        row = db.execute(
+            "SELECT * FROM production_boards WHERE project_id = ? AND owner_id = ?",
+            (project_id, owner_id),
+        ).fetchone()
+    if row is None:
+        return None
+    result = dict(row)
+    result["items"] = json.loads(result.get("items") or "[]")
+    return result
+
+
+def save_production_board(project_id: str, owner_id: str, title: str, status: str, items: list[dict[str, Any]], notes: str, updated_at: str) -> dict[str, Any]:
+    import json
+    with connect() as db:
+        project = db.execute(
+            "SELECT id FROM projects WHERE id = ? AND owner_id = ?",
+            (project_id, owner_id),
+        ).fetchone()
+        if project is None:
+            raise ValueError("Project not found.")
+        asset_ids = list(dict.fromkeys(
+            str(asset_id) for item in items for asset_id in item.get("asset_ids", [])
+        ))
+        if asset_ids:
+            placeholders = ",".join("?" for _ in asset_ids)
+            owned = db.execute(
+                f"SELECT id FROM assets WHERE owner_id = ? AND id IN ({placeholders})",
+                (owner_id, *asset_ids),
+            ).fetchall()
+            if len(owned) != len(asset_ids):
+                raise ValueError("One or more linked assets were not found.")
+        db.execute(
+            """INSERT INTO production_boards (project_id, owner_id, title, status, items, notes, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(project_id) DO UPDATE SET
+                 title = excluded.title, status = excluded.status, items = excluded.items,
+                 notes = excluded.notes, updated_at = excluded.updated_at
+               WHERE production_boards.owner_id = excluded.owner_id""",
+            (project_id, owner_id, title, status, json.dumps(items), notes, updated_at),
+        )
+    return get_production_board(project_id, owner_id)
