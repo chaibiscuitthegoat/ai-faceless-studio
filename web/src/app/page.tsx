@@ -82,7 +82,6 @@ export default function Home() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [assetFolders, setAssetFolders] = useState<AssetFolder[]>([]);
-  const [assetStats, setAssetStats] = useState<{ total_assets: number; estimated_bytes: number; duplicate_groups: number; by_type: Record<string, number> } | null>(null);
   const [storageReady, setStorageReady] = useState(false);
   const [savingAsset, setSavingAsset] = useState(false);
   const [assetTypeFilter, setAssetTypeFilter] = useState("all");
@@ -148,7 +147,7 @@ export default function Home() {
   async function signOut() {
     if (!supabase) return;
     await supabase.auth.signOut();
-    setUserId(null); setProjects([]); setAssets([]); setAssetFolders([]); setAssetStats(null); setSelectedAssetIds([]); setAuthMessage("You are signed out.");
+    setUserId(null); setProjects([]); setAssets([]); setAssetFolders([]); setSelectedAssetIds([]); setAuthMessage("You are signed out.");
   }
 
   useEffect(() => {
@@ -164,7 +163,7 @@ export default function Home() {
   useEffect(() => {
     fetch(API + "/api/video/providers").then(response => response.json()).then(data => setVideoProviderReady(Boolean(data.runway?.configured))).catch(() => setVideoProviderReady(false));
     fetch(API + "/api/storage/status").then(response => response.json()).then(data => setStorageReady(Boolean(data.configured))).catch(() => setStorageReady(false));
-    if (!userId) { setProjects([]); setAssets([]); setAssetFolders([]); setAssetStats(null); return; }
+    if (!userId) { setProjects([]); setAssets([]); setAssetFolders([]); return; }
     apiFetch(API + "/api/projects").then(async response => {
       if (!response.ok) throw new Error("Projects could not be loaded.");
       const data = await response.json();
@@ -180,10 +179,6 @@ export default function Home() {
       const data = await response.json();
       setAssetFolders(data.folders || []);
     }).catch(() => setAssetFolders([]));
-    apiFetch(API + "/api/assets/stats").then(async response => {
-      if (!response.ok) throw new Error("Asset statistics could not be loaded.");
-      setAssetStats(await response.json());
-    }).catch(() => setAssetStats(null));
   }, [userId]);
 
   async function startProject() {
