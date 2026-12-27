@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from dotenv import load_dotenv
 import httpx
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 from fastapi.responses import RedirectResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, HttpUrl
@@ -27,7 +27,7 @@ from .animation_studio import create_animation_plan
 from .runway_video import VideoProviderNotConfigured, create_video_task, get_video_task, video_provider_status
 from .image_studio import ImageProviderNotConfigured, generate_image
 from .media_storage import MediaStorageNotConfigured, create_download_url, delete_object, download_bytes, storage_status, upload_bytes
-from .storage import create_chat_conversation, list_chat_conversations, get_chat_conversation, list_chat_messages, add_chat_message, update_chat_title, delete_chat_conversation, asset_library_stats, create_asset, create_asset_folder, create_project, delete_asset, delete_asset_folder, delete_project, get_asset, get_project, initialize, list_asset_folders, list_assets, list_projects, save_project_reference, update_asset, update_asset_folder, update_assets_bulk, update_project, get_production_board, save_production_board
+from .storage import create_chat_conversation, list_chat_conversations, get_chat_conversation, list_chat_messages, add_chat_message, update_chat_title, delete_chat_conversation, asset_library_stats, create_asset, create_asset_folder, create_project, delete_asset, delete_asset_folder, delete_project, get_asset, get_project, initialize, list_asset_folders, list_assets, list_projects, save_project_reference, update_asset, update_asset_folder, update_assets_bulk, update_project, get_production_board, save_production_board, create_auto_job, get_auto_job, list_auto_jobs
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -751,6 +751,36 @@ class AutoCreateRequest(BaseModel):
     style: str = Field(default="cinematic", pattern="^(cinematic|documentary|anime|illustration|photorealistic|3d|minimal|editorial)$")
     output_format: str = Field(default="youtube-video", pattern="^(youtube-video|youtube-short|social-reel|story-video|image-set)$")
 
+
+@app.post("/api/auto/jobs", status_code=202, tags=["auto-studio"])
+async def start_auto_job(payload: AutoCreateRequest, background_tasks: BackgroundTasks, user: dict = Depends(require_user)):
+    """Start an owner-scoped asynchronous end-to-end video production job."""
+    if os.getenv("AUTO_STUDIO_GENERATION_ENABLED", "").strip().lower() != "true":
+        raise HTTPException(status_code=503, detail="Automatic generation is disabled until the account owner explicitly enables provider usage on the API server.")
+    if payload.output_format == "image-set":
+        raise HTTPException(status_code=422, detail="Image-set auto production is not supported by the video runner yet.")
+    if not storage_status()["configured"]:
+        raise HTTPException(status_code=503, detail="Private media storage must be configured before Auto Studio can archive generated scenes.")
+    if not video_provider_status()["runway"]["configured"]:
+        raise HTTPException(status_code=503, detail="Runway API is not configured.")
+    if not os.getenv("RUNWAY_OUTPUT_HOSTS", "").strip():
+        raise HTTPException(status_code=503, detail="Configure the exact trusted Runway output hosts before starting Auto Studio.")
+    job_id = str(uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    job = create_auto_job({"id":job_id,"owner_id":user["sub"],"prompt":payload.prompt.strip(),"style":payload.style,"output_format":payload.output_format,"status":"queued","stage":"queued","progress":0,"message":"Production is queued.","created_at":now,"updated_at":now,"details":{}})
+    from .auto_runner import run_auto_job
+    background_tasks.add_task(run_auto_job, job_id, user["sub"], payload.prompt.strip(), payload.style, payload.output_format)
+    return {"job":job,"message":"Auto Studio production started."}
+
+@app.get("/api/auto/jobs", tags=["auto-studio"])
+async def get_auto_jobs(user: dict = Depends(require_user)):
+    return {"jobs":list_auto_jobs(user["sub"],20)}
+
+@app.get("/api/auto/jobs/{job_id}", tags=["auto-studio"])
+async def get_auto_job_status(job_id: str, user: dict = Depends(require_user)):
+    job = get_auto_job(job_id,user["sub"])
+    if job is None: raise HTTPException(status_code=404,detail="Auto Studio job not found.")
+    return {"job":job}
 
 @app.post("/api/auto/create", tags=["auto-studio"])
 async def auto_create(payload: AutoCreateRequest, user: dict = Depends(require_user)):
