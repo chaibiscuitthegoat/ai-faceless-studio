@@ -135,6 +135,10 @@ export default function Home() {
   const [productionItemNarration, setProductionItemNarration] = useState("");
   const [productionItemTransition, setProductionItemTransition] = useState("cut");
   const [productionItemAssets, setProductionItemAssets] = useState<string[]>([]);
+  const [renderSelectedIds, setRenderSelectedIds] = useState<string[]>([]);
+  const [renderAudioId, setRenderAudioId] = useState("");
+  const [renderBusy, setRenderBusy] = useState(false);
+  const [renderResult, setRenderResult] = useState<{ download_url: string; asset: Asset; size_bytes: number } | null>(null);
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
   const [projectNameDraft, setProjectNameDraft] = useState("");
   const [projectBriefDraft, setProjectBriefDraft] = useState("");
@@ -206,6 +210,23 @@ export default function Home() {
     } catch (error) { setNotice(error instanceof Error ? error.message : "Could not load production board."); }
     finally { setProductionBusy(false); }
   }
+  async function renderProductionVideo() {
+    if (!selectedProjectId || !renderSelectedIds.length) { setNotice("Choose at least one archived project video to render."); return; }
+    setRenderBusy(true); setRenderResult(null); setNotice("");
+    try {
+      const response = await apiFetch(API + "/api/projects/" + selectedProjectId + "/render", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ asset_ids: renderSelectedIds, audio_asset_id: renderAudioId || null, ratio: videoRatio }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Final video rendering failed.");
+      setRenderResult(data);
+      setAssets(current => [data.asset, ...current.filter(asset => asset.id !== data.asset.id)]);
+      setNotice("Final MP4 rendered and archived in My Assets.");
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Final video rendering failed."); }
+    finally { setRenderBusy(false); }
+  }
+
   async function saveProductionBoard(itemsOverride?: ProductionItem[]) {
     if (!selectedProjectId) { setNotice("Choose a project before saving its production pipeline."); return; }
     setProductionBusy(true);
@@ -836,6 +857,14 @@ export default function Home() {
             {(productionBoard?.items || []).length ? <div className="production-timeline">{productionBoard!.items.map((item,index) => <article className="production-timeline-item" key={item.id}><div className="production-step-number">{String(index+1).padStart(2,"0")}</div><div className="production-item-content"><strong>{item.title}</strong><p>{item.description || "No description added."}</p><span>{item.duration_seconds}s · {item.transition} · {item.asset_ids.length} linked assets</span>{item.narration && <blockquote>{item.narration}</blockquote>}<label>Status<select className="profile-style" value={item.status} onChange={e => updateProductionItem(item.id,{status:e.target.value as ProductionItem["status"]})}><option value="planned">Planned</option><option value="in-progress">In progress</option><option value="review">Review</option><option value="complete">Complete</option></select></label><div className="production-item-actions"><button className="text-button" onClick={() => setProductionBoard(current => current ? {...current,items:current.items.filter(entry => entry.id !== item.id).map((entry,i)=>({...entry,scene_number:i+1}))} : current)}>Remove</button></div></div></article>)}</div> : <p className="subhead">Your timeline is empty. Add your first scene or task above.</p>}
             <label className="production-notes-label">Production notes<textarea className="image-prompt" value={productionNotes} onChange={e => setProductionNotes(e.target.value)} placeholder="Review checklist, export requirements, handoff notes…"/></label>
             <div className="image-actions"><span>{productionBoard?.updated_at ? "Last saved " + new Date(productionBoard.updated_at).toLocaleString() : "Not saved yet"}</span><button onClick={() => void saveProductionBoard()} disabled={productionBusy}>{productionBusy ? "Saving…" : "Save production pipeline"}</button></div>
+            <div className="video-generation-panel render-export-panel">
+              <div className="story-scene-top"><span>FINAL VIDEO EXPORT</span><span>FFMPEG · MP4</span></div>
+              <p>Assemble archived video clips in the selected order. Optionally add a saved narration track. Only private, project-owned media is accepted.</p>
+              <div className="production-asset-picker"><strong>Choose archived video clips (up to 20)</strong>{assets.filter(asset => asset.project_id === selectedProjectId && asset.asset_type === "video" && typeof asset.metadata.storage_key === "string" && asset.metadata.storage_key.toString().includes("/videos/")).map(asset => <label key={asset.id}><input type="checkbox" checked={renderSelectedIds.includes(asset.id)} onChange={e => setRenderSelectedIds(current => e.target.checked ? [...current, asset.id] : current.filter(id => id !== asset.id))} disabled={!renderSelectedIds.includes(asset.id) && renderSelectedIds.length >= 20}/>{asset.name}</label>)}{!assets.some(asset => asset.project_id === selectedProjectId && asset.asset_type === "video" && typeof asset.metadata.storage_key === "string" && asset.metadata.storage_key.toString().includes("/videos/")) && <span>No archived video clips for this project yet. Generate a clip and archive it first.</span>}</div>
+              <label className="asset-project-label">Optional narration track<select className="profile-style" value={renderAudioId} onChange={e => setRenderAudioId(e.target.value)}><option value="">No separate narration track</option>{assets.filter(asset => asset.project_id === selectedProjectId && asset.asset_type === "audio" && typeof asset.metadata.storage_key === "string").map(asset => <option key={asset.id} value={asset.id}>{asset.name}</option>)}</select></label>
+              <div className="video-controls"><select className="profile-style" value={videoRatio} onChange={e => setVideoRatio(e.target.value)}><option value="1280:720">Landscape 16:9</option><option value="720:1280">Portrait 9:16</option></select><button onClick={() => void renderProductionVideo()} disabled={renderBusy || !userId || !renderSelectedIds.length}>{renderBusy ? "Rendering MP4…" : "Render final MP4"}</button></div>
+              {renderResult && <div className="video-task-status"><strong>Final MP4 ready</strong><span>{(renderResult.size_bytes / (1024 * 1024)).toFixed(1)} MB · Saved to My Assets</span><a href={renderResult.download_url} target="_blank" rel="noreferrer">Download rendered video</a></div>}
+            </div>
           </>}
         </section>}
         {active === "Storyboard Studio" && <section className="idea-panel"><div className="panel-top"><div><span className="eyebrow">STORYBOARD STUDIO</span><h2>Turn your idea into scenes.</h2><p>Generate a six-scene outline with narration, shot suggestions and production handoffs. {characterReference || worldReference ? "Saved creative references will guide scene continuity." : "Build Character or World references first to reuse them here."}</p></div><div className="sparkle-icon"><Clapperboard size={21}/></div></div><textarea className="image-prompt" value={storyBrief} onChange={e => setStoryBrief(e.target.value)} placeholder="A short animated story about an explorer discovering a hidden city..." aria-label="Storyboard story brief"/><div className="image-actions"><span>6 scenes · planning outline</span><button onClick={() => void generateStoryboard()} disabled={storyBusy}><Sparkles size={16}/>{storyBusy ? "Building scenes…" : "Generate storyboard"}</button></div></section>}
