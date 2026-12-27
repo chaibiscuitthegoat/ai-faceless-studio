@@ -79,6 +79,7 @@ Animation Studio can submit and check text-to-video tasks through the Runway Dev
 ```env
 RUNWAYML_API_SECRET=your_runway_developer_api_key
 RUNWAY_VIDEO_MODEL=gen4.5
+RUNWAY_OUTPUT_HOSTS=exact-output-host.example
 ```
 
 The API exposes `GET /api/video/providers`, `POST /api/video/generate`, and `GET /api/video/tasks/{task_id}`. The browser never receives the API key. Generated Runway output URLs are temporary (24–48 hours); durable media storage and project asset management are still required before production launch. Review provider billing and task estimates before generating.
