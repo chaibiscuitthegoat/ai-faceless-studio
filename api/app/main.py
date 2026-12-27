@@ -73,12 +73,17 @@ async def post_project(payload: ProjectCreate):
 class ImageRequest(BaseModel):
     prompt: str = Field(min_length=5, max_length=2000)
     size: str = Field(default="1024x1024", pattern="^(1024x1024|1024x1536|1536x1024)$")
+    character_reference: dict | None = None
+    world_reference: dict | None = None
 
 
 @app.post("/api/image/generate", tags=["image-studio"])
 async def image_generate(payload: ImageRequest):
     try:
-        image_url, provider = await generate_image(payload.prompt.strip(), payload.size)
+        from .character_studio import format_reference_context
+        reference_context = format_reference_context(payload.character_reference, payload.world_reference)
+        prompt = payload.prompt.strip() + (f"\n\nContinuity references:\n{reference_context}" if reference_context else "")
+        image_url, provider = await generate_image(prompt, payload.size)
         return {"image_url": image_url, "provider": provider}
     except ImageProviderNotConfigured as exc:
         raise HTTPException(status_code=503, detail="Image generation is not configured yet. Add IMAGE_API_BASE_URL, IMAGE_API_KEY, and IMAGE_MODEL to the API server environment.") from exc
@@ -91,12 +96,17 @@ async def image_generate(payload: ImageRequest):
 class StoryboardRequest(BaseModel):
     brief: str = Field(min_length=5, max_length=4000)
     scene_count: int = Field(default=6, ge=3, le=12)
+    character_reference: dict | None = None
+    world_reference: dict | None = None
 
 
 @app.post("/api/storyboard/generate", tags=["storyboard-studio"])
 async def storyboard_generate(payload: StoryboardRequest):
     try:
-        plan, provider = await create_plan(payload.brief.strip())
+        from .character_studio import format_reference_context
+        reference_context = format_reference_context(payload.character_reference, payload.world_reference)
+        planning_brief = payload.brief.strip() + (f"\n\nContinuity references:\n{reference_context}" if reference_context else "")
+        plan, provider = await create_plan(planning_brief)
         workflow = plan.get("workflow") or []
         directions = plan.get("creative_directions") or []
         scenes = []
