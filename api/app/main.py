@@ -22,7 +22,7 @@ from .animation_studio import create_animation_plan
 from .runway_video import VideoProviderNotConfigured, create_video_task, get_video_task, video_provider_status
 from .image_studio import ImageProviderNotConfigured, generate_image
 from .media_storage import MediaStorageNotConfigured, create_download_url, storage_status, upload_bytes
-from .storage import create_asset, create_project, get_asset, get_project, initialize, list_assets, list_projects, save_project_reference
+from .storage import create_asset, create_project, get_asset, get_project, initialize, list_assets, list_projects, save_project_reference, update_asset
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -43,7 +43,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -80,6 +80,25 @@ class AssetCreate(BaseModel):
 @app.get("/api/assets", tags=["assets"])
 async def get_assets(project_id: str | None = None):
     return {"assets": list_assets(project_id)}
+
+
+
+class AssetUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    project_id: str | None = Field(default=None, max_length=80)
+
+
+@app.patch('/api/assets/{asset_id}', tags=['assets'])
+async def patch_asset(asset_id: str, payload: AssetUpdate):
+    updates = payload.model_dump(exclude_unset=True)
+    try:
+        asset = update_asset(asset_id, updates)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail='Project not found.') from exc
+    if asset is None:
+        raise HTTPException(status_code=404, detail='Asset not found.')
+    return {'asset': asset}
+
 
 @app.get("/api/storage/status", tags=["assets"])
 async def get_storage_status():
