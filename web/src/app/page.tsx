@@ -163,6 +163,24 @@ export default function Home() {
   const [chatBusy, setChatBusy] = useState(false);
   const [chatLoading, setChatLoading] = useState(false);
   const [chatProviderReady, setChatProviderReady] = useState(false);\n  const [youtubeStatus, setYoutubeStatus] = useState<any>(null);\n  const [youtubeOverview, setYoutubeOverview] = useState<any>(null);\n  const [youtubeBusy, setYoutubeBusy] = useState(false);\n  const [youtubeTrendQuery, setYoutubeTrendQuery] = useState("");\n  const [youtubeTrendResults, setYoutubeTrendResults] = useState<any[]>([]);\n  const [youtubeTitleTopic, setYoutubeTitleTopic] = useState("");\n  const [youtubeTitleIdeas, setYoutubeTitleIdeas] = useState("");
+  useEffect(() => {
+    if (active === "YouTube Intelligence" && userId) void loadYouTubeStatus();
+  }, [active, userId]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const result = params.get("youtube");
+    if (result === "connected") {
+      setActive("YouTube Intelligence");
+      setNotice("YouTube channel connected successfully. Refresh channel analytics to load your videos.");
+      window.history.replaceState({}, "", window.location.pathname);
+    } else if (result === "authorization_failed" || result === "connection_error") {
+      setActive("YouTube Intelligence");
+      setNotice("YouTube authorization did not complete. Check Google OAuth configuration and try again.");
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+  }, []);
+
   const nav = [{label:"Overview",icon:Compass},{label:"Auto Studio",icon:WandSparkles},{label:"YouTube Intelligence",icon:Youtube},{label:"Production Pipeline",icon:ListChecks},{label:"Chat Studio",icon:Mic2},{label:"AI Director",icon:Sparkles},{label:"Image Studio",icon:Image}, {label:"Design Studio",icon:Layers3},{label:"Storyboard Studio",icon:Clapperboard},{label:"Audio Studio",icon:AudioLines},{label:"Animation Studio",icon:WandSparkles}, {label:"Video Studio",icon:Clapperboard},{label:"Character Studio",icon:UserRound},{label:"World Studio",icon:Globe2},{label:"My Projects",icon:FolderOpen},{label:"My Assets",icon:Image},{label:"Studios",icon:Layers3}];
 
 
