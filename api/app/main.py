@@ -195,7 +195,7 @@ async def image_generate(payload: ImageRequest):
                 "metadata": {"storage_key": key, "content_type": content_type, "size_bytes": len(image_bytes), "durable": True},
             })
             download_url = await asyncio.to_thread(create_download_url, key)
-            return {"image_url": download_url, "provider": provider, "asset_id": asset["id"], "stored": True}
+            return {"image_url": download_url, "provider": provider, "asset_id": asset["id"], "asset": asset, "stored": True}
         return {"image_url": image_url, "provider": provider, "stored": False}
     except ImageProviderNotConfigured as exc:
         raise HTTPException(status_code=503, detail="Image generation is not configured yet. Add IMAGE_API_BASE_URL, IMAGE_API_KEY, and IMAGE_MODEL to the API server environment.") from exc
