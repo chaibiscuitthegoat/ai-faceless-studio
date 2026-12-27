@@ -218,6 +218,24 @@ async def get_storage_status():
     return storage_status()
 
 
+@app.get("/api/assets/{asset_id}/preview", tags=["assets"])
+async def preview_asset(asset_id: str, user: dict = Depends(require_user)):
+    asset = get_asset(asset_id, user["sub"])
+    if asset is None:
+        raise HTTPException(status_code=404, detail="Asset not found.")
+    key = (asset.get("metadata") or {}).get("storage_key")
+    if key:
+        try:
+            url = await asyncio.to_thread(create_download_url, key, 300)
+            return {"url": url, "expires_in": 300}
+        except MediaStorageNotConfigured as exc:
+            raise HTTPException(status_code=503, detail="Media storage is not configured.") from exc
+    source_url = asset.get("source_url", "")
+    if source_url.startswith("https://"):
+        return {"url": source_url, "expires_in": None}
+    raise HTTPException(status_code=404, detail="No preview is available for this asset.")
+
+
 @app.get("/api/assets/{asset_id}/download", tags=["assets"])
 async def download_asset(asset_id: str, user: dict = Depends(require_user)):
     asset = get_asset(asset_id, user["sub"])
