@@ -131,7 +131,7 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
             )
             narration_text, _ = await chat_reply([{"role": "user", "content": script_request}])
         else:
-            narration_text = " ".join(item["narration"] for item in scene_notes if item["narration"])
+            narration_text = "\n".join(item["narration"] for item in scene_notes if item["narration"])
         subtitle_segments = [{"narration": part.strip()} for part in narration_text.split("\n") if part.strip()]
         if not subtitle_segments and narration_text.strip():
             subtitle_segments = [{"narration": narration_text.strip()}]
