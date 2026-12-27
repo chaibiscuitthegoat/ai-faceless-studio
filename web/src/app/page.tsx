@@ -16,6 +16,8 @@ type StudioProfile = { name: string; brief: string; style: string; [key: string]
 type Plan = { project_title: string; summary: string; audience: string; creative_directions: string[]; workflow: { step: string; studio: string; action: string }[]; deliverables: string[] };
 type ChatConversation = { id: string; title: string; created_at: string; updated_at: string; last_message?: string; message_count?: number };
 type ChatMessage = { id: string; role: "user" | "assistant"; content: string; provider?: string | null; created_at: string };
+type ProductionItem = { id: string; scene_number: number; title: string; description: string; duration_seconds: number; transition: string; status: "planned" | "in-progress" | "review" | "complete"; asset_ids: string[]; narration: string };
+type ProductionBoard = { project_id: string; title: string; status: string; items: ProductionItem[]; notes: string; updated_at: string };
 const API = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
 
 function AssetThumbnail({ asset }: { asset: Asset }) {
@@ -117,6 +119,17 @@ export default function Home() {
   const [assetBusy, setAssetBusy] = useState(false);
   const [confirmDeleteAssetId, setConfirmDeleteAssetId] = useState<string | null>(null);
   const [selectedProjectId, setSelectedProjectId] = useState("");
+  const [productionBoard, setProductionBoard] = useState<ProductionBoard | null>(null);
+  const [productionBusy, setProductionBusy] = useState(false);
+  const [productionTitle, setProductionTitle] = useState("");
+  const [productionStatus, setProductionStatus] = useState("planning");
+  const [productionNotes, setProductionNotes] = useState("");
+  const [productionItemTitle, setProductionItemTitle] = useState("");
+  const [productionItemDescription, setProductionItemDescription] = useState("");
+  const [productionItemDuration, setProductionItemDuration] = useState("10");
+  const [productionItemNarration, setProductionItemNarration] = useState("");
+  const [productionItemTransition, setProductionItemTransition] = useState("cut");
+  const [productionItemAssets, setProductionItemAssets] = useState<string[]>([]);
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
   const [projectNameDraft, setProjectNameDraft] = useState("");
   const [projectBriefDraft, setProjectBriefDraft] = useState("");
@@ -141,7 +154,7 @@ export default function Home() {
   const [chatBusy, setChatBusy] = useState(false);
   const [chatLoading, setChatLoading] = useState(false);
   const [chatProviderReady, setChatProviderReady] = useState(false);
-  const nav = [{label:"Overview",icon:Compass},{label:"Chat Studio",icon:Mic2},{label:"AI Director",icon:Sparkles},{label:"Image Studio",icon:Image}, {label:"Design Studio",icon:Layers3},{label:"Storyboard Studio",icon:Clapperboard},{label:"Audio Studio",icon:AudioLines},{label:"Animation Studio",icon:WandSparkles}, {label:"Video Studio",icon:Clapperboard},{label:"Character Studio",icon:UserRound},{label:"World Studio",icon:Globe2},{label:"My Projects",icon:FolderOpen},{label:"My Assets",icon:Image},{label:"Studios",icon:Layers3}];
+  const nav = [{label:"Overview",icon:Compass},{label:"Production Pipeline",icon:ListChecks},{label:"Chat Studio",icon:Mic2},{label:"AI Director",icon:Sparkles},{label:"Image Studio",icon:Image}, {label:"Design Studio",icon:Layers3},{label:"Storyboard Studio",icon:Clapperboard},{label:"Audio Studio",icon:AudioLines},{label:"Animation Studio",icon:WandSparkles}, {label:"Video Studio",icon:Clapperboard},{label:"Character Studio",icon:UserRound},{label:"World Studio",icon:Globe2},{label:"My Projects",icon:FolderOpen},{label:"My Assets",icon:Image},{label:"Studios",icon:Layers3}];
 
   async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
     if (!supabase) throw new Error("Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY to enable sign-in.");
@@ -151,6 +164,42 @@ export default function Home() {
     const headers = new Headers(init.headers);
     headers.set("Authorization", `Bearer ${token}`);
     return fetch(input, { ...init, headers });
+  }
+
+  async function loadProductionBoard(projectId: string) {
+    if (!projectId) { setProductionBoard(null); return; }
+    setProductionBusy(true);
+    try {
+      const response = await apiFetch(API + "/api/projects/" + projectId + "/production");
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not load production board.");
+      const board = data.board as ProductionBoard | null;
+      setProductionBoard(board);
+      setProductionTitle(board?.title || ((projects.find(project => project.id === projectId)?.name || "Project") + " production"));
+      setProductionStatus(board?.status || "planning");
+      setProductionNotes(board?.notes || "");
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not load production board."); }
+    finally { setProductionBusy(false); }
+  }
+  async function saveProductionBoard(itemsOverride?: ProductionItem[]) {
+    if (!selectedProjectId) { setNotice("Choose a project before saving its production pipeline."); return; }
+    setProductionBusy(true);
+    try {
+      const response = await apiFetch(API + "/api/projects/" + selectedProjectId + "/production", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: productionTitle.trim() || "Production board", status: productionStatus, notes: productionNotes, items: itemsOverride || productionBoard?.items || [] }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not save production board.");
+      setProductionBoard(data.board); setNotice("Production pipeline saved.");
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not save production board."); }
+    finally { setProductionBusy(false); }
+  }
+  function addProductionItem() {
+    if (!productionItemTitle.trim()) { setNotice("Add a scene or task title first."); return; }
+    const items = [...(productionBoard?.items || []), { id: crypto.randomUUID(), scene_number: (productionBoard?.items.length || 0) + 1, title: productionItemTitle.trim(), description: productionItemDescription.trim(), duration_seconds: Math.max(1, Math.min(3600, Number(productionItemDuration) || 10)), transition: productionItemTransition, status: "planned" as const, asset_ids: productionItemAssets, narration: productionItemNarration.trim() }];
+    setProductionBoard(current => current ? { ...current, items } : { project_id: selectedProjectId, title: productionTitle || "Production board", status: productionStatus, items, notes: productionNotes, updated_at: new Date().toISOString() });
+    setProductionItemTitle(""); setProductionItemDescription(""); setProductionItemNarration(""); setProductionItemAssets([]);
+  }
+  function updateProductionItem(itemId: string, patch: Partial<ProductionItem>) {
+    setProductionBoard(current => current ? { ...current, items: current.items.map(item => item.id === itemId ? { ...item, ...patch } : item) } : current);
   }
 
   async function sendMagicLink() {
@@ -739,6 +788,19 @@ export default function Home() {
           </div>
         </section>}
         {active !== "Chat Studio" && <>
+        {active === "Production Pipeline" && <section className="idea-panel production-panel">
+          <div className="panel-top"><div><span className="eyebrow">PHASE 7 · CREATIVE PRODUCTION PIPELINE</span><h2>Bring every studio into one production flow.</h2><p>Build a scene-by-scene timeline, connect saved assets, track progress and keep production notes with each project.</p></div><div className="sparkle-icon"><ListChecks size={21}/></div></div>
+          <label className="asset-project-label">Project<select className="profile-style" value={selectedProjectId} onChange={e => { setSelectedProjectId(e.target.value); void loadProductionBoard(e.target.value); }}><option value="">Choose a project…</option>{projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
+          {!projects.length && <p className="subhead">Create a project first in My Projects to start a production pipeline.</p>}
+          {selectedProjectId && <>
+            <div className="production-board-fields"><label>Production title<input value={productionTitle} onChange={e => setProductionTitle(e.target.value)} placeholder="Production title"/></label><label>Overall status<select className="profile-style" value={productionStatus} onChange={e => setProductionStatus(e.target.value)}><option value="planning">Planning</option><option value="in-production">In production</option><option value="review">Review</option><option value="complete">Complete</option><option value="on-hold">On hold</option></select></label></div>
+            <div className="production-add-card"><h3>Add a scene or production task</h3><input value={productionItemTitle} onChange={e => setProductionItemTitle(e.target.value)} placeholder="Scene or task title"/><textarea className="image-prompt" value={productionItemDescription} onChange={e => setProductionItemDescription(e.target.value)} placeholder="Visual direction or production notes"/><div className="production-board-fields"><label>Duration (seconds)<input type="number" min="1" max="3600" value={productionItemDuration} onChange={e => setProductionItemDuration(e.target.value)}/></label><label>Transition<select className="profile-style" value={productionItemTransition} onChange={e => setProductionItemTransition(e.target.value)}><option value="cut">Cut</option><option value="fade">Fade</option><option value="dissolve">Dissolve</option><option value="wipe">Wipe</option><option value="match-cut">Match cut</option><option value="other">Other</option></select></label></div><textarea className="image-prompt" value={productionItemNarration} onChange={e => setProductionItemNarration(e.target.value)} placeholder="Narration or dialogue for this scene"/><div className="production-asset-picker"><strong>Attach saved assets</strong>{assets.length ? assets.map(asset => <label key={asset.id}><input type="checkbox" checked={productionItemAssets.includes(asset.id)} onChange={e => setProductionItemAssets(current => e.target.checked ? [...current, asset.id] : current.filter(id => id !== asset.id))}/>{asset.name} · {asset.asset_type}</label>) : <span>No saved assets yet. Generate and save media in the studios first.</span>}</div><button onClick={addProductionItem} disabled={!productionItemTitle.trim()}>Add to timeline</button></div>
+            <div className="production-timeline-heading"><h3>Production timeline</h3><span>{productionBoard?.items.length || 0} items · {(productionBoard?.items || []).reduce((sum,item) => sum + item.duration_seconds,0)} sec total</span></div>
+            {(productionBoard?.items || []).length ? <div className="production-timeline">{productionBoard!.items.map((item,index) => <article className="production-timeline-item" key={item.id}><div className="production-step-number">{String(index+1).padStart(2,"0")}</div><div className="production-item-content"><strong>{item.title}</strong><p>{item.description || "No description added."}</p><span>{item.duration_seconds}s · {item.transition} · {item.asset_ids.length} linked assets</span>{item.narration && <blockquote>{item.narration}</blockquote>}<label>Status<select className="profile-style" value={item.status} onChange={e => updateProductionItem(item.id,{status:e.target.value as ProductionItem["status"]})}><option value="planned">Planned</option><option value="in-progress">In progress</option><option value="review">Review</option><option value="complete">Complete</option></select></label><div className="production-item-actions"><button className="text-button" onClick={() => setProductionBoard(current => current ? {...current,items:current.items.filter(entry => entry.id !== item.id).map((entry,i)=>({...entry,scene_number:i+1}))} : current)}>Remove</button></div></div></article>)}</div> : <p className="subhead">Your timeline is empty. Add your first scene or task above.</p>}
+            <label className="production-notes-label">Production notes<textarea className="image-prompt" value={productionNotes} onChange={e => setProductionNotes(e.target.value)} placeholder="Review checklist, export requirements, handoff notes…"/></label>
+            <div className="image-actions"><span>{productionBoard?.updated_at ? "Last saved " + new Date(productionBoard.updated_at).toLocaleString() : "Not saved yet"}</span><button onClick={() => void saveProductionBoard()} disabled={productionBusy}>{productionBusy ? "Saving…" : "Save production pipeline"}</button></div>
+          </>}
+        </section>}
         {active === "Storyboard Studio" && <section className="idea-panel"><div className="panel-top"><div><span className="eyebrow">STORYBOARD STUDIO</span><h2>Turn your idea into scenes.</h2><p>Generate a six-scene outline with narration, shot suggestions and production handoffs. {characterReference || worldReference ? "Saved creative references will guide scene continuity." : "Build Character or World references first to reuse them here."}</p></div><div className="sparkle-icon"><Clapperboard size={21}/></div></div><textarea className="image-prompt" value={storyBrief} onChange={e => setStoryBrief(e.target.value)} placeholder="A short animated story about an explorer discovering a hidden city..." aria-label="Storyboard story brief"/><div className="image-actions"><span>6 scenes · planning outline</span><button onClick={() => void generateStoryboard()} disabled={storyBusy}><Sparkles size={16}/>{storyBusy ? "Building scenes…" : "Generate storyboard"}</button></div></section>}
         {storyboard && active === "Storyboard Studio" && <section className="plan-panel"><div className="section-heading"><div><span className="eyebrow">STORYBOARD · {storyboard.provider}</span><h2>{storyboard.title}</h2></div></div><p className="subhead">{storyboard.summary}</p><div className="story-scene-grid">{storyboard.scenes.map(scene => <article className="story-scene" key={scene.scene_number}><div className="story-scene-top"><span>SCENE {String(scene.scene_number).padStart(2,"0")}</span><span>{scene.shot}</span></div><h3>{scene.title}</h3><p>{scene.visual}</p><div className="scene-narration"><strong>NARRATION</strong><p>{scene.narration}</p></div><span className="scene-studio">{scene.studio}</span><div className="storyboard-frame-actions"><button className="copy-prompt" onClick={() => void generateStoryboardSceneImage(scene)} disabled={Boolean(sceneImageBusy[scene.scene_number])}>{sceneImageBusy[scene.scene_number] ? "Generating frame…" : scene.image_url ? "Regenerate frame" : "Generate scene frame"}</button></div>{scene.image_url && <img className="storyboard-frame-preview" src={scene.image_url} alt={`Generated storyboard frame for scene ${scene.scene_number}: ${scene.title}`} loading="lazy"/>}</article>)}</div></section>}
 
