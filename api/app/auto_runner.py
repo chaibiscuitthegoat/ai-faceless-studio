@@ -123,16 +123,16 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
         if chat_provider_status()["configured"]:
             script_request = (
                 "Write an original, natural voiceover script for this video. "
-                "Return only the spoken narration, with no headings or production notes. "
+                "Return only the spoken narration, with no headings or production notes. Put one short narration paragraph on each line, one line per scene. "
                 "Keep it concise and aligned to these scenes. Creator brief: " + prompt +
-                "\\nScenes: " + "\\n".join(
+                "\nScenes: " + "\n".join(
                     f"{item['scene_number']}. {item['title']}: {item['narration']}" for item in scene_notes
                 )
             )
             narration_text, _ = await chat_reply([{"role": "user", "content": script_request}])
         else:
             narration_text = " ".join(item["narration"] for item in scene_notes if item["narration"])
-        subtitle_segments = [{"narration": part.strip()} for part in narration_text.split("\\n") if part.strip()]
+        subtitle_segments = [{"narration": part.strip()} for part in narration_text.split("\n") if part.strip()]
         if not subtitle_segments and narration_text.strip():
             subtitle_segments = [{"narration": narration_text.strip()}]
         subtitles_srt = create_srt(subtitle_segments) if subtitle_segments else ""
