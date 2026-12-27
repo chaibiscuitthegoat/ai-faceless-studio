@@ -9,11 +9,12 @@ from uuid import uuid4
 
 from dotenv import load_dotenv
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, HttpUrl
 
+from .auth import require_user
 from .director import create_plan
 
 from .character_studio import create_character_profile, create_world_profile
@@ -64,8 +65,8 @@ async def api_info():
 
 
 @app.get("/api/projects", tags=["projects"])
-async def get_projects():
-    return {"projects": list_projects()}
+async def get_projects(user: dict = Depends(require_user)):
+    return {"projects": list_projects(user["sub"])}
 
 class AssetCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
@@ -78,8 +79,8 @@ class AssetCreate(BaseModel):
 
 
 @app.get("/api/assets", tags=["assets"])
-async def get_assets(project_id: str | None = None):
-    return {"assets": list_assets(project_id)}
+async def get_assets(project_id: str | None = None, user: dict = Depends(require_user)):
+    return {"assets": list_assets(project_id, user["sub"])}
 
 
 
@@ -89,10 +90,10 @@ class AssetUpdate(BaseModel):
 
 
 @app.patch('/api/assets/{asset_id}', tags=['assets'])
-async def patch_asset(asset_id: str, payload: AssetUpdate):
+async def patch_asset(asset_id: str, payload: AssetUpdate, user: dict = Depends(require_user)):
     updates = payload.model_dump(exclude_unset=True)
     try:
-        asset = update_asset(asset_id, updates)
+        asset = update_asset(asset_id, updates, user["sub"])
     except ValueError as exc:
         raise HTTPException(status_code=404, detail='Project not found.') from exc
     if asset is None:
@@ -106,8 +107,8 @@ async def get_storage_status():
 
 
 @app.get("/api/assets/{asset_id}/download", tags=["assets"])
-async def download_asset(asset_id: str):
-    asset = get_asset(asset_id)
+async def download_asset(asset_id: str, user: dict = Depends(require_user)):
+    asset = get_asset(asset_id, user["sub"])
     if asset is None:
         raise HTTPException(status_code=404, detail="Asset not found.")
     key = (asset.get("metadata") or {}).get("storage_key")
@@ -124,7 +125,7 @@ async def download_asset(asset_id: str):
 
 
 @app.post("/api/assets", status_code=201, tags=["assets"])
-async def post_asset(payload: AssetCreate):
+async def post_asset(payload: AssetCreate, user: dict = Depends(require_user)):
     asset = {
         "id": str(uuid4()),
         "project_id": payload.project_id,
@@ -135,6 +136,7 @@ async def post_asset(payload: AssetCreate):
         "prompt": payload.prompt.strip(),
         "created_at": datetime.now(timezone.utc).isoformat(),
         "metadata": payload.metadata,
+        "owner_id": user["sub"],
     }
     try:
         return {"asset": create_asset(asset)}
@@ -145,13 +147,13 @@ async def post_asset(payload: AssetCreate):
 
 
 @app.post("/api/projects", status_code=201, tags=["projects"])
-async def post_project(payload: ProjectCreate):
+async def post_project(payload: ProjectCreate, user: dict = Depends(require_user)):
     brief = payload.brief.strip()
     if len(brief) < 3:
         raise HTTPException(status_code=422, detail="Please enter a longer project brief.")
     name = (payload.name or brief.splitlines()[0]).strip()[:80] or "Untitled project"
     created_at = datetime.now(timezone.utc).isoformat()
-    return {"project": create_project(str(uuid4()), name, brief, created_at)}
+    return {"project": create_project(str(uuid4()), name, brief, created_at, user["sub"])}
 
 
 class ProjectReferenceRequest(BaseModel):
@@ -160,16 +162,16 @@ class ProjectReferenceRequest(BaseModel):
 
 
 @app.get("/api/projects/{project_id}", tags=["projects"])
-async def get_project_detail(project_id: str):
-    project = get_project(project_id)
+async def get_project_detail(project_id: str, user: dict = Depends(require_user)):
+    project = get_project(project_id, user["sub"])
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found.")
     return {"project": project}
 
 
 @app.put("/api/projects/{project_id}/references", tags=["projects"])
-async def put_project_reference(project_id: str, payload: ProjectReferenceRequest):
-    project = save_project_reference(project_id, payload.reference_kind, payload.profile)
+async def put_project_reference(project_id: str, payload: ProjectReferenceRequest, user: dict = Depends(require_user)):
+    project = save_project_reference(project_id, payload.reference_kind, payload.profile, user["sub"])
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found.")
     return {"project": project}
@@ -184,7 +186,7 @@ class ImageRequest(BaseModel):
 
 
 @app.post("/api/image/generate", tags=["image-studio"])
-async def image_generate(payload: ImageRequest):
+async def image_generate(payload: ImageRequest, user: dict = Depends(require_user)):
     try:
         from .character_studio import format_reference_context
         reference_context = format_reference_context(payload.character_reference, payload.world_reference)
@@ -199,7 +201,7 @@ async def image_generate(payload: ImageRequest):
                 raise HTTPException(status_code=502, detail="The image provider returned invalid image data.") from exc
             if len(image_bytes) > 20 * 1024 * 1024:
                 raise HTTPException(status_code=413, detail="Generated image exceeds the 20 MB storage limit.")
-            if payload.project_id and get_project(payload.project_id) is None:
+            if payload.project_id and get_project(payload.project_id, user["sub"]) is None:
                 raise HTTPException(status_code=404, detail="Project not found.")
             asset_id = str(uuid4())
             extension = "jpg" if content_type == "image/jpeg" else "webp" if content_type == "image/webp" else "png"
@@ -212,6 +214,7 @@ async def image_generate(payload: ImageRequest):
                 "provider": provider, "prompt": payload.prompt.strip(),
                 "created_at": datetime.now(timezone.utc).isoformat(),
                 "metadata": {"storage_key": key, "content_type": content_type, "size_bytes": len(image_bytes), "durable": True},
+                "owner_id": user["sub"],
             })
             download_url = await asyncio.to_thread(create_download_url, key)
             return {"image_url": download_url, "provider": provider, "asset_id": asset["id"], "asset": asset, "stored": True}
@@ -270,7 +273,7 @@ async def video_providers():
 
 
 @app.post("/api/video/generate", tags=["video-studio"])
-async def video_generate(payload: VideoGenerateRequest):
+async def video_generate(payload: VideoGenerateRequest, user: dict = Depends(require_user)):
     try:
         return await create_video_task(payload.prompt, payload.ratio)
     except VideoProviderNotConfigured as exc:
@@ -284,7 +287,7 @@ async def video_generate(payload: VideoGenerateRequest):
 
 
 @app.get("/api/video/tasks/{task_id}", tags=["video-studio"])
-async def video_task_status(task_id: str):
+async def video_task_status(task_id: str, user: dict = Depends(require_user)):
     try:
         return await get_video_task(task_id)
     except VideoProviderNotConfigured as exc:
@@ -300,14 +303,14 @@ class VideoArchiveRequest(BaseModel):
 
 
 @app.post("/api/video/tasks/{task_id}/archive", tags=["video-studio"])
-async def archive_video_task(task_id: str, payload: VideoArchiveRequest):
+async def archive_video_task(task_id: str, payload: VideoArchiveRequest, user: dict = Depends(require_user)):
     try:
         task = await get_video_task(task_id)
         if task.get("status") != "SUCCEEDED" or not task.get("output_url"):
             raise HTTPException(status_code=409, detail="Only completed Runway videos can be archived.")
         if not storage_status()["configured"]:
             raise HTTPException(status_code=503, detail="Private media storage is not configured.")
-        if payload.project_id and get_project(payload.project_id) is None:
+        if payload.project_id and get_project(payload.project_id, user["sub"]) is None:
             raise HTTPException(status_code=404, detail="Project not found.")
         from .video_archive import download_runway_output
         video_bytes = await download_runway_output(task["output_url"])
@@ -321,6 +324,7 @@ async def archive_video_task(task_id: str, payload: VideoArchiveRequest):
             "provider": "runway", "prompt": "",
             "created_at": datetime.now(timezone.utc).isoformat(),
             "metadata": {"storage_key": key, "content_type": "video/mp4", "size_bytes": len(video_bytes), "durable": True, "task_id": task_id},
+            "owner_id": user["sub"],
         })
         download_url = await asyncio.to_thread(create_download_url, key)
         return {"asset": asset, "download_url": download_url, "stored": True}
