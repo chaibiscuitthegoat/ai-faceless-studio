@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field, HttpUrl
 from .auth import require_user
 from . import youtube_integration as youtube
 from . import youtube_monitoring
+from . import youtube_insights
 from .director import create_plan
 from .chat_studio import provider_status as chat_provider_status, reply as chat_reply
 
@@ -1047,6 +1048,13 @@ async def youtube_disconnect(user: dict = Depends(require_user)):
 @app.get("/api/youtube/tracking", tags=["youtube"])
 async def youtube_video_tracking(user: dict = Depends(require_user)):
     return {"videos": youtube.tracking(user["sub"])}
+
+
+@app.get("/api/youtube/insights", tags=["youtube"])
+async def youtube_performance_insights(days: int = 30, user: dict = Depends(require_user)):
+    if days < 7 or days > 90:
+        raise HTTPException(status_code=422, detail="days must be between 7 and 90.")
+    return youtube_insights.insights(user["sub"], days)
 
 
 @app.get("/api/youtube/overview", tags=["youtube"])
