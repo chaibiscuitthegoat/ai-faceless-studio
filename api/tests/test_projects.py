@@ -160,6 +160,8 @@ def test_generated_image_is_archived_to_private_object_storage(tmp_path, monkeyp
     monkeypatch.setattr(main_module, "create_download_url", lambda key: "https://storage.example.test/signed-image")
     image_data = base64.b64encode(b"fake-png-bytes").decode("ascii")
     async def fake_generate_image(prompt, size):
+        assert "Art direction: Cinematic lighting" in prompt
+        assert size == "1024x1024"
         return f"data:image/png;base64,{image_data}", "test-image-model"
     monkeypatch.setattr(main_module, "generate_image", fake_generate_image)
 
@@ -167,7 +169,7 @@ def test_generated_image_is_archived_to_private_object_storage(tmp_path, monkeyp
         project = client.post("/api/projects", json={"brief": "A space exploration short film"}).json()["project"]
         response = client.post(
             "/api/image/generate",
-            json={"prompt": "A colorful illustrated moon base", "project_id": project["id"]},
+            json={"prompt": "A colorful illustrated moon base", "project_id": project["id"], "style": "cinematic"},
         )
         assert response.status_code == 200
         payload = response.json()
@@ -306,3 +308,57 @@ def test_s3_adapter_rejects_traversal_key(monkeypatch):
         assert False, "Expected traversal key to be rejected"
     except ValueError as error:
         assert "Invalid" in str(error)
+
+
+
+def test_image_provider_status_does_not_expose_credentials(monkeypatch):
+    monkeypatch.setenv("IMAGE_API_BASE_URL", "https://images.example.test/v1")
+    monkeypatch.setenv("IMAGE_API_KEY", "private-test-key")
+    monkeypatch.setenv("IMAGE_MODEL", "image-model")
+    with TestClient(app) as client:
+        response = client.get("/api/image/status")
+    assert response.status_code == 200
+    assert response.json() == {
+        "configured": True,
+        "provider": "OpenAI-compatible",
+        "model": "image-model",
+    }
+    assert "private-test-key" not in response.text
+
+
+def test_image_generation_saves_provider_url_as_external_asset(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "external-image.db")
+    async def fake_generate_image(prompt, size):
+        assert "Art direction: Original detailed illustration" in prompt
+        assert size == "1536x1024"
+        return "https://cdn.example.test/generated.png", "test-image-model"
+    monkeypatch.setattr(main_module, "generate_image", fake_generate_image)
+    with TestClient(app) as client:
+        response = client.post("/api/image/generate", json={
+            "prompt": "An illustrated floating botanical garden",
+            "style": "illustration",
+            "size": "1536x1024",
+        })
+        assert response.status_code == 200
+        data = response.json()
+        assert data["stored"] is False
+        assert data["asset"]["source_url"] == "https://cdn.example.test/generated.png"
+        assert data["asset"]["metadata"]["durable"] is False
+        assets = client.get("/api/assets").json()["assets"]
+        assert len(assets) == 1
+        assert assets[0]["id"] == data["asset_id"]
+
+
+def test_image_generation_rejects_invalid_project_before_provider_call(monkeypatch):
+    called = {"value": False}
+    async def fake_generate_image(prompt, size):
+        called["value"] = True
+        return "https://cdn.example.test/generated.png", "test-image-model"
+    monkeypatch.setattr(main_module, "generate_image", fake_generate_image)
+    with TestClient(app) as client:
+        response = client.post("/api/image/generate", json={
+            "prompt": "A colorful illustrated mountain village",
+            "project_id": "not-owned",
+        })
+    assert response.status_code == 404
+    assert called["value"] is False
