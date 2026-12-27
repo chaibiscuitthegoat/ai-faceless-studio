@@ -23,7 +23,7 @@ from .animation_studio import create_animation_plan
 from .runway_video import VideoProviderNotConfigured, create_video_task, get_video_task, video_provider_status
 from .image_studio import ImageProviderNotConfigured, generate_image
 from .media_storage import MediaStorageNotConfigured, create_download_url, storage_status, upload_bytes
-from .storage import create_asset, create_project, get_asset, get_project, initialize, list_assets, list_projects, save_project_reference, update_asset
+from .storage import create_asset, create_project, delete_project, get_asset, get_project, initialize, list_assets, list_projects, save_project_reference, update_asset, update_project
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -44,7 +44,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -154,6 +154,29 @@ async def post_project(payload: ProjectCreate, user: dict = Depends(require_user
     name = (payload.name or brief.splitlines()[0]).strip()[:80] or "Untitled project"
     created_at = datetime.now(timezone.utc).isoformat()
     return {"project": create_project(str(uuid4()), name, brief, created_at, user["sub"])}
+
+
+class ProjectUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    brief: str | None = Field(default=None, min_length=3, max_length=2000)
+
+
+@app.patch("/api/projects/{project_id}", tags=["projects"])
+async def patch_project(project_id: str, payload: ProjectUpdate, user: dict = Depends(require_user)):
+    try:
+        project = update_project(project_id, payload.model_dump(exclude_unset=True), user["sub"])
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    return {"project": project}
+
+
+@app.delete("/api/projects/{project_id}", tags=["projects"])
+async def remove_project(project_id: str, user: dict = Depends(require_user)):
+    if not delete_project(project_id, user["sub"]):
+        raise HTTPException(status_code=404, detail="Project not found.")
+    return {"deleted": True, "project_id": project_id, "assets_preserved": True}
 
 
 class ProjectReferenceRequest(BaseModel):
