@@ -8,6 +8,7 @@ from app.main import app
 
 
 def _stored_asset(asset_id: str, key: str):
+    storage.initialize()
     return storage.create_asset({
         "id": asset_id,
         "project_id": None,
