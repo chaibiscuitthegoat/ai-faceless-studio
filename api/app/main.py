@@ -14,6 +14,7 @@ from .director import create_plan
 
 from .character_studio import create_character_profile, create_world_profile
 from .audio_studio import create_audio_plan
+from .animation_studio import create_animation_plan
 from .image_studio import ImageProviderNotConfigured, generate_image
 from .storage import create_project, get_project, initialize, list_projects, save_project_reference
 
@@ -148,6 +149,16 @@ async def storyboard_generate(payload: StoryboardRequest):
         raise HTTPException(status_code=502, detail="The configured AI provider could not create the storyboard.") from exc
     except (ValueError, KeyError, TypeError) as exc:
         raise HTTPException(status_code=502, detail="The AI provider returned an invalid storyboard plan.") from exc
+
+
+class AnimationPlanRequest(BaseModel):
+    brief: str = Field(min_length=5, max_length=4000)
+    scenes: list[dict] = Field(default_factory=list, max_length=24)
+
+
+@app.post("/api/animation/plan", tags=["animation-studio"])
+async def animation_plan(payload: AnimationPlanRequest):
+    return create_animation_plan(payload.brief.strip(), payload.scenes)
 
 
 class AudioPlanRequest(BaseModel):
