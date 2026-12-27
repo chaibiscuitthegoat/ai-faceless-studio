@@ -496,6 +496,13 @@ export default function Home() {
     finally { setPlanning(false); }
   }
 
+  const estimatedAssetBytes = assets.reduce((total, asset) => total + Number(asset.metadata.size_bytes || 0), 0);
+  const duplicateFingerprintCounts = assets.reduce((counts, asset) => {
+    const fingerprint = String(asset.metadata.storage_key || asset.metadata.content_hash || asset.source_url || "");
+    if (fingerprint) counts[fingerprint] = (counts[fingerprint] || 0) + 1;
+    return counts;
+  }, {} as Record<string, number>);
+  const duplicateGroupCount = Object.values(duplicateFingerprintCounts).filter(count => count > 1).length;
   const visibleAssets = assets.filter(asset =>
     (assetTypeFilter === "all" || asset.asset_type === assetTypeFilter) &&
     (assetProjectFilter === "all" || (assetProjectFilter === "unassigned" ? !asset.project_id : asset.project_id === assetProjectFilter)) &&
@@ -536,16 +543,16 @@ export default function Home() {
           <div className="section-heading"><div><span className="eyebrow">PROJECT ASSET LIBRARY</span><h2>Your creative library</h2></div><span className="module-status">{assets.length} ITEMS · {storageReady ? "PRIVATE STORAGE READY" : "LINK STORAGE ONLY"}</span></div>
           <p className="subhead">Organize saved media, keep reusable references close, and manage assets without deleting the underlying files when you remove a folder.</p>
           <div className="asset-stats-grid">
-            <article><span>ASSETS</span><strong>{assetStats?.total_assets ?? assets.length}</strong></article>
-            <article><span>ESTIMATED STORED SIZE</span><strong>{assetStats ? (assetStats.estimated_bytes / (1024 * 1024)).toFixed(2) + " MB" : "—"}</strong></article>
-            <article><span>DETECTED DUPLICATE GROUPS</span><strong>{assetStats?.duplicate_groups ?? 0}</strong></article>
+            <article><span>ASSETS</span><strong>{assets.length}</strong></article>
+            <article><span>ESTIMATED STORED SIZE</span><strong>{(estimatedAssetBytes / (1024 * 1024)).toFixed(2) + " MB"}</strong></article>
+            <article><span>DETECTED DUPLICATE GROUPS</span><strong>{duplicateGroupCount}</strong></article>
             <article><span>FOLDERS</span><strong>{assetFolders.length}</strong></article>
           </div>
           <div className="asset-folder-create">
             <input value={newFolderName} onChange={e => setNewFolderName(e.target.value)} placeholder="New folder name…" maxLength={60} aria-label="New folder name"/>
             <button onClick={() => void createAssetFolder()} disabled={folderBusy || !newFolderName.trim()}>{folderBusy ? "Working…" : "Create folder"}</button>
           </div>
-          {assetFolders.length > 0 && <div className="asset-folder-list"><strong>YOUR FOLDERS</strong>{assetFolders.map(folder => <div className="asset-folder-chip" key={folder.id}><span><FolderOpen size={14}/>{folder.name} <small>{folder.asset_count ?? assets.filter(asset => asset.folder_id === folder.id).length}</small></span><button onClick={() => void renameAssetFolder(folder)} disabled={folderBusy}>Rename</button><button onClick={() => void removeAssetFolder(folder)} disabled={folderBusy}>Delete</button></div>)}</div>}
+          {assetFolders.length > 0 && <div className="asset-folder-list"><strong>YOUR FOLDERS</strong>{assetFolders.map(folder => <div className="asset-folder-chip" key={folder.id}><span><FolderOpen size={14}/>{folder.name} <small>{assets.filter(asset => asset.folder_id === folder.id).length}</small></span><button onClick={() => void renameAssetFolder(folder)} disabled={folderBusy}>Rename</button><button onClick={() => void removeAssetFolder(folder)} disabled={folderBusy}>Delete</button></div>)}</div>}
           <div className="asset-toolbar">
             <input value={assetSearch} onChange={e => setAssetSearch(e.target.value)} placeholder="Search names, prompts, providers or tags…" aria-label="Search assets"/>
             <select className="profile-style" value={assetTypeFilter} onChange={e => setAssetTypeFilter(e.target.value)} aria-label="Filter by asset type"><option value="all">All types</option><option value="image">Images</option><option value="video">Videos</option><option value="audio">Audio</option><option value="document">Documents</option><option value="other">Other</option></select>
