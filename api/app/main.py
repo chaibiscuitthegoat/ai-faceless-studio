@@ -141,7 +141,7 @@ class BulkAssetUpdate(BaseModel):
     tags: list[str] | None = Field(default=None, max_length=30)
 
 
-@app.patch("/api/assets/bulk", tags=["assets"])
+@app.patch("/api/assets/bulk-update", tags=["assets"])
 async def patch_assets_bulk(payload: BulkAssetUpdate, user: dict = Depends(require_user)):
     updates = payload.model_dump(exclude_unset=True, exclude={"asset_ids"})
     if not updates:
