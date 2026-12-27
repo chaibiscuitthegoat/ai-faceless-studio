@@ -59,7 +59,7 @@ def render_video(
             normalized.append(output)
 
         concat_file = root / "concat.txt"
-        concat_file.write_text("".join(f"file '{path.as_posix()}'\\n" for path in normalized), encoding="utf-8")
+        concat_file.write_text("".join(f"file '{path.as_posix()}'\n" for path in normalized), encoding="utf-8")
         joined = root / "joined.mp4"
         try:
             subprocess.run(
