@@ -173,8 +173,40 @@ async def overview(owner_id: str):
             analytics = response.json()
     except httpx.HTTPError:
         analytics = {"unavailable":True,"message":"YouTube Analytics did not return this report. Confirm channel permissions and try again."}
-    stats = channel_item.get("statistics",{})
-    return {"channel":{"id":channel_id,"title":channel_item.get("snippet",{}).get("title",row["channel_title"]),"subscribers":int(stats.get("subscriberCount",0)) if not stats.get("hiddenSubscriberCount") else None,"views":int(stats.get("viewCount",0)),"video_count":int(stats.get("videoCount",0))},"videos":videos,"analytics_28d":analytics}
+    observed = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    with connect() as db:
+        for video in videos:
+            db.execute("""INSERT INTO youtube_video_snapshots
+                (owner_id, video_id, title, published_at, views, likes, comments, observed_at)
+                VALUES(?,?,?,?,?,?,?,?)""",
+                (owner_id, video["id"], video["title"], video["published_at"], video["views"], video["likes"], video["comments"], observed))
+        db.execute("DELETE FROM youtube_video_snapshots WHERE owner_id=? AND observed_at < ?", (owner_id, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time()-180*86400))))
+    return {"channel":{"id":channel_id,"title":channel_item.get("snippet",{}).get("title",row["channel_title"]),"subscribers":int(stats.get("subscriberCount",0)) if not stats.get("hiddenSubscriberCount") else None,"views":int(stats.get("viewCount",0)),"video_count":int(stats.get("videoCount",0))},"videos":videos,"tracking":tracking(owner_id),"analytics_28d":analytics}
+
+
+def tracking(owner_id: str):
+    with connect() as db:
+        rows = db.execute("""SELECT video_id, title, published_at, views, likes, comments, observed_at
+            FROM youtube_video_snapshots WHERE owner_id=? ORDER BY observed_at DESC""", (owner_id,)).fetchall()
+    grouped = {}
+    for row in rows:
+        item = dict(row)
+        bucket = grouped.setdefault(item["video_id"], [])
+        if len(bucket) < 2:
+            bucket.append(item)
+    result = []
+    for video_id, snapshots in grouped.items():
+        current = snapshots[0]
+        previous = snapshots[1] if len(snapshots) > 1 else None
+        result.append({
+            "video_id": video_id, "title": current["title"], "views": current["views"],
+            "likes": current["likes"], "comments": current["comments"],
+            "view_change": current["views"] - previous["views"] if previous else None,
+            "like_change": current["likes"] - previous["likes"] if previous else None,
+            "last_checked": current["observed_at"],
+            "previous_check": previous["observed_at"] if previous else None
+        })
+    return sorted(result, key=lambda item: item["views"], reverse=True)
 
 
 async def trends(query: str, region: str = "US"):
