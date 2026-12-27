@@ -1,0 +1,148 @@
+import asyncio
+
+from fastapi.testclient import TestClient
+
+from app import audio_provider, storage
+from app.main import app
+import app.main as main_module
+
+
+def test_srt_subtitle_generation_creates_monotonic_editable_cues():
+    srt = audio_provider.create_srt([
+        {"scene_number": 1, "narration": "The journey begins beside the ocean."},
+        {"scene_number": 2, "narration": "A distant light appears."},
+    ])
+    assert "1\n00:00:00,000 -->" in srt
+    assert "The journey begins beside the ocean." in srt
+    assert "2\n" in srt
+    assert "A distant light appears." in srt
+    assert srt.endswith("\n")
+
+
+def test_srt_skips_empty_narration():
+    assert audio_provider.create_srt([{"narration": " "}, {"narration": "Hello."}]).startswith("1\n")
+
+
+def test_audio_provider_status_does_not_expose_credentials(monkeypatch):
+    monkeypatch.setenv("AUDIO_API_BASE_URL", "https://audio.example.test/v1")
+    monkeypatch.setenv("AUDIO_API_KEY", "private-audio-key")
+    monkeypatch.setenv("AUDIO_TTS_MODEL", "tts-model")
+    status = audio_provider.audio_provider_status()
+    assert status == {
+        "configured": True,
+        "provider": "OpenAI-compatible",
+        "model": "tts-model",
+        "mode": "text-to-speech",
+    }
+    assert "private-audio-key" not in str(status)
+
+
+def test_synthesis_posts_openai_compatible_payload(monkeypatch):
+    captured = {}
+
+    class FakeResponse:
+        content = b"fake-mp3-audio"
+        def raise_for_status(self):
+            return None
+
+    class FakeClient:
+        def __init__(self, timeout):
+            captured["timeout"] = timeout
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return None
+        async def post(self, url, headers, json):
+            captured.update({"url": url, "headers": headers, "payload": json})
+            return FakeResponse()
+
+    monkeypatch.setenv("AUDIO_API_BASE_URL", "https://audio.example.test/v1/")
+    monkeypatch.setenv("AUDIO_API_KEY", "test-secret")
+    monkeypatch.setenv("AUDIO_TTS_MODEL", "tts-model")
+    monkeypatch.setattr(audio_provider.httpx, "AsyncClient", FakeClient)
+    body, audio_format = asyncio.run(audio_provider.synthesize_speech("Hello world", "nova", "mp3"))
+    assert body == b"fake-mp3-audio"
+    assert audio_format == "mp3"
+    assert captured["url"] == "https://audio.example.test/v1/audio/speech"
+    assert captured["payload"] == {"model": "tts-model", "input": "Hello world", "voice": "nova", "response_format": "mp3"}
+    assert captured["headers"]["Authorization"] == "Bearer test-secret"
+
+
+def test_audio_provider_rejects_empty_or_oversized_audio(monkeypatch):
+    class FakeResponse:
+        content = b""
+        def raise_for_status(self):
+            return None
+    class FakeClient:
+        def __init__(self, timeout): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): return None
+        async def post(self, *args, **kwargs): return FakeResponse()
+    monkeypatch.setenv("AUDIO_API_BASE_URL", "https://audio.example.test/v1")
+    monkeypatch.setenv("AUDIO_API_KEY", "test-secret")
+    monkeypatch.setenv("AUDIO_TTS_MODEL", "tts-model")
+    monkeypatch.setattr(audio_provider.httpx, "AsyncClient", FakeClient)
+    try:
+        asyncio.run(audio_provider.synthesize_speech("Hello"))
+        assert False, "Expected empty audio to be rejected"
+    except ValueError as error:
+        assert "empty or oversized" in str(error)
+
+
+def test_audio_status_and_subtitles_api(monkeypatch):
+    monkeypatch.delenv("AUDIO_API_BASE_URL", raising=False)
+    monkeypatch.delenv("AUDIO_API_KEY", raising=False)
+    monkeypatch.delenv("AUDIO_TTS_MODEL", raising=False)
+    with TestClient(app) as client:
+        status = client.get("/api/audio/status")
+        subtitles = client.post("/api/audio/subtitles", json={"scenes": [{"narration": "A story begins."}]})
+    assert status.status_code == 200
+    assert status.json()["configured"] is False
+    assert subtitles.status_code == 200
+    assert subtitles.json()["timing_mode"] == "estimated-from-text"
+    assert "A story begins." in subtitles.json()["srt"]
+
+
+def test_audio_synthesis_streams_audio_and_requires_auth_provider(monkeypatch):
+    async def fake_synthesize(text, voice, response_format):
+        assert text == "A gentle narration."
+        assert voice == "nova"
+        return b"fake-audio", "mp3"
+    monkeypatch.setattr(main_module, "synthesize_speech", fake_synthesize)
+    monkeypatch.setattr(main_module, "storage_status", lambda: {"configured": False})
+    with TestClient(app) as client:
+        response = client.post("/api/audio/synthesize", json={"text": "A gentle narration.", "voice": "nova"})
+    assert response.status_code == 200
+    assert response.content == b"fake-audio"
+    assert response.headers["content-type"].startswith("audio/mpeg")
+    assert response.headers["x-audio-stored"] == "false"
+
+
+def test_audio_synthesis_persists_to_private_storage(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "audio-assets.db")
+    async def fake_synthesize(text, voice, response_format):
+        return b"durable-audio", "mp3"
+    monkeypatch.setattr(main_module, "synthesize_speech", fake_synthesize)
+    monkeypatch.setattr(main_module, "storage_status", lambda: {"configured": True})
+    monkeypatch.setattr(main_module, "upload_bytes", lambda key, body, content_type: key)
+    monkeypatch.setenv("S3_BUCKET", "private-bucket")
+    with TestClient(app) as client:
+        response = client.post("/api/audio/synthesize", json={"text": "A gentle narration."})
+        assets = client.get("/api/assets").json()["assets"]
+    assert response.status_code == 200
+    assert response.headers["x-audio-stored"] == "true"
+    assert len(assets) == 1
+    assert assets[0]["asset_type"] == "audio"
+    assert assets[0]["metadata"]["durable"] is True
+
+
+def test_audio_synthesis_rejects_invalid_project_before_provider_call(monkeypatch):
+    called = {"value": False}
+    async def fake_synthesize(*args):
+        called["value"] = True
+        return b"audio", "mp3"
+    monkeypatch.setattr(main_module, "synthesize_speech", fake_synthesize)
+    with TestClient(app) as client:
+        response = client.post("/api/audio/synthesize", json={"text": "A gentle narration.", "project_id": "not-owned"})
+    assert response.status_code == 404
+    assert called["value"] is False
