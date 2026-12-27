@@ -302,8 +302,21 @@ Endpoints: `GET /api/youtube/status`, `GET /api/youtube/connect`,
 `GET /api/youtube/oauth/callback`, `GET /api/youtube/overview`,
 `POST /api/youtube/trends`, `POST /api/youtube/title-ideas`, and
 `DELETE /api/youtube/connection`. All user data endpoints are owner-scoped.
-The current integration is read-only; scheduled background monitoring and automatic
-alerts are not yet implemented.
+The integration remains read-only. Owners can now explicitly opt in to daily
+monitoring from the YouTube Intelligence screen. The deployment must configure
+`YOUTUBE_MONITOR_CRON_SECRET` and call
+`POST /api/internal/youtube-monitor/run` once per day with
+`Authorization: Bearer YOUR_CRON_SECRET`. The endpoint processes only opted-in
+connected channels, enforces a 23-hour per-channel interval to reduce duplicate
+runs, and records the last attempt, success, or short error status. Owner settings
+are available at `GET /api/youtube/monitoring` and can be changed with
+`PUT /api/youtube/monitoring` and `{"enabled":true|false}`. Disabling monitoring
+stops future scheduled refreshes; disconnecting the channel also makes future
+refreshes fail safely. The cron secret must remain in the scheduler/server
+environment and must never be placed in browser code or committed to source
+control. A deployment scheduler is not provisioned by this repository, so daily
+checks will not run until the account owner configures one. Alerts/notifications
+and long-term chart visualizations remain follow-up work.
 
 
 ## Auto Studio asynchronous production runner
