@@ -5,10 +5,12 @@ from pathlib import Path
 from uuid import uuid4
 
 from dotenv import load_dotenv
+import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from .director import create_plan
 from .storage import create_project, initialize, list_projects
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
@@ -20,7 +22,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="AI Faceless Studio API", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="AI Faceless Studio API", version="0.3.0", lifespan=lifespan)
 origins = [
     origin.strip()
     for origin in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",")
@@ -42,7 +44,7 @@ class ProjectCreate(BaseModel):
 
 @app.get("/health", tags=["system"])
 async def health():
-    return {"status": "ok", "service": "ai-faceless-studio-api", "version": "0.2.0"}
+    return {"status": "ok", "service": "ai-faceless-studio-api", "version": "0.3.0"}
 
 
 @app.get("/api", tags=["system"])
@@ -63,3 +65,18 @@ async def post_project(payload: ProjectCreate):
     name = (payload.name or brief.splitlines()[0]).strip()[:80] or "Untitled project"
     created_at = datetime.now(timezone.utc).isoformat()
     return {"project": create_project(str(uuid4()), name, brief, created_at)}
+
+
+class PlanRequest(BaseModel):
+    brief: str = Field(min_length=3, max_length=4000)
+
+
+@app.post("/api/director/plan", tags=["ai-director"])
+async def director_plan(payload: PlanRequest):
+    try:
+        plan, provider = await create_plan(payload.brief.strip())
+        return {"plan": plan, "provider": provider}
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="The configured AI provider could not complete the plan. Check provider settings and try again.") from exc
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=502, detail="The AI provider returned an invalid plan. Please try again.") from exc
