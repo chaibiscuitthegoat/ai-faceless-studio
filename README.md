@@ -67,6 +67,24 @@ IMAGE_MODEL=your-image-model
 
 The adapter sends `POST /images/generations` with a prompt and square image size. It accepts either a returned `b64_json` image or an image `url`. A provider must support this API contract; this does not automatically connect proprietary Higgsfield, Kling, or Runway APIs. Those need their own adapters.
 
+## Audio and Video Studio
+
+Audio Studio now supports an OpenAI-compatible text-to-speech adapter in addition to its scene-by-scene production planner. Configure these values in the API server environment only:
+
+```env
+AUDIO_API_BASE_URL=https://your-provider.example/v1
+AUDIO_API_KEY=your-secret-key
+AUDIO_TTS_MODEL=your-tts-model
+```
+
+- `GET /api/audio/status` reports safe provider readiness metadata without credentials.
+- `POST /api/audio/synthesize` generates narration audio using the configured `/audio/speech` endpoint. Requests require authentication and support MP3, WAV, Opus, AAC, and FLAC response formats where the provider supports them.
+- `POST /api/audio/subtitles` exports editable SRT captions from storyboard or audio-plan narration. Timing is estimated from text length and must be reviewed; it is not forced-aligned to the generated waveform.
+- If private S3-compatible storage is configured, synthesized narration is archived as an owner-scoped audio asset. Otherwise it is returned for session playback and is not claimed to be permanently saved.
+- Provider credentials are never sent to the browser. Text-to-speech requests may incur provider charges; confirm account-owner approval before enabling a paid provider.
+
+Video Studio continues to use the authenticated Runway Developer API workflow: submit a selected animation shot, edit its prompt before submission, check task status, preview the provider output, and archive completed MP4 output to private storage. Runway output URLs remain temporary unless explicitly archived. The ChatGPT Runway app connection does not configure the website's Developer API credentials.
+
 ## Current limitations
 
 Character and World profile builders currently produce structured planning references, not generated character or environment artwork. Media generation beyond the configured Image Studio adapter, YouTube analytics, clipping, game-engine integrations, and production deployment are not yet implemented. Supabase sign-in and owner-scoped project/asset APIs are implemented, but must be configured in the deployment environment before multi-user use.
