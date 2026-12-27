@@ -74,6 +74,29 @@ def initialize() -> None:
         db.execute("CREATE INDEX IF NOT EXISTS idx_assets_project_created ON assets(project_id, created_at DESC)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_projects_owner_created ON projects(owner_id, created_at DESC)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_assets_owner_created ON assets(owner_id, created_at DESC)")
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS chat_conversations (
+                id TEXT PRIMARY KEY,
+                owner_id TEXT NOT NULL,
+                title TEXT NOT NULL DEFAULT 'New conversation',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                id TEXT PRIMARY KEY,
+                conversation_id TEXT NOT NULL,
+                owner_id TEXT NOT NULL,
+                role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
+                content TEXT NOT NULL,
+                provider TEXT,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(conversation_id) REFERENCES chat_conversations(id) ON DELETE CASCADE
+            )
+        """)
+        db.execute("CREATE INDEX IF NOT EXISTS idx_chat_owner_updated ON chat_conversations(owner_id, updated_at DESC)")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_chat_messages_conversation ON chat_messages(conversation_id, created_at)")
 
 
 def create_project(project_id: str, name: str, brief: str, created_at: str, owner_id: str | None = None) -> dict[str, Any]:
@@ -424,3 +447,52 @@ def update_assets_bulk(asset_ids: list[str], updates: dict[str, Any], owner_id: 
         asset["is_favorite"] = bool(asset.get("is_favorite", 0))
         results.append(asset)
     return results
+
+
+
+def create_chat_conversation(conversation_id: str, owner_id: str, title: str, now: str) -> dict[str, Any]:
+    with connect() as db:
+        db.execute("INSERT INTO chat_conversations (id, owner_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)", (conversation_id, owner_id, title, now, now))
+        row = db.execute("SELECT * FROM chat_conversations WHERE id = ? AND owner_id = ?", (conversation_id, owner_id)).fetchone()
+    return dict(row)
+
+
+def list_chat_conversations(owner_id: str) -> list[dict[str, Any]]:
+    with connect() as db:
+        rows = db.execute("""
+            SELECT c.*, (SELECT content FROM chat_messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) AS last_message,
+            (SELECT COUNT(*) FROM chat_messages m WHERE m.conversation_id = c.id) AS message_count
+            FROM chat_conversations c WHERE c.owner_id = ? ORDER BY c.updated_at DESC
+        """, (owner_id,)).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_chat_conversation(conversation_id: str, owner_id: str) -> dict[str, Any] | None:
+    with connect() as db:
+        row = db.execute("SELECT * FROM chat_conversations WHERE id = ? AND owner_id = ?", (conversation_id, owner_id)).fetchone()
+    return dict(row) if row else None
+
+
+def list_chat_messages(conversation_id: str, owner_id: str, limit: int = 100) -> list[dict[str, Any]]:
+    with connect() as db:
+        rows = db.execute("SELECT id, role, content, provider, created_at FROM chat_messages WHERE conversation_id = ? AND owner_id = ? ORDER BY created_at DESC LIMIT ?", (conversation_id, owner_id, limit)).fetchall()
+    return [dict(row) for row in reversed(rows)]
+
+
+def add_chat_message(message_id: str, conversation_id: str, owner_id: str, role: str, content: str, provider: str | None, now: str) -> dict[str, Any]:
+    with connect() as db:
+        db.execute("INSERT INTO chat_messages (id, conversation_id, owner_id, role, content, provider, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", (message_id, conversation_id, owner_id, role, content, provider, now))
+        db.execute("UPDATE chat_conversations SET updated_at = ? WHERE id = ? AND owner_id = ?", (now, conversation_id, owner_id))
+        row = db.execute("SELECT id, role, content, provider, created_at FROM chat_messages WHERE id = ?", (message_id,)).fetchone()
+    return dict(row)
+
+
+def update_chat_title(conversation_id: str, owner_id: str, title: str) -> None:
+    with connect() as db:
+        db.execute("UPDATE chat_conversations SET title = ? WHERE id = ? AND owner_id = ?", (title[:80], conversation_id, owner_id))
+
+
+def delete_chat_conversation(conversation_id: str, owner_id: str) -> bool:
+    with connect() as db:
+        cursor = db.execute("DELETE FROM chat_conversations WHERE id = ? AND owner_id = ?", (conversation_id, owner_id))
+        return cursor.rowcount > 0
