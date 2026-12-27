@@ -219,3 +219,13 @@ API routes:
 Chat uses the configured OpenAI-compatible provider through the server-side `AI_BASE_URL`, `AI_API_KEY`, and `AI_MODEL` settings. The browser never receives the provider key. Without provider configuration, Chat Studio explicitly labels its limited response mode as `starter-chat`; this is not represented as a full AI model response. Provider-backed chat uses a concise creative-copilot system prompt and the latest 20 messages as context. Individual message size is limited to 12,000 characters and assistant output is capped before storage.
 
 Chat history is private to the authenticated owner. The workspace provides a responsive conversation list, message view, starter prompts, and a mobile-friendly composer. `GET /api/chat/status` exposes only safe readiness metadata (configured flag, provider family, and model name); it never returns the API key or provider URL. The Chat Studio header displays whether a provider is configured. Without all three server-side settings, the API returns an explicit setup notice instead of echoing the user's prompt or pretending that a model answered. Provider-backed chat sends the system prompt plus at most the latest 20 messages. Direct one-click handoff to each studio and streaming responses remain future enhancements.
+\n## Phase 6 — Storyboard and continuity workflows
+
+- Character and World Studio profiles can be saved to an owned project and reused across generation workflows.
+- Storyboard generation accepts a project ID and loads its saved character/world references on the server, rather than relying only on browser-provided context.
+- `POST /api/storyboard/scene-image` generates a single frame for a selected storyboard scene, adds approved continuity guidance, and registers the output in My Assets. Frames are generated individually to keep provider usage explicit.
+- Character Studio can create a reference-sheet image; World Studio can create an environment reference image. These use the configured Image Studio provider and can be archived in private storage.
+- Durable image archival requires the existing private S3-compatible storage configuration. Provider-hosted URLs may expire.
+- Scene-frame generation uses the configured image provider and may consume provider credits. Enable paid generation only with account-owner approval.
+- Visual consistency is prompt/reference-guided; it does not guarantee pixel-identical characters or locations. Stronger reference-image conditioning depends on the selected image provider's support.
+
