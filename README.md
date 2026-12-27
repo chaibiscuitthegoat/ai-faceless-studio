@@ -55,6 +55,18 @@ AI_MODEL=your-model-name
 
 The provider must support an OpenAI-compatible `/chat/completions` endpoint and JSON response mode. Without these values, AI Director uses a deterministic starter planner and labels that mode honestly.
 
+## Image Studio configuration
+
+Image Studio uses an OpenAI-compatible Images API adapter. Configure these values in `api/.env` only:
+
+```env
+IMAGE_API_BASE_URL=https://your-provider.example/v1
+IMAGE_API_KEY=your-secret-key
+IMAGE_MODEL=your-image-model
+```
+
+The adapter sends `POST /images/generations` with a prompt and square image size. It accepts either a returned `b64_json` image or an image `url`. A provider must support this API contract; this does not automatically connect proprietary Higgsfield, Kling, or Runway APIs. Those need their own adapters.
+
 ## Current limitations
 
 Media generation, YouTube analytics, clipping, game-engine integrations, user accounts, production deployment, and cloud media storage are not yet implemented. Provider-specific media workflows will be added as separate adapters and tested before being labelled operational.
