@@ -40,6 +40,9 @@ def test_asset_folders_tags_favorites_bulk_and_safe_delete(tmp_path, monkeypatch
         assert bulk.status_code == 200
         assert bulk.json()["updated_count"] == 2
 
+        renamed_folder = client.patch(f"/api/asset-folders/{folder['id']}", json={"name": "Campaign finals"})
+        assert renamed_folder.status_code == 200
+        assert renamed_folder.json()["folder"]["name"] == "Campaign finals"
         listed_folders = client.get("/api/asset-folders").json()["folders"]
         assert listed_folders[0]["asset_count"] == 2
         stats = client.get("/api/assets/stats").json()
@@ -82,4 +85,4 @@ def test_folder_name_validation_and_duplicate_name(tmp_path, monkeypatch):
     with TestClient(app) as client:
         assert client.post("/api/asset-folders", json={"name": "   "}).status_code == 422
         assert client.post("/api/asset-folders", json={"name": "Research"}).status_code == 201
-        assert client.post("/api/asset-folders", json={"name": "Research"}).status_code == 409
+        assert client.post("/api/asset-folders", json={"name": "research"}).status_code == 409
