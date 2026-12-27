@@ -1000,6 +1000,11 @@ async def youtube_disconnect(user: dict = Depends(require_user)):
     return {"disconnected": True}
 
 
+@app.get("/api/youtube/tracking", tags=["youtube"])
+async def youtube_video_tracking(user: dict = Depends(require_user)):
+    return {"videos": youtube.tracking(user["sub"])}
+
+
 @app.get("/api/youtube/overview", tags=["youtube"])
 async def youtube_overview(user: dict = Depends(require_user)):
     try:
