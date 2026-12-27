@@ -286,6 +286,8 @@ async def archive_video_task(task_id: str, payload: VideoArchiveRequest):
         task = await get_video_task(task_id)
         if task.get("status") != "SUCCEEDED" or not task.get("output_url"):
             raise HTTPException(status_code=409, detail="Only completed Runway videos can be archived.")
+        if not storage_status()["configured"]:
+            raise HTTPException(status_code=503, detail="Private media storage is not configured.")
         if payload.project_id and get_project(payload.project_id) is None:
             raise HTTPException(status_code=404, detail="Project not found.")
         from .video_archive import download_runway_output
