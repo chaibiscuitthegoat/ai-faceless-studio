@@ -37,7 +37,8 @@ export default function Home() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [profileBrief, setProfileBrief] = useState("");
   const [profileStyle, setProfileStyle] = useState("Cinematic");
-  const [profileBusy, setProfileBusy] = useState(false);\n  const [studioProfile, setStudioProfile] = useState<StudioProfile | null>(null);
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [studioProfile, setStudioProfile] = useState<StudioProfile | null>(null);
   const nav = [{label:"Overview",icon:Compass},{label:"AI Director",icon:Sparkles},{label:"Image Studio",icon:Image},{label:"Storyboard Studio",icon:Clapperboard},{label:"Character Studio",icon:UserRound},{label:"World Studio",icon:Globe2},{label:"My Projects",icon:FolderOpen},{label:"Studios",icon:Layers3}];
 
   useEffect(() => {
