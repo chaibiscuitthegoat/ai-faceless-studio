@@ -134,7 +134,7 @@ export default function Home() {
     if (idea.trim().length < 3) { setNotice("Add at least 3 characters describing your project."); return; }
     setBusy(true); setNotice("");
     try {
-      const response = await fetch(API + "/api/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ brief: idea.trim() }) });
+      const response = await apiFetch(API + "/api/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ brief: idea.trim() }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Project creation failed.");
       setProjects(current => [data.project, ...current]); setIdea(""); setActive("My Projects");
@@ -146,7 +146,7 @@ export default function Home() {
   async function updateAssetDetails(assetId: string, updates: { name?: string; project_id?: string | null }) {
     setAssetBusy(true); setNotice("");
     try {
-      const response = await fetch(API + "/api/assets/" + assetId, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(updates) });
+      const response = await apiFetch(API + "/api/assets/" + assetId, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(updates) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Could not update this asset.");
       setAssets(current => current.map(asset => asset.id === assetId ? data.asset : asset));
@@ -159,7 +159,7 @@ export default function Home() {
     if (!sourceUrl) return;
     setSavingAsset(true); setNotice("");
     try {
-      const response = await fetch(API + "/api/assets", {
+      const response = await apiFetch(API + "/api/assets", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, asset_type: assetType, source_url: sourceUrl, project_id: selectedProjectId || null, provider, prompt, metadata })
       });
@@ -178,7 +178,7 @@ export default function Home() {
     if (storyBrief.trim().length < 5) { setNotice("Describe the story before generating scenes."); return; }
     setStoryBusy(true); setNotice(""); setStoryboard(null);
     try {
-      const response = await fetch(API + "/api/storyboard/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ brief: storyBrief.trim(), scene_count: 6, character_reference: characterReference, world_reference: worldReference }) });
+      const response = await apiFetch(API + "/api/storyboard/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ brief: storyBrief.trim(), scene_count: 6, character_reference: characterReference, world_reference: worldReference }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Storyboard generation failed.");
       setStoryboard(data); setActive("Storyboard Studio");
@@ -190,7 +190,7 @@ export default function Home() {
     if (imagePrompt.trim().length < 5) { setNotice("Describe the image you want to create."); return; }
     setImageBusy(true); setNotice(""); setGeneratedImage(null);
     try {
-      const response = await fetch(API + "/api/image/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt: imagePrompt.trim(), size: "1024x1024", project_id: selectedProjectId || null, character_reference: characterReference, world_reference: worldReference }) });
+      const response = await apiFetch(API + "/api/image/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt: imagePrompt.trim(), size: "1024x1024", project_id: selectedProjectId || null, character_reference: characterReference, world_reference: worldReference }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Image generation failed.");
       setGeneratedImage(data); if (data.asset) setAssets(current => [data.asset, ...current]); setActive("Image Studio");
@@ -202,7 +202,7 @@ export default function Home() {
     if (profileBrief.trim().length < 5) { setNotice("Describe the character or environment first."); return; }
     setProfileBusy(true); setNotice(""); setStudioProfile(null);
     try {
-      const response = await fetch(API + `/api/${kind}/profile`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ brief: profileBrief.trim(), style: profileStyle }) });
+      const response = await apiFetch(API + `/api/${kind}/profile`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ brief: profileBrief.trim(), style: profileStyle }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Profile creation failed.");
       setStudioProfile(data.profile); if (kind === "character") setCharacterReference(data.profile); else setWorldReference(data.profile); setActive(kind === "character" ? "Character Studio" : "World Studio");
@@ -213,7 +213,7 @@ export default function Home() {
   async function selectProjectForReferences(projectId: string) {
     setSelectedProjectId(projectId);
     try {
-      const response = await fetch(API + `/api/projects/${projectId}`);
+      const response = await apiFetch(API + `/api/projects/${projectId}`);
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Could not load project references.");
       setCharacterReference(data.project.character_reference || null);
@@ -227,7 +227,7 @@ export default function Home() {
     const kind = active === "Character Studio" ? "character" : "world";
     setSavingReference(true); setNotice("");
     try {
-      const response = await fetch(API + `/api/projects/${selectedProjectId}/references`, {
+      const response = await apiFetch(API + `/api/projects/${selectedProjectId}/references`, {
         method: "PUT", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ reference_kind: kind, profile: studioProfile })
       });
@@ -243,7 +243,7 @@ export default function Home() {
     if (!shot) { setNotice("Create an animation plan and select a shot first."); return; }
     setVideoBusy(true); setNotice(""); setVideoTask(null);
     try {
-      const response = await fetch(API + "/api/video/generate", {
+      const response = await apiFetch(API + "/api/video/generate", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prompt: shot.animation_prompt, ratio: videoRatio })
       });
@@ -259,7 +259,7 @@ export default function Home() {
     if (!videoTask?.task_id) return;
     setVideoBusy(true);
     try {
-      const response = await fetch(API + `/api/video/tasks/${videoTask.task_id}`);
+      const response = await apiFetch(API + `/api/video/tasks/${videoTask.task_id}`);
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Could not retrieve video task.");
       setVideoTask(current => current ? { ...current, ...data } : data);
@@ -271,7 +271,7 @@ export default function Home() {
     if (!videoTask?.task_id || videoTask.status !== "SUCCEEDED") return;
     setVideoBusy(true); setNotice("");
     try {
-      const response = await fetch(API + `/api/video/tasks/${videoTask.task_id}/archive`, {
+      const response = await apiFetch(API + `/api/video/tasks/${videoTask.task_id}/archive`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ project_id: selectedProjectId || null })
       });
@@ -289,7 +289,7 @@ export default function Home() {
     if (brief.length < 5) { setNotice("Add an animation brief or create a storyboard first."); return; }
     setAnimationBusy(true); setNotice(""); setAnimationPlan(null);
     try {
-      const response = await fetch(API + "/api/animation/plan", {
+      const response = await apiFetch(API + "/api/animation/plan", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ brief, scenes: storyboard?.scenes || [] })
       });
@@ -305,7 +305,7 @@ export default function Home() {
     if (brief.length < 5) { setNotice("Add an audio brief or create a storyboard first."); return; }
     setAudioBusy(true); setNotice(""); setAudioPlan(null);
     try {
-      const response = await fetch(API + "/api/audio/plan", {
+      const response = await apiFetch(API + "/api/audio/plan", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ brief, scenes: storyboard?.scenes || [] })
       });
@@ -320,7 +320,7 @@ export default function Home() {
     if (idea.trim().length < 3) { setNotice("Describe your idea first, then ask the AI Director to plan it."); return; }
     setPlanning(true); setNotice(""); setPlan(null);
     try {
-      const response = await fetch(API + "/api/director/plan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ brief: idea.trim() }) });
+      const response = await apiFetch(API + "/api/director/plan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ brief: idea.trim() }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "The AI Director could not create a plan.");
       setPlan(data.plan); setPlanSource(data.provider); setActive("AI Director");
