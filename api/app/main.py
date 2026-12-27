@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from dotenv import load_dotenv
 import httpx
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException
 from fastapi.responses import RedirectResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, HttpUrl
@@ -1079,7 +1079,7 @@ async def update_youtube_monitoring(payload: YouTubeMonitoringUpdate, user: dict
 
 
 @app.post("/api/internal/youtube-monitor/run", tags=["internal"])
-async def run_youtube_monitor(authorization: str | None = None):
+async def run_youtube_monitor(authorization: str | None = Header(default=None, alias="Authorization")):
     # Called only by a deployment scheduler. The secret is never exposed to browsers.
     secret = authorization.removeprefix("Bearer ").strip() if authorization else None
     try:
