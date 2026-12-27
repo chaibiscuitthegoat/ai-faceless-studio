@@ -102,7 +102,7 @@ async def post_asset_folder(payload: AssetFolderCreate, user: dict = Depends(req
     try:
         folder = create_asset_folder(str(uuid4()), user["sub"], payload.name, datetime.now(timezone.utc).isoformat())
     except Exception as exc:
-        if "UNIQUE constraint" in str(exc):
+        if "UNIQUE constraint" in str(exc) or "already exists" in str(exc):
             raise HTTPException(status_code=409, detail="A folder with that name already exists.") from exc
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"folder": folder}
@@ -146,9 +146,17 @@ async def patch_assets_bulk(payload: BulkAssetUpdate, user: dict = Depends(requi
     updates = payload.model_dump(exclude_unset=True, exclude={"asset_ids"})
     if not updates:
         raise HTTPException(status_code=422, detail="Choose at least one bulk update.")
+    unique_ids = list(dict.fromkeys(payload.asset_ids))
+    for asset_id in unique_ids:
+        if get_asset(asset_id, user["sub"]) is None:
+            raise HTTPException(status_code=404, detail="One or more assets were not found.")
+    if updates.get("project_id") and get_project(updates["project_id"], user["sub"]) is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    if updates.get("folder_id") and not any(folder["id"] == updates["folder_id"] for folder in list_asset_folders(user["sub"])):
+        raise HTTPException(status_code=404, detail="Folder not found.")
     updated = []
     try:
-        for asset_id in dict.fromkeys(payload.asset_ids):
+        for asset_id in unique_ids:
             asset = update_asset(asset_id, updates, user["sub"])
             if asset is None:
                 raise HTTPException(status_code=404, detail="One or more assets were not found.")
@@ -162,6 +170,9 @@ async def patch_assets_bulk(payload: BulkAssetUpdate, user: dict = Depends(requi
 class AssetUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     project_id: str | None = Field(default=None, max_length=80)
+    folder_id: str | None = Field(default=None, max_length=80)
+    tags: list[str] | None = Field(default=None, max_length=30)
+    is_favorite: bool | None = None
 
 
 @app.patch('/api/assets/{asset_id}', tags=['assets'])
