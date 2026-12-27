@@ -167,6 +167,7 @@ export default function Home() {
   const [chatLoading, setChatLoading] = useState(false);
   const [chatProviderReady, setChatProviderReady] = useState(false);
   const [youtubeStatus, setYoutubeStatus] = useState<any>(null);
+  const [youtubeMonitoring, setYoutubeMonitoring] = useState<any>(null);
   const [youtubeOverview, setYoutubeOverview] = useState<any>(null);
   const [youtubeBusy, setYoutubeBusy] = useState(false);
   const [youtubeTrendQuery, setYoutubeTrendQuery] = useState("");
@@ -200,7 +201,23 @@ export default function Home() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Could not check YouTube connection.");
       setYoutubeStatus(data);
+      if (data.connected) {
+        const monitoringResponse = await apiFetch(API + "/api/youtube/monitoring");
+        const monitoringData = await monitoringResponse.json();
+        if (monitoringResponse.ok) setYoutubeMonitoring(monitoringData);
+      } else setYoutubeMonitoring(null);
     } catch (error) { setNotice(error instanceof Error ? error.message : "Could not check YouTube connection."); }
+  }
+
+  async function setYouTubeMonitoringEnabled(enabled: boolean) {
+    setYoutubeBusy(true); setNotice("");
+    try {
+      const response = await apiFetch(API + "/api/youtube/monitoring", {method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({enabled})});
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not update monitoring preference.");
+      setYoutubeMonitoring(data);
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not update monitoring preference."); }
+    finally { setYoutubeBusy(false); }
   }
 
   async function connectYouTube() {
@@ -945,11 +962,12 @@ export default function Home() {
           <div className="image-provider-row"><span className="module-status">{youtubeStatus?.connected ? "CHANNEL CONNECTED · READ ONLY" : "CHANNEL NOT CONNECTED"}</span><span className="subhead">No upload, edit, comment, or delete permissions are requested.</span></div>
           {!youtubeStatus?.connected ? <div className="production-board-fields"><p>{youtubeStatus?.configured === false ? "Google OAuth setup is required on the API server before connecting." : "Connect with the Google account that owns the channel."}</p><button onClick={() => void connectYouTube()} disabled={youtubeBusy || !userId}>Connect YouTube channel</button><button className="text-button" onClick={() => void loadYouTubeStatus()}>Check connection setup</button></div> : <>
             <div className="production-board-fields"><div><strong>{youtubeStatus.channel?.title}</strong><p className="subhead">Connected {youtubeStatus.channel?.connected_at || ""}</p></div><button onClick={() => void refreshYouTubeOverview()} disabled={youtubeBusy}>Refresh channel analytics</button><button className="text-button" onClick={() => void disconnectYouTube()} disabled={youtubeBusy}>Disconnect</button></div>
+            <div className="video-task-status"><strong>Scheduled channel monitoring</strong><p>Choose whether this app may refresh your channel metrics once per day. You can turn it off at any time.</p><div className="audio-action-row"><button onClick={() => void setYouTubeMonitoringEnabled(!youtubeMonitoring?.enabled)} disabled={youtubeBusy}>{youtubeMonitoring?.enabled ? "Turn daily monitoring off" : "Enable daily monitoring"}</button><span className="subhead">{youtubeMonitoring?.enabled ? "Enabled · owner opted in" : "Off · no scheduled checks"}</span></div><p className="subhead">{youtubeMonitoring?.last_success_at ? "Last successful check: " + new Date(youtubeMonitoring.last_success_at).toLocaleString() : "No scheduled check has completed yet."}{youtubeMonitoring?.last_error ? " · Last error: " + youtubeMonitoring.last_error : ""}</p></div>
             {youtubeOverview && <><div className="direction-grid"><article className="direction-card"><span>SUBSCRIBERS</span><strong>{youtubeOverview.channel.subscribers ?? "Hidden"}</strong></article><article className="direction-card"><span>CHANNEL VIEWS</span><strong>{youtubeOverview.channel.views.toLocaleString()}</strong></article><article className="direction-card"><span>VIDEOS</span><strong>{youtubeOverview.channel.video_count}</strong></article></div><h3>Video performance tracking</h3><p className="subhead">Each refresh records a private snapshot. Changes compare the latest refresh with the previous one; a first check establishes the baseline.</p><div className="module-grid">{(youtubeOverview.tracking || []).map((video:any)=><article className="module-card" key={video.video_id}><h3>{video.title}</h3><p>{video.views.toLocaleString()} views · {video.likes.toLocaleString()} likes</p><strong>{video.view_change === null ? "Baseline saved" : (video.view_change >= 0 ? "+" : "") + video.view_change.toLocaleString() + " views since last check"}</strong><span className="card-link">Last checked {new Date(video.last_checked).toLocaleString()}</span></article>)}</div><h3>Recent uploads</h3><div className="module-grid">{youtubeOverview.videos.map((video:any)=><article className="module-card" key={video.id}>{video.thumbnail && <img className="asset-thumbnail" src={video.thumbnail} alt=""/>}<h3>{video.title}</h3><p>{video.views.toLocaleString()} views · {video.likes.toLocaleString()} likes</p><span className="card-link">{new Date(video.published_at).toLocaleDateString()}</span></article>)}</div><h3>28-day channel analytics</h3><pre className="production-notes-label">{JSON.stringify(youtubeOverview.analytics_28d,null,2)}</pre></>}
             <h3>Research YouTube trends</h3><div className="asset-edit-row"><input value={youtubeTrendQuery} onChange={e=>setYoutubeTrendQuery(e.target.value)} placeholder="e.g. beginner animation storytelling"/><button onClick={()=>void searchYouTubeTrends()} disabled={youtubeBusy || youtubeTrendQuery.trim().length<2}>Find trends</button></div><div className="module-grid">{youtubeTrendResults.map(video=><article className="module-card" key={video.id}>{video.thumbnail && <img className="asset-thumbnail" src={video.thumbnail} alt=""/>}<h3>{video.title}</h3><p>{video.channel}</p><span className="card-link">{new Date(video.published_at).toLocaleDateString()}</span></article>)}</div>
             <h3>Generate titles in your channel's style</h3><div className="asset-edit-row"><input value={youtubeTitleTopic} onChange={e=>setYoutubeTitleTopic(e.target.value)} placeholder="What is your next video about?"/><button onClick={()=>void generateYouTubeTitles()} disabled={youtubeBusy || youtubeTitleTopic.trim().length<3}>Suggest titles</button></div>{youtubeTitleIdeas && <pre className="production-notes-label">{youtubeTitleIdeas}</pre>}
           </>}
-          <p className="plan-footnote">Analytics and recent uploads require channel authorization. Public trend research requires a YouTube Data API key. Trend results are discovery signals, not proof that a topic will perform well. Background scheduled monitoring and alerts are a later step.</p>
+          <p className="plan-footnote">Analytics and recent uploads require channel authorization. Public trend research requires a YouTube Data API key. Trend results are discovery signals, not proof that a topic will perform well. Daily monitoring runs only after the deployment owner configures a scheduler and its server-side secret. This feature does not publish or edit videos.</p>
         </section>}
         {active === "Auto Studio" && <section className="idea-panel production-panel auto-studio-panel">
           <div className="panel-top"><div><span className="eyebrow">PHASE 8 · AUTO STUDIO</span><h2>One prompt. One finished creation journey.</h2><p>Describe your idea, choose a style and format, and Auto Studio will generate scenes, archive them, and assemble a final MP4 when the account owner has enabled the required providers. Manual editing stays optional.</p></div><div className="sparkle-icon"><WandSparkles size={21}/></div></div>
