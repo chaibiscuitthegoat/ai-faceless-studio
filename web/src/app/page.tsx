@@ -60,6 +60,11 @@ const modules = [
 export default function Home() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [active, setActive] = useState("Overview");
+  const [autoPrompt, setAutoPrompt] = useState("");
+  const [autoStyle, setAutoStyle] = useState("cinematic");
+  const [autoFormat, setAutoFormat] = useState("youtube-video");
+  const [autoBusy, setAutoBusy] = useState(false);
+  const [autoResult, setAutoResult] = useState<{ project: Project; board: ProductionBoard; status: string; media_generated: boolean; message: string } | null>(null);
   const [idea, setIdea] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -154,7 +159,27 @@ export default function Home() {
   const [chatBusy, setChatBusy] = useState(false);
   const [chatLoading, setChatLoading] = useState(false);
   const [chatProviderReady, setChatProviderReady] = useState(false);
-  const nav = [{label:"Overview",icon:Compass},{label:"Production Pipeline",icon:ListChecks},{label:"Chat Studio",icon:Mic2},{label:"AI Director",icon:Sparkles},{label:"Image Studio",icon:Image}, {label:"Design Studio",icon:Layers3},{label:"Storyboard Studio",icon:Clapperboard},{label:"Audio Studio",icon:AudioLines},{label:"Animation Studio",icon:WandSparkles}, {label:"Video Studio",icon:Clapperboard},{label:"Character Studio",icon:UserRound},{label:"World Studio",icon:Globe2},{label:"My Projects",icon:FolderOpen},{label:"My Assets",icon:Image},{label:"Studios",icon:Layers3}];
+  const nav = [{label:"Overview",icon:Compass},{label:"Auto Studio",icon:WandSparkles},{label:"Production Pipeline",icon:ListChecks},{label:"Chat Studio",icon:Mic2},{label:"AI Director",icon:Sparkles},{label:"Image Studio",icon:Image}, {label:"Design Studio",icon:Layers3},{label:"Storyboard Studio",icon:Clapperboard},{label:"Audio Studio",icon:AudioLines},{label:"Animation Studio",icon:WandSparkles}, {label:"Video Studio",icon:Clapperboard},{label:"Character Studio",icon:UserRound},{label:"World Studio",icon:Globe2},{label:"My Projects",icon:FolderOpen},{label:"My Assets",icon:Image},{label:"Studios",icon:Layers3}];
+
+  async function createAutoProduction() {
+    if (!autoPrompt.trim()) { setNotice("Describe what you want to create first."); return; }
+    setAutoBusy(true); setAutoResult(null); setNotice("");
+    try {
+      const response = await apiFetch(API + "/api/auto/create", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: autoPrompt.trim(), style: autoStyle, output_format: autoFormat }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Auto Studio could not create the production blueprint.");
+      setAutoResult(data);
+      setProjects(current => [data.project, ...current.filter(project => project.id !== data.project.id)]);
+      setSelectedProjectId(data.project.id);
+      setProductionBoard(data.board); setProductionTitle(data.board.title);
+      setProductionStatus(data.board.status); setProductionNotes(data.board.notes);
+      setNotice("Production blueprint created and saved to My Projects.");
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Auto Studio could not create the production blueprint."); }
+    finally { setAutoBusy(false); }
+  }
 
   async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
     if (!supabase) throw new Error("Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY to enable sign-in.");
@@ -775,6 +800,18 @@ export default function Home() {
           {authMessage && <p className="auth-message">{authMessage}</p>}
           {!supabase && <p className="auth-message">Supabase is not configured yet. Add the two public web environment variables to enable sign-in.</p>}
         </section>
+                {active === "Auto Studio" && <section className="idea-panel production-panel auto-studio-panel">
+          <div className="panel-top"><div><span className="eyebrow">PHASE 8 · AUTO STUDIO</span><h2>One prompt. One finished creation journey.</h2><p>Describe your idea, choose a style and format, and Auto Studio will organize the production workflow. Manual editing stays optional.</p></div><div className="sparkle-icon"><WandSparkles size={21}/></div></div>
+          <label className="production-notes-label">Your creative prompt<textarea value={autoPrompt} onChange={e => setAutoPrompt(e.target.value)} placeholder="A cinematic 60-second story about a tiny robot exploring an abandoned greenhouse…" rows={5} maxLength={4000}/></label>
+          <div className="production-board-fields">
+            <label>Visual style<select className="profile-style" value={autoStyle} onChange={e => setAutoStyle(e.target.value)}><option value="cinematic">Cinematic</option><option value="documentary">Documentary</option><option value="anime">Anime</option><option value="illustration">Illustration</option><option value="photorealistic">Photorealistic</option><option value="3d">3D</option><option value="minimal">Minimal</option><option value="editorial">Editorial</option></select></label>
+            <label>Output format<select className="profile-style" value={autoFormat} onChange={e => setAutoFormat(e.target.value)}><option value="youtube-video">YouTube video</option><option value="youtube-short">YouTube Short</option><option value="social-reel">Social reel</option><option value="story-video">Story video</option><option value="image-set">Image set</option></select></label>
+          </div>
+          <div className="audio-action-row"><button onClick={() => void createAutoProduction()} disabled={!userId || autoBusy || autoPrompt.trim().length < 10}>{autoBusy ? "Building production plan…" : "Create with Auto Studio"}</button></div>
+          {!userId && <p className="notice">Sign in above to create and save a private production.</p>}
+          {autoResult && <div className="video-task-status"><strong>{autoResult.project.name}</strong><span>Production blueprint saved · {autoResult.board.items.length} workflow steps</span><p>{autoResult.message}</p><p>Media has not been generated or rendered yet. The next Auto Studio stage will connect the configured media providers and final export pipeline.</p><button className="copy-prompt" onClick={() => setActive("Production Pipeline")}>Open optional Production Pipeline</button></div>}
+          {notice && active === "Auto Studio" && <p className="notice" role="status">{notice}</p>}
+        </section>}
         {active !== "Chat Studio" && <><div className="welcome-row"><div><div className="eyebrow"><span className="live-dot"/> YOUR CREATIVE WORKSPACE</div><h1>Make something<br/><em>remarkable.</em></h1><p className="subhead">Your ideas, tools, and creative workflows — brought together in one studio.</p></div><div className="orb-wrap"><div className="orb"><div className="orb-core"/></div><span>ONE STUDIO<br/>ENDLESS POSSIBILITIES</span></div></div>
         <section className="idea-panel"><div className="panel-top"><div><span className="eyebrow">AI DIRECTOR</span><h2>What are we creating today?</h2><p>Describe your idea and get a production plan with creative directions and studio steps.</p></div><div className="sparkle-icon"><Sparkles size={21}/></div></div><div className="idea-input"><input value={idea} onChange={e => {setIdea(e.target.value);setNotice("");}} onKeyDown={e => {if(e.key === "Enter") void planWithDirector();}} placeholder="A faceless YouTube documentary about deep sea discoveries…" aria-label="Describe your project idea"/><button onClick={() => void planWithDirector()} disabled={planning}><Sparkles size={17}/>{planning ? "Planning…" : "Plan with AI Director"}</button></div><div className="idea-actions"><button className="text-button" onClick={() => void startProject()} disabled={busy}><Plus size={14}/>{busy ? "Saving…" : "Save as project"}</button></div>{notice && <p className="notice" role="status">{notice}</p>}</section>
         </>}
