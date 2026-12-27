@@ -93,3 +93,58 @@ def test_project_reference_returns_404_for_unknown_project(tmp_path, monkeypatch
     with TestClient(app) as client:
         response = client.put("/api/projects/missing/references", json={"reference_kind": "world", "profile": {"name": "Sky City"}})
     assert response.status_code == 404
+
+
+def test_asset_library_saves_and_filters_project_assets(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "assets-test.db")
+    with TestClient(app) as client:
+        project_response = client.post(
+            "/api/projects",
+            json={"brief": "A short animated science explainer"},
+        )
+        project_id = project_response.json()["project"]["id"]
+        saved = client.post(
+            "/api/assets",
+            json={
+                "name": "Opening frame",
+                "asset_type": "image",
+                "source_url": "https://cdn.example.test/opening.png",
+                "project_id": project_id,
+                "provider": "image-provider",
+                "prompt": "A bright illustrated laboratory",
+                "metadata": {"width": 1024, "height": 1024},
+            },
+        )
+        assert saved.status_code == 201
+        asset = saved.json()["asset"]
+        assert asset["project_id"] == project_id
+        assert asset["metadata"] == {"width": 1024, "height": 1024}
+
+        listed = client.get("/api/assets", params={"project_id": project_id})
+        assert listed.status_code == 200
+        assert [item["id"] for item in listed.json()["assets"]] == [asset["id"]]
+        assert client.get("/api/assets").json()["assets"][0]["name"] == "Opening frame"
+
+
+def test_asset_library_rejects_unknown_project(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "assets-missing-project.db")
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/assets",
+            json={
+                "name": "Unlinked clip",
+                "asset_type": "video",
+                "source_url": "https://cdn.example.test/clip.mp4",
+                "project_id": "missing-project",
+            },
+        )
+    assert response.status_code == 404
+
+
+def test_asset_library_requires_http_url():
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/assets",
+            json={"name": "Invalid", "asset_type": "image", "source_url": "javascript:alert(1)"},
+        )
+    assert response.status_code == 422
