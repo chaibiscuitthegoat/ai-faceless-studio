@@ -481,15 +481,32 @@ async def image_generate(payload: ImageRequest, user: dict = Depends(require_use
 class StoryboardRequest(BaseModel):
     brief: str = Field(min_length=5, max_length=4000)
     scene_count: int = Field(default=6, ge=3, le=12)
+    project_id: str | None = Field(default=None, max_length=80)
+    character_reference: dict | None = None
+    world_reference: dict | None = None
+
+
+class StoryboardSceneImageRequest(BaseModel):
+    scene_number: int = Field(ge=1, le=12)
+    title: str = Field(min_length=1, max_length=160)
+    visual: str = Field(min_length=5, max_length=1800)
+    project_id: str | None = Field(default=None, max_length=80)
+    style: str = Field(default="cinematic", pattern="^(cinematic|editorial|illustration|photorealistic|3d|minimal)$")
+    size: str = Field(default="1024x1024", pattern="^(1024x1024|1024x1536|1536x1024)$")
     character_reference: dict | None = None
     world_reference: dict | None = None
 
 
 @app.post("/api/storyboard/generate", tags=["storyboard-studio"])
-async def storyboard_generate(payload: StoryboardRequest):
+async def storyboard_generate(payload: StoryboardRequest, user: dict = Depends(require_user)):
     try:
+        project = get_project(payload.project_id, user["sub"]) if payload.project_id else None
+        if payload.project_id and project is None:
+            raise HTTPException(status_code=404, detail="Project not found.")
         from .character_studio import format_reference_context
-        reference_context = format_reference_context(payload.character_reference, payload.world_reference)
+        character = payload.character_reference or (project or {}).get("character_reference")
+        world = payload.world_reference or (project or {}).get("world_reference")
+        reference_context = format_reference_context(character, world)
         planning_brief = payload.brief.strip() + (f"\n\nContinuity references:\n{reference_context}" if reference_context else "")
         plan, provider = await create_plan(planning_brief)
         workflow = plan.get("workflow") or []
@@ -506,11 +523,74 @@ async def storyboard_generate(payload: StoryboardRequest):
                 "shot": ["Wide establishing shot", "Medium narrative shot", "Close-up detail", "Over-the-shoulder shot"][index % 4],
                 "studio": source.get("studio", "Storyboard Studio"),
             })
-        return {"title": plan.get("project_title", "Untitled storyboard"), "summary": plan.get("summary", ""), "scenes": scenes, "provider": provider}
+        return {"title": plan.get("project_title", "Untitled storyboard"), "summary": plan.get("summary", ""), "scenes": scenes, "provider": provider, "project_id": payload.project_id, "continuity": {"character": bool(character), "world": bool(world)}}
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail="The configured AI provider could not create the storyboard.") from exc
     except (ValueError, KeyError, TypeError) as exc:
         raise HTTPException(status_code=502, detail="The AI provider returned an invalid storyboard plan.") from exc
+
+
+@app.post("/api/storyboard/scene-image", tags=["storyboard-studio"])
+async def storyboard_scene_image(payload: StoryboardSceneImageRequest, user: dict = Depends(require_user)):
+    try:
+        project = get_project(payload.project_id, user["sub"]) if payload.project_id else None
+        if payload.project_id and project is None:
+            raise HTTPException(status_code=404, detail="Project not found.")
+        from .character_studio import format_reference_context
+        character = payload.character_reference or (project or {}).get("character_reference")
+        world = payload.world_reference or (project or {}).get("world_reference")
+        reference_context = format_reference_context(character, world)
+        style_guidance = {
+            "cinematic": "cinematic storyboard frame, coherent lens language, purposeful lighting and composition",
+            "editorial": "editorial storyboard frame, clear hierarchy and controlled negative space",
+            "illustration": "illustrated storyboard frame with expressive shapes and cohesive palette",
+            "photorealistic": "photorealistic storyboard frame with natural materials and believable lighting",
+            "3d": "stylized 3D storyboard frame with consistent materials and camera perspective",
+            "minimal": "minimal storyboard frame with restrained palette and readable silhouettes",
+        }
+        prompt = f"Create a single storyboard frame for scene {payload.scene_number}: {payload.title}. {payload.visual}. {style_guidance[payload.style]}. This is one frame in a larger sequence; preserve character identity, costume, proportions, environment geography, landmark placement, lighting direction and palette across scenes. No captions, text, labels, panels, contact sheets or watermarks."
+        if reference_context:
+            prompt += f"\\n\\nApproved continuity references:\\n{reference_context}"
+        image_url, provider = await generate_image(prompt, payload.size)
+        asset = None
+        stored = False
+        if image_url.startswith("data:image/") and storage_status()["configured"]:
+            try:
+                header, encoded = image_url.split(",", 1)
+                content_type = header.split(";", 1)[0].replace("data:", "", 1)
+                image_bytes = base64.b64decode(encoded, validate=True)
+            except (ValueError, binascii.Error) as exc:
+                raise HTTPException(status_code=502, detail="The image provider returned invalid image data.") from exc
+            if len(image_bytes) > 20 * 1024 * 1024:
+                raise HTTPException(status_code=413, detail="Generated storyboard frame exceeds the 20 MB storage limit.")
+            asset_id = str(uuid4())
+            extension = "jpg" if content_type == "image/jpeg" else "webp" if content_type == "image/webp" else "png"
+            key = f"projects/{payload.project_id or 'unassigned'}/images/{asset_id}.{extension}"
+            await asyncio.to_thread(upload_bytes, key, image_bytes, content_type)
+            asset = create_asset({
+                "id": asset_id, "project_id": payload.project_id, "name": f"Scene {payload.scene_number} · {payload.title[:55]}",
+                "asset_type": "image", "source_url": f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}",
+                "provider": provider, "prompt": prompt, "created_at": datetime.now(timezone.utc).isoformat(),
+                "metadata": {"storage_key": key, "content_type": content_type, "size_bytes": len(image_bytes), "durable": True, "scene_number": payload.scene_number, "style": payload.style, "size": payload.size, "role": "storyboard-frame"},
+                "owner_id": user["sub"],
+            })
+            image_url = await asyncio.to_thread(create_download_url, key)
+            stored = True
+        elif image_url.startswith("https://"):
+            asset = create_asset({
+                "id": str(uuid4()), "project_id": payload.project_id, "name": f"Scene {payload.scene_number} · {payload.title[:55]}",
+                "asset_type": "image", "source_url": image_url, "provider": provider, "prompt": prompt,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "metadata": {"durable": False, "scene_number": payload.scene_number, "style": payload.style, "size": payload.size, "role": "storyboard-frame", "provider_url": True},
+                "owner_id": user["sub"],
+            })
+        return {"scene_number": payload.scene_number, "image_url": image_url, "provider": provider, "asset": asset, "stored": stored}
+    except ImageProviderNotConfigured as exc:
+        raise HTTPException(status_code=503, detail="Image generation is not configured. Add IMAGE_API_BASE_URL, IMAGE_API_KEY and IMAGE_MODEL on the API server.") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="The image provider could not create this storyboard frame.") from exc
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=502, detail="The storyboard image provider returned an unsupported response.") from exc
 
 
 class VideoGenerateRequest(BaseModel):
