@@ -152,7 +152,7 @@ def test_renderer_applies_fade_transition_to_each_scene_without_duration_guessin
     assert result == b"rendered"
     normalization_commands = [command for command in calls if "normalized-" in command[-1]]
     assert len(normalization_commands) == 2
-    assert all("fade=t=in:st=0:d=0.35" in command for command in normalization_commands)
+    assert all("fade=t=in:st=0:d=0.35" in " ".join(command) for command in normalization_commands)
 
 
 def test_renderer_rejects_unknown_scene_transition():
