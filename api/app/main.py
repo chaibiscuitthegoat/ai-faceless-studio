@@ -276,6 +276,45 @@ async def video_task_status(task_id: str):
         raise HTTPException(status_code=502, detail="Could not reach the Runway task service.") from exc
 
 
+class VideoArchiveRequest(BaseModel):
+    project_id: str | None = Field(default=None, max_length=80)
+
+
+@app.post("/api/video/tasks/{task_id}/archive", tags=["video-studio"])
+async def archive_video_task(task_id: str, payload: VideoArchiveRequest):
+    try:
+        task = await get_video_task(task_id)
+        if task.get("status") != "SUCCEEDED" or not task.get("output_url"):
+            raise HTTPException(status_code=409, detail="Only completed Runway videos can be archived.")
+        if payload.project_id and get_project(payload.project_id) is None:
+            raise HTTPException(status_code=404, detail="Project not found.")
+        from .video_archive import download_runway_output
+        video_bytes = await download_runway_output(task["output_url"])
+        asset_id = str(uuid4())
+        key = f"projects/{payload.project_id or 'unassigned'}/videos/{asset_id}.mp4"
+        await asyncio.to_thread(upload_bytes, key, video_bytes, "video/mp4")
+        asset = create_asset({
+            "id": asset_id, "project_id": payload.project_id,
+            "name": f"Runway video {task_id[:12]}", "asset_type": "video",
+            "source_url": f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}",
+            "provider": "runway", "prompt": "",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "metadata": {"storage_key": key, "content_type": "video/mp4", "size_bytes": len(video_bytes), "durable": True, "task_id": task_id},
+        })
+        download_url = await asyncio.to_thread(create_download_url, key)
+        return {"asset": asset, "download_url": download_url, "stored": True}
+    except VideoProviderNotConfigured as exc:
+        raise HTTPException(status_code=503, detail="Runway API is not configured.") from exc
+    except MediaStorageNotConfigured as exc:
+        raise HTTPException(status_code=503, detail="Private media storage is not configured.") from exc
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=502, detail=f"Could not retrieve the Runway video (HTTP {exc.response.status_code}).") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="Could not download the completed Runway video.") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
 class AnimationPlanRequest(BaseModel):
     brief: str = Field(min_length=5, max_length=4000)
     scenes: list[dict] = Field(default_factory=list, max_length=24)
