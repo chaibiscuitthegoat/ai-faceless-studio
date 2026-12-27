@@ -23,12 +23,15 @@ def render_video(
     subtitles_srt: str | None = None,
     music: bytes | None = None,
     sound_effects: Sequence[dict] | None = None,
+    transition: str = "cut",
 ) -> bytes:
     """Normalize owned source clips and assemble a downloadable MP4."""
     if not clips or len(clips) > MAX_RENDER_CLIPS:
         raise ValueError("A render requires between 1 and 20 video clips.")
     if ratio not in {"1280:720", "720:1280"}:
         raise ValueError("Unsupported render aspect ratio.")
+    if transition not in {"cut", "fade"}:
+        raise ValueError("Unsupported scene transition. Choose cut or fade.")
     if sum(map(len, clips)) > MAX_RENDER_INPUT_BYTES:
         raise ValueError("Combined video inputs exceed the 1 GB render limit.")
     if audio is not None and len(audio) > MAX_AUDIO_BYTES:
@@ -58,9 +61,13 @@ def render_video(
             source = root / f"source-{index:02d}.mp4"
             output = root / f"normalized-{index:02d}.mp4"
             source.write_bytes(data)
+            video_filters = f"scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps=30,format=yuv420p"
+            if transition == "fade":
+                # Fade each scene up from black; this avoids guessing source clip durations.
+                video_filters += ",fade=t=in:st=0:d=0.35"
             command = [
                 ffmpeg, "-y", "-v", "error", "-i", str(source),
-                "-vf", f"scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps=30,format=yuv420p",
+                "-vf", video_filters,
                 "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
                 "-movflags", "+faststart", str(output),
             ]
