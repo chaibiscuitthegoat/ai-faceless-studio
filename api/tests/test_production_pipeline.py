@@ -44,10 +44,12 @@ def test_production_board_rejects_foreign_assets_and_foreign_projects(tmp_path, 
         project = client.post("/api/projects", json={
             "name": "Private project", "brief": "Private production brief"
         }).json()["project"]
+        app.dependency_overrides[require_user] = lambda: {"sub": "other-owner"}
         asset = client.post("/api/assets", json={
             "name": "Private asset", "asset_type": "image",
             "source_url": "https://cdn.example.test/private.png"
         }).json()["asset"]
+        app.dependency_overrides[require_user] = lambda: {"sub": "test-user"}
         payload = {
             "title": "Board", "items": [{
                 "id": "scene-1", "scene_number": 1, "title": "Scene",
