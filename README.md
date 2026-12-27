@@ -4,19 +4,21 @@
 
 A responsive, modular creative workspace for planning and producing faceless content and other digital projects.
 
-## Current working milestone
+## Working foundations
 
 - Responsive Next.js dashboard for desktop and mobile.
-- FastAPI backend with health endpoint.
-- Project creation and project listing endpoints.
+- FastAPI backend with health and project endpoints.
 - SQLite persistence for locally saved projects.
-- AI provider integrations and media generation are not connected yet; the interface labels these as future milestones.
+- AI Director production planning endpoint.
+- OpenAI-compatible model adapter configured only through server-side environment variables.
+- Clearly labelled deterministic planning fallback when no model provider is configured.
+- GitHub Actions workflow for API tests and web production build.
 
 ## Run locally
 
 Requirements: Node.js 20+, Python 3.11+.
 
-### 1. Start the API
+### API
 
 ```bash
 cd api
@@ -28,12 +30,7 @@ cp .env.example .env
 uvicorn app.main:app --reload --port 8000
 ```
 
-API health: http://localhost:8000/health  
-Interactive API docs: http://localhost:8000/docs
-
-The API creates `studio.db` automatically in the repository root on first startup.
-
-### 2. Start the web app
+### Web app
 
 In a second terminal:
 
@@ -46,16 +43,18 @@ npm run dev
 
 Open http://localhost:3000.
 
-## Architecture direction
+## AI provider configuration
 
-- `web/`: Next.js App Router, React, TypeScript, responsive workspace.
-- `api/`: FastAPI endpoints, validation, project persistence, future orchestration.
-- `docs/`: architecture and implementation notes.
-- Planned: provider adapters, background jobs, media storage, authentication, analytics, and studio-specific workflows.
+Set these values in `api/.env`, never in browser code:
 
-## Security principles
+```env
+AI_BASE_URL=https://your-provider.example/v1
+AI_API_KEY=your-secret-key
+AI_MODEL=your-model-name
+```
 
-- Provider credentials stay server-side and must never be exposed in browser code.
-- Use official APIs and authorized data sources.
-- Ask for confirmation before publishing, paid generation, or destructive actions.
-- Do not label a provider workflow operational until its backend integration has been configured and tested.
+The provider must support an OpenAI-compatible `/chat/completions` endpoint and JSON response mode. Without these values, AI Director uses a deterministic starter planner and labels that mode honestly.
+
+## Current limitations
+
+Media generation, YouTube analytics, clipping, game-engine integrations, user accounts, production deployment, and cloud media storage are not yet implemented. Provider-specific media workflows will be added as separate adapters and tested before being labelled operational.
