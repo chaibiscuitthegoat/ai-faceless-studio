@@ -129,13 +129,17 @@ def create_asset(asset: dict[str, Any]) -> dict[str, Any]:
             project = db.execute("SELECT id FROM projects WHERE id = ? AND owner_id IS ?", (asset["project_id"], asset.get("owner_id"))).fetchone()
             if project is None:
                 raise ValueError("Project not found")
+        if asset.get("folder_id"):
+            folder = db.execute("SELECT id FROM asset_folders WHERE id = ? AND owner_id IS ?", (asset["folder_id"], asset.get("owner_id"))).fetchone()
+            if folder is None:
+                raise ValueError("Folder not found")
         db.execute(
-            """INSERT INTO assets (id, project_id, name, asset_type, source_url, provider, prompt, created_at, metadata, owner_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            """INSERT INTO assets (id, project_id, name, asset_type, source_url, provider, prompt, created_at, metadata, owner_id, folder_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 asset["id"], asset.get("project_id"), asset["name"], asset["asset_type"],
                 asset["source_url"], asset.get("provider", "external"), asset.get("prompt", ""),
-                asset["created_at"], json.dumps(asset.get("metadata") or {}), asset.get("owner_id"),
+                asset["created_at"], json.dumps(asset.get("metadata") or {}), asset.get("owner_id"), asset.get("folder_id"),
             ),
         )
         row = db.execute("SELECT * FROM assets WHERE id = ?", (asset["id"],)).fetchone()
