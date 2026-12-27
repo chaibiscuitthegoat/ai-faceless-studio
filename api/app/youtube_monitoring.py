@@ -86,7 +86,7 @@ async def run_daily(secret: str | None):
             succeeded += 1
         except Exception as exc:
             # Store a short, sanitized diagnostic; never persist tokens or response bodies.
-            message = (str(exc).splitlines()[0] or type(exc).__name__)[:180]
+            message = type(exc).__name__[:80]
             with connect() as db:
                 db.execute("UPDATE youtube_monitoring SET last_error=?,updated_at=? WHERE owner_id=?",
                            (message, datetime.now(timezone.utc).isoformat(), owner_id))
