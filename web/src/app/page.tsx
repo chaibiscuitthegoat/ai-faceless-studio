@@ -14,6 +14,8 @@ type AudioPlan = { title: string; summary: string; provider: string; segments: {
 type Storyboard = { title: string; summary: string; provider: string; scenes: { scene_number: number; title: string; visual: string; narration: string; shot: string; studio: string }[] };
 type StudioProfile = { name: string; brief: string; style: string; [key: string]: unknown };
 type Plan = { project_title: string; summary: string; audience: string; creative_directions: string[]; workflow: { step: string; studio: string; action: string }[]; deliverables: string[] };
+type ChatConversation = { id: string; title: string; created_at: string; updated_at: string; last_message?: string; message_count?: number };
+type ChatMessage = { id: string; role: "user" | "assistant"; content: string; provider?: string | null; created_at: string };
 const API = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
 
 function AssetThumbnail({ asset }: { asset: Asset }) {
@@ -119,7 +121,13 @@ export default function Home() {
   const [authEmail, setAuthEmail] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [authMessage, setAuthMessage] = useState("");
-  const nav = [{label:"Overview",icon:Compass},{label:"AI Director",icon:Sparkles},{label:"Image Studio",icon:Image},{label:"Storyboard Studio",icon:Clapperboard},{label:"Audio Studio",icon:AudioLines},{label:"Animation Studio",icon:WandSparkles},{label:"Character Studio",icon:UserRound},{label:"World Studio",icon:Globe2},{label:"My Projects",icon:FolderOpen},{label:"My Assets",icon:Image},{label:"Studios",icon:Layers3}];
+  const [chatConversations, setChatConversations] = useState<ChatConversation[]>([]);
+  const [chatConversationId, setChatConversationId] = useState<string | null>(null);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatDraft, setChatDraft] = useState("");
+  const [chatBusy, setChatBusy] = useState(false);
+  const [chatLoading, setChatLoading] = useState(false);
+  const nav = [{label:"Overview",icon:Compass},{label:"Chat Studio",icon:Mic2},{label:"AI Director",icon:Sparkles},{label:"Image Studio",icon:Image},{label:"Storyboard Studio",icon:Clapperboard},{label:"Audio Studio",icon:AudioLines},{label:"Animation Studio",icon:WandSparkles},{label:"Character Studio",icon:UserRound},{label:"World Studio",icon:Globe2},{label:"My Projects",icon:FolderOpen},{label:"My Assets",icon:Image},{label:"Studios",icon:Layers3}];
 
   async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
     if (!supabase) throw new Error("Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY to enable sign-in.");
@@ -147,7 +155,7 @@ export default function Home() {
   async function signOut() {
     if (!supabase) return;
     await supabase.auth.signOut();
-    setUserId(null); setProjects([]); setAssets([]); setAssetFolders([]); setSelectedAssetIds([]); setAuthMessage("You are signed out.");
+    setUserId(null); setProjects([]); setAssets([]); setAssetFolders([]); setSelectedAssetIds([]); setChatConversations([]); setChatConversationId(null); setChatMessages([]); setAuthMessage("You are signed out.");
   }
 
   useEffect(() => {
@@ -163,7 +171,12 @@ export default function Home() {
   useEffect(() => {
     fetch(API + "/api/video/providers").then(response => response.json()).then(data => setVideoProviderReady(Boolean(data.runway?.configured))).catch(() => setVideoProviderReady(false));
     fetch(API + "/api/storage/status").then(response => response.json()).then(data => setStorageReady(Boolean(data.configured))).catch(() => setStorageReady(false));
-    if (!userId) { setProjects([]); setAssets([]); setAssetFolders([]); return; }
+    if (!userId) { setProjects([]); setAssets([]); setAssetFolders([]); setChatConversations([]); setChatConversationId(null); setChatMessages([]); return; }
+    apiFetch(API + "/api/chat/conversations").then(async response => {
+      if (!response.ok) throw new Error("Conversations could not be loaded.");
+      const data = await response.json();
+      setChatConversations(data.conversations || []);
+    }).catch(() => setChatConversations([]));
     apiFetch(API + "/api/projects").then(async response => {
       if (!response.ok) throw new Error("Projects could not be loaded.");
       const data = await response.json();
@@ -180,6 +193,67 @@ export default function Home() {
       setAssetFolders(data.folders || []);
     }).catch(() => setAssetFolders([]));
   }, [userId]);
+
+  async function createChatConversation() {
+    setChatBusy(true); setNotice("");
+    try {
+      const response = await apiFetch(API + "/api/chat/conversations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "New conversation" }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not create conversation.");
+      setChatConversations(current => [data.conversation, ...current]);
+      setChatConversationId(data.conversation.id); setChatMessages([]); setActive("Chat Studio");
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not create conversation."); }
+    finally { setChatBusy(false); }
+  }
+
+  async function openChatConversation(conversationId: string) {
+    setChatLoading(true); setNotice("");
+    try {
+      const response = await apiFetch(API + "/api/chat/conversations/" + conversationId);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not open conversation.");
+      setChatConversationId(conversationId); setChatMessages(data.messages || []); setActive("Chat Studio");
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not open conversation."); }
+    finally { setChatLoading(false); }
+  }
+
+  async function sendChatMessage() {
+    const content = chatDraft.trim();
+    if (!content || chatBusy) return;
+    if (!userId) { setNotice("Sign in to use private chat."); return; }
+    setChatBusy(true); setNotice("");
+    try {
+      let conversationId = chatConversationId;
+      if (!conversationId) {
+        const created = await apiFetch(API + "/api/chat/conversations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: content.slice(0, 70) }) });
+        const createdData = await created.json();
+        if (!created.ok) throw new Error(createdData.detail || "Could not start conversation.");
+        conversationId = createdData.conversation.id;
+        setChatConversationId(conversationId);
+      }
+      const optimistic: ChatMessage = { id: "pending-" + Date.now(), role: "user", content, created_at: new Date().toISOString() };
+      setChatMessages(current => [...current, optimistic]); setChatDraft("");
+      const response = await apiFetch(API + "/api/chat/conversations/" + conversationId + "/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "The assistant could not reply. Your message may have been saved.");
+      const detail = await apiFetch(API + "/api/chat/conversations/" + conversationId);
+      const conversationData = await detail.json();
+      if (detail.ok) setChatMessages(conversationData.messages || []);
+      setChatConversations(current => [conversationData.conversation || { id: conversationId, title: content.slice(0,70), created_at: new Date().toISOString(), updated_at: new Date().toISOString() }, ...current.filter(item => item.id !== conversationId)]);
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Chat request failed."); }
+    finally { setChatBusy(false); }
+  }
+
+  async function deleteChat(conversationId: string) {
+    if (!window.confirm("Delete this conversation and its messages?")) return;
+    try {
+      const response = await apiFetch(API + "/api/chat/conversations/" + conversationId, { method: "DELETE" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not delete conversation.");
+      setChatConversations(current => current.filter(item => item.id !== conversationId));
+      if (chatConversationId === conversationId) { setChatConversationId(null); setChatMessages([]); }
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not delete conversation."); }
+  }
 
   async function startProject() {
     if (idea.trim().length < 3) { setNotice("Add at least 3 characters describing your project."); return; }
@@ -524,8 +598,19 @@ export default function Home() {
           {authMessage && <p className="auth-message">{authMessage}</p>}
           {!supabase && <p className="auth-message">Supabase is not configured yet. Add the two public web environment variables to enable sign-in.</p>}
         </section>
-        <div className="welcome-row"><div><div className="eyebrow"><span className="live-dot"/> YOUR CREATIVE WORKSPACE</div><h1>Make something<br/><em>remarkable.</em></h1><p className="subhead">Your ideas, tools, and creative workflows — brought together in one studio.</p></div><div className="orb-wrap"><div className="orb"><div className="orb-core"/></div><span>ONE STUDIO<br/>ENDLESS POSSIBILITIES</span></div></div>
+        {active !== "Chat Studio" && <div className="welcome-row"><div><div className="eyebrow"><span className="live-dot"/> YOUR CREATIVE WORKSPACE</div><h1>Make something<br/><em>remarkable.</em></h1><p className="subhead">Your ideas, tools, and creative workflows — brought together in one studio.</p></div><div className="orb-wrap"><div className="orb"><div className="orb-core"/></div><span>ONE STUDIO<br/>ENDLESS POSSIBILITIES</span></div></div>
         <section className="idea-panel"><div className="panel-top"><div><span className="eyebrow">AI DIRECTOR</span><h2>What are we creating today?</h2><p>Describe your idea and get a production plan with creative directions and studio steps.</p></div><div className="sparkle-icon"><Sparkles size={21}/></div></div><div className="idea-input"><input value={idea} onChange={e => {setIdea(e.target.value);setNotice("");}} onKeyDown={e => {if(e.key === "Enter") void planWithDirector();}} placeholder="A faceless YouTube documentary about deep sea discoveries…" aria-label="Describe your project idea"/><button onClick={() => void planWithDirector()} disabled={planning}><Sparkles size={17}/>{planning ? "Planning…" : "Plan with AI Director"}</button></div><div className="idea-actions"><button className="text-button" onClick={() => void startProject()} disabled={busy}><Plus size={14}/>{busy ? "Saving…" : "Save as project"}</button></div>{notice && <p className="notice" role="status">{notice}</p>}</section>
+        </>}
+        {active === "Chat Studio" && <section className="chat-workspace">
+          <aside className="chat-history-panel"><div className="chat-history-head"><div><span className="eyebrow">YOUR ASSISTANT</span><h2>Conversations</h2></div><button className="primary-button" onClick={() => { setChatConversationId(null); setChatMessages([]); setChatDraft(""); }} disabled={!userId}>New chat</button></div>
+            {chatConversations.length ? chatConversations.map(item => <div className={chatConversationId === item.id ? "chat-history-item active" : "chat-history-item"} key={item.id}><button onClick={() => void openChatConversation(item.id)}><strong>{item.title}</strong><span>{item.message_count || 0} messages</span></button><button className="chat-delete" onClick={() => void deleteChat(item.id)} aria-label="Delete conversation">×</button></div>) : <p className="subhead">Your saved conversations will appear here.</p>}
+          </aside>
+          <div className="chat-main-panel"><div className="chat-heading"><div><span className="eyebrow">AI FACELESS STUDIO · CHAT</span><h2>What are we working on?</h2><p>Brainstorm, plan, write, troubleshoot and move ideas into your creative studios.</p></div><span className="module-status">PRIVATE WORKSPACE</span></div>
+            <div className="chat-message-list">{chatLoading ? <p className="subhead">Loading conversation…</p> : chatMessages.length ? chatMessages.map(message => <article className={message.role === "user" ? "chat-message user-message" : "chat-message assistant-message"} key={message.id}><span>{message.role === "user" ? "YOU" : "AI STUDIO"}</span><p>{message.content}</p>{message.provider && <small>{message.provider}</small>}</article>) : <div className="chat-empty"><div className="sparkle-icon"><Sparkles size={22}/></div><h3>Your creative copilot is ready.</h3><p>Ask for a YouTube concept, a Roblox game mechanic, a story outline, a visual prompt, or help planning your next project.</p><div className="chat-suggestions"><button onClick={() => setChatDraft("Help me develop a faceless YouTube channel idea about science and discovery.")}>Develop a YouTube idea</button><button onClick={() => setChatDraft("Help me design a Roblox game concept with a fun core gameplay loop.")}>Design a Roblox game</button><button onClick={() => setChatDraft("Turn this rough idea into a storyboard and production workflow.")}>Plan a storyboard</button></div></div>}</div>
+            <div className="chat-composer"><textarea value={chatDraft} onChange={e => setChatDraft(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendChatMessage(); } }} placeholder={userId ? "Message AI Faceless Studio… (Enter to send, Shift+Enter for a new line)" : "Sign in above to start a private conversation."} aria-label="Chat message" disabled={!userId || chatBusy}/><button className="primary-button" onClick={() => void sendChatMessage()} disabled={!userId || chatBusy || !chatDraft.trim()}>{chatBusy ? "Thinking…" : "Send message"}</button></div>
+          </div>
+        </section>}
+        {active !== "Chat Studio" && <>
         {active === "Storyboard Studio" && <section className="idea-panel"><div className="panel-top"><div><span className="eyebrow">STORYBOARD STUDIO</span><h2>Turn your idea into scenes.</h2><p>Generate a six-scene outline with narration, shot suggestions and production handoffs. {characterReference || worldReference ? "Saved creative references will guide scene continuity." : "Build Character or World references first to reuse them here."}</p></div><div className="sparkle-icon"><Clapperboard size={21}/></div></div><textarea className="image-prompt" value={storyBrief} onChange={e => setStoryBrief(e.target.value)} placeholder="A short animated story about an explorer discovering a hidden city..." aria-label="Storyboard story brief"/><div className="image-actions"><span>6 scenes · planning outline</span><button onClick={() => void generateStoryboard()} disabled={storyBusy}><Sparkles size={16}/>{storyBusy ? "Building scenes…" : "Generate storyboard"}</button></div></section>}
         {storyboard && active === "Storyboard Studio" && <section className="plan-panel"><div className="section-heading"><div><span className="eyebrow">STORYBOARD · {storyboard.provider}</span><h2>{storyboard.title}</h2></div></div><p className="subhead">{storyboard.summary}</p><div className="story-scene-grid">{storyboard.scenes.map(scene => <article className="story-scene" key={scene.scene_number}><div className="story-scene-top"><span>SCENE {String(scene.scene_number).padStart(2,"0")}</span><span>{scene.shot}</span></div><h3>{scene.title}</h3><p>{scene.visual}</p><div className="scene-narration"><strong>NARRATION</strong><p>{scene.narration}</p></div><span className="scene-studio">{scene.studio}</span></article>)}</div></section>}
 
@@ -589,6 +674,7 @@ export default function Home() {
         {plan && <section className="plan-panel"><div className="section-heading"><div><span className="eyebrow">DIRECTOR'S BLUEPRINT · {planSource}</span><h2>{plan.project_title}</h2></div><div className="sparkle-icon"><ListChecks size={20}/></div></div><p className="subhead">{plan.summary}</p><p className="plan-audience"><strong>Audience:</strong> {plan.audience}</p><h3>Creative directions</h3><div className="direction-grid">{plan.creative_directions.map((direction,index) => <article className="direction-card" key={index}><span>0{index+1}</span><p>{direction}</p></article>)}</div><h3>Production workflow</h3><div className="workflow-list">{plan.workflow.map((step,index) => <article className="workflow-step" key={index}><div className="workflow-number">{index+1}</div><div><strong>{step.step}</strong><span>{step.studio}</span><p>{step.action}</p></div></article>)}</div><h3>Deliverables</h3><ul className="deliverables">{plan.deliverables.map(item => <li key={item}>{item}</li>)}</ul><p className="plan-footnote">{planSource === "starter-planner" ? "Starter planning mode: add an OpenAI-compatible provider configuration to enable model-generated plans." : "AI-generated plan. Review and adjust before production."}</p></section>}
         <div className="section-heading"><div><span className="eyebrow">YOUR TOOLKIT</span><h2>{active === "My Projects" ? "Your projects" : "Creative studios"}</h2></div><button className="text-button" onClick={() => setActive("Studios")}>Explore studios <span>↗</span></button></div>
         {active === "My Projects" ? <div className="module-grid">{projects.length ? projects.map(project => <article className="module-card" key={project.id}><div className="module-status">SAVED PROJECT · {project.status.toUpperCase()}</div>{editingProjectId === project.id ? <div className="asset-edit-row"><input value={projectNameDraft} onChange={e => setProjectNameDraft(e.target.value)} aria-label="Project name"/><textarea value={projectBriefDraft} onChange={e => setProjectBriefDraft(e.target.value)} aria-label="Project brief"/><button onClick={() => void updateProjectDetails(project.id)} disabled={projectBusy || !projectNameDraft.trim() || projectBriefDraft.trim().length < 3}>Save changes</button><button className="text-button" onClick={() => setEditingProjectId(null)}>Cancel</button></div> : <><h3>{project.name}</h3><p>{project.brief}</p></>}<div className="project-reference-tags">{project.id === selectedProjectId ? "SELECTED FOR REFERENCES" : ""}</div><button className="card-link" onClick={() => void selectProjectForReferences(project.id)}>Use for creative references ↗</button>{editingProjectId !== project.id && <button className="text-button" onClick={() => { setEditingProjectId(project.id); setProjectNameDraft(project.name); setProjectBriefDraft(project.brief); setConfirmDeleteProjectId(null); }}>Edit project</button>}{confirmDeleteProjectId === project.id ? <div className="asset-edit-row"><span>Delete this project? Saved assets will be preserved.</span><button onClick={() => void deleteProject(project.id)} disabled={projectBusy}>Confirm delete</button><button className="text-button" onClick={() => setConfirmDeleteProjectId(null)}>Keep project</button></div> : <button className="text-button" onClick={() => { setConfirmDeleteProjectId(project.id); setEditingProjectId(null); }}>Delete project</button>}<span className="card-link">{new Date(project.created_at).toLocaleString()}</span></article>) : <p className="subhead">No projects yet. Add an idea above to create your first project.</p>}</div> : <div className="module-grid">{modules.map((module,index) => <article className="module-card" key={module.name}><div className={`module-icon tone-${index+1}`}><module.icon size={20}/></div><div className="module-status">{module.status}</div><h3>{module.name}</h3><p>{module.detail}</p><button className="card-link" onClick={() => { if (module.name === "Image Studio" || module.name === "Character Studio" || module.name === "World Studio" || module.name === "Audio Studio" || module.name === "Animation Studio") setActive(module.name); else setNotice(`${module.name} will be connected in a future milestone.`); }}>Open workspace <span>↗</span></button></article>)}</div>}
+        </>}
         <footer><span>AI FACELESS STUDIO</span><span>Built for ideas without limits.</span></footer>
       </div>
     </section>
