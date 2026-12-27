@@ -60,8 +60,8 @@ def test_renderer_mixes_background_music_under_narration(monkeypatch):
     command = calls[-1]
     assert "-stream_loop" in command
     assert "0.18" in " ".join(command)
-    assert "amix=inputs=2" in command
-    assert "[aout]" in command
+    assert "amix=inputs=2" in " ".join(command)
+    assert "[aout]" in " ".join(command)
 
 
 def test_renderer_supports_music_without_narration(monkeypatch):
