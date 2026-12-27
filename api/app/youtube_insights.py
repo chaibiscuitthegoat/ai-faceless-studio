@@ -17,12 +17,13 @@ def insights(owner_id: str, days: int = 30):
             ORDER BY observed_at ASC""", (owner_id, cutoff)).fetchall()
 
     by_video_day = {}
-    by_video = defaultdict(list)
     for raw in rows:
         row = dict(raw)
         day = row["observed_at"][:10]
         by_video_day[(row["video_id"], day)] = row
-        by_video[row["video_id"]].append(row)
+    by_video = defaultdict(list)
+    for (video_id, _), row in by_video_day.items():
+        by_video[video_id].append(row)
 
     daily = defaultdict(lambda: {"views": 0, "likes": 0, "comments": 0, "videos_tracked": 0})
     for (_, day), row in by_video_day.items():
