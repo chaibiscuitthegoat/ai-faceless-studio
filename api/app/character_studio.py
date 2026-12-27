@@ -46,3 +46,22 @@ def create_world_profile(brief: str, style: str = "Cinematic") -> dict[str, Any]
             "Track changes to the environment as explicit story events.",
         ],
     }
+
+
+def format_reference_context(character: dict[str, Any] | None = None, world: dict[str, Any] | None = None) -> str:
+    """Format approved profile details for consistent downstream studio prompts."""
+    sections: list[str] = []
+    for label, profile in (("Character", character), ("World", world)):
+        if not isinstance(profile, dict):
+            continue
+        fields = []
+        for key in ("name", "brief", "style", "personality", "visual_traits", "voice_notes", "setting", "mood", "environment_layers", "continuity_rules"):
+            value = profile.get(key)
+            if value is None or value == "":
+                continue
+            if isinstance(value, list):
+                value = "; ".join(str(item) for item in value[:8])
+            fields.append(f"{key.replace('_', ' ')}: {str(value)[:1200]}")
+        if fields:
+            sections.append(label + " reference\\n" + "\\n".join(fields))
+    return "\\n\\n".join(sections)[:5000]
