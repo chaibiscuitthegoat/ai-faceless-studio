@@ -181,7 +181,7 @@ async def patch_asset(asset_id: str, payload: AssetUpdate, user: dict = Depends(
     try:
         asset = update_asset(asset_id, updates, user["sub"])
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail='Project not found.') from exc
+        raise HTTPException(status_code=404, detail='Project or folder not found.') from exc
     if asset is None:
         raise HTTPException(status_code=404, detail='Asset not found.')
     return {'asset': asset}
