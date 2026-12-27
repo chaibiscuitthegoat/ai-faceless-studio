@@ -84,3 +84,15 @@ RUNWAY_VIDEO_MODEL=gen4.5
 The API exposes `GET /api/video/providers`, `POST /api/video/generate`, and `GET /api/video/tasks/{task_id}`. The browser never receives the API key. Generated Runway output URLs are temporary (24–48 hours); durable media storage and project asset management are still required before production launch. Review provider billing and task estimates before generating.
 
 Official references: [Runway text-to-video API](https://docs.dev.runwayml.com/api/) and [task management/output guidance](https://docs.dev.runwayml.com/assets/outputs/).
+
+
+## Project Asset Library
+
+The first Asset Library milestone stores searchable asset records linked to projects. It exposes:
+
+- `GET /api/assets` (optional `project_id` query parameter)
+- `POST /api/assets` for image, video, audio, document, or other asset references
+
+Each record keeps its name, source URL, provider, prompt, project link, timestamp, and optional metadata. The web workspace includes **My Assets** and save actions for generated images and completed Runway clips.
+
+**Storage limitation:** this milestone stores metadata and source URLs, not media bytes. It does not yet copy files into durable object storage. Runway output links can expire, so a saved Runway link is a reference rather than a permanent backup. Cloud object storage (for example, an S3-compatible bucket) is a required follow-up before treating the library as production-safe.
