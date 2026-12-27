@@ -138,3 +138,23 @@ def get_asset(asset_id: str) -> dict[str, Any] | None:
     asset = dict(row)
     asset["metadata"] = json.loads(asset["metadata"])
     return asset
+
+
+
+def update_asset(asset_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
+    import json
+    values = {key: value for key, value in updates.items() if key in {'name', 'project_id'}}
+    if not values:
+        return get_asset(asset_id)
+    if 'name' in values:
+        values['name'] = str(values['name']).strip()
+        if not values['name']:
+            raise ValueError('Asset name cannot be empty')
+    with connect() as db:
+        if 'project_id' in values and values['project_id']:
+            project = db.execute('SELECT id FROM projects WHERE id = ?', (values['project_id'],)).fetchone()
+            if project is None:
+                raise ValueError('Project not found')
+        assignments = ', '.join(f'{column} = ?' for column in values)
+        db.execute(f'UPDATE assets SET {assignments} WHERE id = ?', (*values.values(), asset_id))
+    return get_asset(asset_id)
