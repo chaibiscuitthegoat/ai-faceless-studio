@@ -5,6 +5,7 @@ import { AudioLines, Clapperboard, Compass, FolderOpen, Image, Layers3, Menu, Mi
 
 type Project = { id: string; name: string; brief: string; status: string; created_at: string };
 type GeneratedImage = { image_url: string; provider: string };
+type Storyboard = { title: string; summary: string; provider: string; scenes: { scene_number: number; title: string; visual: string; narration: string; shot: string; studio: string }[] };
 type Plan = { project_title: string; summary: string; audience: string; creative_directions: string[]; workflow: { step: string; studio: string; action: string }[]; deliverables: string[] };
 const API = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
 const modules = [
@@ -28,8 +29,11 @@ export default function Home() {
   const [imagePrompt, setImagePrompt] = useState("");
   const [imageBusy, setImageBusy] = useState(false);
   const [generatedImage, setGeneratedImage] = useState<GeneratedImage | null>(null);
+  const [storyBrief, setStoryBrief] = useState("");
+  const [storyBusy, setStoryBusy] = useState(false);
+  const [storyboard, setStoryboard] = useState<Storyboard | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
-  const nav = [{label:"Overview",icon:Compass},{label:"AI Director",icon:Sparkles},{label:"Image Studio",icon:Image},{label:"My Projects",icon:FolderOpen},{label:"Studios",icon:Layers3}];
+  const nav = [{label:"Overview",icon:Compass},{label:"AI Director",icon:Sparkles},{label:"Image Studio",icon:Image},{label:"Storyboard Studio",icon:Clapperboard},{label:"My Projects",icon:FolderOpen},{label:"Studios",icon:Layers3}];
 
   useEffect(() => {
     fetch(API + "/api/projects").then(async response => {
@@ -50,6 +54,18 @@ export default function Home() {
       setNotice("Project saved successfully.");
     } catch (error) { setNotice(error instanceof Error ? error.message : "Could not reach the API."); }
     finally { setBusy(false); }
+  }
+
+  async function generateStoryboard() {
+    if (storyBrief.trim().length < 5) { setNotice("Describe the story before generating scenes."); return; }
+    setStoryBusy(true); setNotice(""); setStoryboard(null);
+    try {
+      const response = await fetch(API + "/api/storyboard/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ brief: storyBrief.trim(), scene_count: 6 }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Storyboard generation failed.");
+      setStoryboard(data); setActive("Storyboard Studio");
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not reach Storyboard Studio."); }
+    finally { setStoryBusy(false); }
   }
 
   async function generateImage() {
@@ -89,6 +105,8 @@ export default function Home() {
       <div className="content">
         <div className="welcome-row"><div><div className="eyebrow"><span className="live-dot"/> YOUR CREATIVE WORKSPACE</div><h1>Make something<br/><em>remarkable.</em></h1><p className="subhead">Your ideas, tools, and creative workflows — brought together in one studio.</p></div><div className="orb-wrap"><div className="orb"><div className="orb-core"/></div><span>ONE STUDIO<br/>ENDLESS POSSIBILITIES</span></div></div>
         <section className="idea-panel"><div className="panel-top"><div><span className="eyebrow">AI DIRECTOR</span><h2>What are we creating today?</h2><p>Describe your idea and get a production plan with creative directions and studio steps.</p></div><div className="sparkle-icon"><Sparkles size={21}/></div></div><div className="idea-input"><input value={idea} onChange={e => {setIdea(e.target.value);setNotice("");}} onKeyDown={e => {if(e.key === "Enter") void planWithDirector();}} placeholder="A faceless YouTube documentary about deep sea discoveries…" aria-label="Describe your project idea"/><button onClick={() => void planWithDirector()} disabled={planning}><Sparkles size={17}/>{planning ? "Planning…" : "Plan with AI Director"}</button></div><div className="idea-actions"><button className="text-button" onClick={() => void startProject()} disabled={busy}><Plus size={14}/>{busy ? "Saving…" : "Save as project"}</button></div>{notice && <p className="notice" role="status">{notice}</p>}</section>
+        {active === "Storyboard Studio" && <section className="idea-panel"><div className="panel-top"><div><span className="eyebrow">STORYBOARD STUDIO</span><h2>Turn your idea into scenes.</h2><p>Generate a six-scene outline with narration, shot suggestions and production handoffs.</p></div><div className="sparkle-icon"><Clapperboard size={21}/></div></div><textarea className="image-prompt" value={storyBrief} onChange={e => setStoryBrief(e.target.value)} placeholder="A short animated story about an explorer discovering a hidden city..." aria-label="Storyboard story brief"/><div className="image-actions"><span>6 scenes · planning outline</span><button onClick={() => void generateStoryboard()} disabled={storyBusy}><Sparkles size={16}/>{storyBusy ? "Building scenes…" : "Generate storyboard"}</button></div></section>}
+        {storyboard && active === "Storyboard Studio" && <section className="plan-panel"><div className="section-heading"><div><span className="eyebrow">STORYBOARD · {storyboard.provider}</span><h2>{storyboard.title}</h2></div></div><p className="subhead">{storyboard.summary}</p><div className="story-scene-grid">{storyboard.scenes.map(scene => <article className="story-scene" key={scene.scene_number}><div className="story-scene-top"><span>SCENE {String(scene.scene_number).padStart(2,"0")}</span><span>{scene.shot}</span></div><h3>{scene.title}</h3><p>{scene.visual}</p><div className="scene-narration"><strong>NARRATION</strong><p>{scene.narration}</p></div><span className="scene-studio">{scene.studio}</span></article>)}</div></section>}
         {active === "Image Studio" && <section className="idea-panel image-studio-panel"><div className="panel-top"><div><span className="eyebrow">IMAGE STUDIO</span><h2>Bring a visual idea to life.</h2><p>Describe a visual and send it to your configured image provider. Your provider key stays on the API server.</p></div><div className="sparkle-icon"><Image size={21}/></div></div><textarea className="image-prompt" value={imagePrompt} onChange={e => setImagePrompt(e.target.value)} placeholder="A cinematic editorial illustration of a floating island above a sea of clouds, detailed environment concept art…" aria-label="Image generation prompt"/><div className="image-actions"><span>Square · 1024 × 1024</span><button onClick={() => void generateImage()} disabled={imageBusy}><Sparkles size={16}/>{imageBusy ? "Generating…" : "Generate image"}</button></div>{generatedImage && <div className="generated-image-wrap"><img src={generatedImage.image_url} alt="Image generated from your prompt"/><p>Generated with {generatedImage.provider}</p></div>}</section>}
         {plan && <section className="plan-panel"><div className="section-heading"><div><span className="eyebrow">DIRECTOR'S BLUEPRINT · {planSource}</span><h2>{plan.project_title}</h2></div><div className="sparkle-icon"><ListChecks size={20}/></div></div><p className="subhead">{plan.summary}</p><p className="plan-audience"><strong>Audience:</strong> {plan.audience}</p><h3>Creative directions</h3><div className="direction-grid">{plan.creative_directions.map((direction,index) => <article className="direction-card" key={index}><span>0{index+1}</span><p>{direction}</p></article>)}</div><h3>Production workflow</h3><div className="workflow-list">{plan.workflow.map((step,index) => <article className="workflow-step" key={index}><div className="workflow-number">{index+1}</div><div><strong>{step.step}</strong><span>{step.studio}</span><p>{step.action}</p></div></article>)}</div><h3>Deliverables</h3><ul className="deliverables">{plan.deliverables.map(item => <li key={item}>{item}</li>)}</ul><p className="plan-footnote">{planSource === "starter-planner" ? "Starter planning mode: add an OpenAI-compatible provider configuration to enable model-generated plans." : "AI-generated plan. Review and adjust before production."}</p></section>}
         <div className="section-heading"><div><span className="eyebrow">YOUR TOOLKIT</span><h2>{active === "My Projects" ? "Your projects" : "Creative studios"}</h2></div><button className="text-button" onClick={() => setActive("Studios")}>Explore studios <span>↗</span></button></div>
