@@ -23,7 +23,7 @@ from .animation_studio import create_animation_plan
 from .runway_video import VideoProviderNotConfigured, create_video_task, get_video_task, video_provider_status
 from .image_studio import ImageProviderNotConfigured, generate_image
 from .media_storage import MediaStorageNotConfigured, create_download_url, delete_object, storage_status, upload_bytes
-from .storage import create_asset, create_project, delete_asset, delete_project, get_asset, get_project, initialize, list_assets, list_projects, save_project_reference, update_asset, update_project
+from .storage import asset_library_stats, create_asset, create_asset_folder, create_project, delete_asset, delete_asset_folder, delete_project, get_asset, get_project, initialize, list_asset_folders, list_assets, list_projects, save_project_reference, update_asset, update_asset_folder, update_project
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -73,6 +73,7 @@ class AssetCreate(BaseModel):
     asset_type: str = Field(pattern="^(image|video|audio|document|other)$")
     source_url: HttpUrl
     project_id: str | None = Field(default=None, max_length=80)
+    folder_id: str | None = Field(default=None, max_length=80)
     provider: str = Field(default="external", min_length=1, max_length=40)
     prompt: str = Field(default="", max_length=4000)
     metadata: dict = Field(default_factory=dict)
@@ -81,6 +82,80 @@ class AssetCreate(BaseModel):
 @app.get("/api/assets", tags=["assets"])
 async def get_assets(project_id: str | None = None, user: dict = Depends(require_user)):
     return {"assets": list_assets(project_id, user["sub"])}
+
+
+@app.get("/api/asset-folders", tags=["assets"])
+async def get_asset_folders(user: dict = Depends(require_user)):
+    return {"folders": list_asset_folders(user["sub"])}
+
+
+class AssetFolderCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+
+
+class AssetFolderUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+
+
+@app.post("/api/asset-folders", status_code=201, tags=["assets"])
+async def post_asset_folder(payload: AssetFolderCreate, user: dict = Depends(require_user)):
+    try:
+        folder = create_asset_folder(str(uuid4()), user["sub"], payload.name, datetime.now(timezone.utc).isoformat())
+    except Exception as exc:
+        if "UNIQUE constraint" in str(exc):
+            raise HTTPException(status_code=409, detail="A folder with that name already exists.") from exc
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"folder": folder}
+
+
+@app.patch("/api/asset-folders/{folder_id}", tags=["assets"])
+async def patch_asset_folder(folder_id: str, payload: AssetFolderUpdate, user: dict = Depends(require_user)):
+    try:
+        folder = update_asset_folder(folder_id, user["sub"], payload.name)
+    except Exception as exc:
+        if "UNIQUE constraint" in str(exc):
+            raise HTTPException(status_code=409, detail="A folder with that name already exists.") from exc
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if folder is None:
+        raise HTTPException(status_code=404, detail="Folder not found.")
+    return {"folder": folder}
+
+
+@app.delete("/api/asset-folders/{folder_id}", tags=["assets"])
+async def remove_asset_folder(folder_id: str, user: dict = Depends(require_user)):
+    if not delete_asset_folder(folder_id, user["sub"]):
+        raise HTTPException(status_code=404, detail="Folder not found.")
+    return {"deleted": True, "folder_id": folder_id, "assets_preserved": True}
+
+
+@app.get("/api/assets/stats", tags=["assets"])
+async def get_asset_stats(user: dict = Depends(require_user)):
+    return asset_library_stats(user["sub"])
+
+
+class BulkAssetUpdate(BaseModel):
+    asset_ids: list[str] = Field(min_length=1, max_length=100)
+    project_id: str | None = Field(default=None, max_length=80)
+    folder_id: str | None = Field(default=None, max_length=80)
+    is_favorite: bool | None = None
+    tags: list[str] | None = Field(default=None, max_length=30)
+
+
+@app.patch("/api/assets/bulk", tags=["assets"])
+async def patch_assets_bulk(payload: BulkAssetUpdate, user: dict = Depends(require_user)):
+    updates = payload.model_dump(exclude_unset=True, exclude={"asset_ids"})
+    if not updates:
+        raise HTTPException(status_code=422, detail="Choose at least one bulk update.")
+    updated = []
+    try:
+        for asset_id in dict.fromkeys(payload.asset_ids):
+            asset = update_asset(asset_id, updates, user["sub"])
+            if asset is None:
+                raise HTTPException(status_code=404, detail="One or more assets were not found.")
+            updated.append(asset)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"assets": updated, "updated_count": len(updated)}
 
 
 
@@ -166,6 +241,7 @@ async def post_asset(payload: AssetCreate, user: dict = Depends(require_user)):
     asset = {
         "id": str(uuid4()),
         "project_id": payload.project_id,
+        "folder_id": payload.folder_id,
         "name": payload.name.strip(),
         "asset_type": payload.asset_type,
         "source_url": str(payload.source_url),
