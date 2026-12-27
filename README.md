@@ -96,3 +96,22 @@ The first Asset Library milestone stores searchable asset records linked to proj
 Each record keeps its name, source URL, provider, prompt, project link, timestamp, and optional metadata. The web workspace includes **My Assets** and save actions for generated images and completed Runway clips.
 
 **Storage limitation:** this milestone stores metadata and source URLs, not media bytes. It does not yet copy files into durable object storage. Runway output links can expire, so a saved Runway link is a reference rather than a permanent backup. Cloud object storage (for example, an S3-compatible bucket) is a required follow-up before treating the library as production-safe.
+
+
+## Durable media storage (S3-compatible)
+
+The API can archive generated base64 images into a private S3-compatible bucket. Configure these values in the API server environment (never in `web/.env.local`):
+
+```env
+S3_ENDPOINT_URL=https://your-object-storage-endpoint
+S3_REGION=auto
+S3_BUCKET=your-private-bucket
+S3_ACCESS_KEY_ID=your-storage-access-key
+S3_SECRET_ACCESS_KEY=your-storage-secret-key
+```
+
+For AWS S3, use your bucket's AWS region and leave `S3_ENDPOINT_URL` blank. For an S3-compatible provider, use its endpoint and region settings. Create a **private** bucket; the app generates short-lived signed download links. The API archives generated image data up to 20 MB and associates it with the selected project. If storage is not configured, image generation continues to return the provider result and the UI labels it as not permanently stored.
+
+The storage adapter does not create a bucket or provision credentials. An account owner must create the bucket and configure server-side secrets in the deployment environment. Do not paste storage credentials into chat, commit them to Git, or expose them to browser code. Provider storage and request charges may apply; get the account owner's approval before enabling paid storage.
+
+Current scope: generated image archival is connected. Runway video archival, general user uploads, authentication, quotas, and automated retention policies remain follow-up work; saving a temporary Runway URL is still only a reference.
