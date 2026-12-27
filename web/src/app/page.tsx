@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { AudioLines, Clapperboard, Compass, FolderOpen, Image, Layers3, Menu, Mic2, Plus, Search, Settings2, Sparkles, WandSparkles, X, ListChecks } from "lucide-react";
 
 type Project = { id: string; name: string; brief: string; status: string; created_at: string };
+type GeneratedImage = { image_url: string; provider: string };
 type Plan = { project_title: string; summary: string; audience: string; creative_directions: string[]; workflow: { step: string; studio: string; action: string }[]; deliverables: string[] };
 const API = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
 const modules = [
@@ -24,8 +25,11 @@ export default function Home() {
   const [planning, setPlanning] = useState(false);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [planSource, setPlanSource] = useState("");
+  const [imagePrompt, setImagePrompt] = useState("");
+  const [imageBusy, setImageBusy] = useState(false);
+  const [generatedImage, setGeneratedImage] = useState<GeneratedImage | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
-  const nav = [{label:"Overview",icon:Compass},{label:"AI Director",icon:Sparkles},{label:"My Projects",icon:FolderOpen},{label:"Studios",icon:Layers3}];
+  const nav = [{label:"Overview",icon:Compass},{label:"AI Director",icon:Sparkles},{label:"Image Studio",icon:Image},{label:"My Projects",icon:FolderOpen},{label:"Studios",icon:Layers3}];
 
   useEffect(() => {
     fetch(API + "/api/projects").then(async response => {
@@ -46,6 +50,18 @@ export default function Home() {
       setNotice("Project saved successfully.");
     } catch (error) { setNotice(error instanceof Error ? error.message : "Could not reach the API."); }
     finally { setBusy(false); }
+  }
+
+  async function generateImage() {
+    if (imagePrompt.trim().length < 5) { setNotice("Describe the image you want to create."); return; }
+    setImageBusy(true); setNotice(""); setGeneratedImage(null);
+    try {
+      const response = await fetch(API + "/api/image/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt: imagePrompt.trim(), size: "1024x1024" }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Image generation failed.");
+      setGeneratedImage(data); setActive("Image Studio");
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not reach the Image Studio API."); }
+    finally { setImageBusy(false); }
   }
 
   async function planWithDirector() {
@@ -73,9 +89,10 @@ export default function Home() {
       <div className="content">
         <div className="welcome-row"><div><div className="eyebrow"><span className="live-dot"/> YOUR CREATIVE WORKSPACE</div><h1>Make something<br/><em>remarkable.</em></h1><p className="subhead">Your ideas, tools, and creative workflows — brought together in one studio.</p></div><div className="orb-wrap"><div className="orb"><div className="orb-core"/></div><span>ONE STUDIO<br/>ENDLESS POSSIBILITIES</span></div></div>
         <section className="idea-panel"><div className="panel-top"><div><span className="eyebrow">AI DIRECTOR</span><h2>What are we creating today?</h2><p>Describe your idea and get a production plan with creative directions and studio steps.</p></div><div className="sparkle-icon"><Sparkles size={21}/></div></div><div className="idea-input"><input value={idea} onChange={e => {setIdea(e.target.value);setNotice("");}} onKeyDown={e => {if(e.key === "Enter") void planWithDirector();}} placeholder="A faceless YouTube documentary about deep sea discoveries…" aria-label="Describe your project idea"/><button onClick={() => void planWithDirector()} disabled={planning}><Sparkles size={17}/>{planning ? "Planning…" : "Plan with AI Director"}</button></div><div className="idea-actions"><button className="text-button" onClick={() => void startProject()} disabled={busy}><Plus size={14}/>{busy ? "Saving…" : "Save as project"}</button></div>{notice && <p className="notice" role="status">{notice}</p>}</section>
+        {active === "Image Studio" && <section className="idea-panel image-studio-panel"><div className="panel-top"><div><span className="eyebrow">IMAGE STUDIO</span><h2>Bring a visual idea to life.</h2><p>Describe a visual and send it to your configured image provider. Your provider key stays on the API server.</p></div><div className="sparkle-icon"><Image size={21}/></div></div><textarea className="image-prompt" value={imagePrompt} onChange={e => setImagePrompt(e.target.value)} placeholder="A cinematic editorial illustration of a floating island above a sea of clouds, detailed environment concept art…" aria-label="Image generation prompt"/><div className="image-actions"><span>Square · 1024 × 1024</span><button onClick={() => void generateImage()} disabled={imageBusy}><Sparkles size={16}/>{imageBusy ? "Generating…" : "Generate image"}</button></div>{generatedImage && <div className="generated-image-wrap"><img src={generatedImage.image_url} alt="Image generated from your prompt"/><p>Generated with {generatedImage.provider}</p></div>}</section>}
         {plan && <section className="plan-panel"><div className="section-heading"><div><span className="eyebrow">DIRECTOR'S BLUEPRINT · {planSource}</span><h2>{plan.project_title}</h2></div><div className="sparkle-icon"><ListChecks size={20}/></div></div><p className="subhead">{plan.summary}</p><p className="plan-audience"><strong>Audience:</strong> {plan.audience}</p><h3>Creative directions</h3><div className="direction-grid">{plan.creative_directions.map((direction,index) => <article className="direction-card" key={index}><span>0{index+1}</span><p>{direction}</p></article>)}</div><h3>Production workflow</h3><div className="workflow-list">{plan.workflow.map((step,index) => <article className="workflow-step" key={index}><div className="workflow-number">{index+1}</div><div><strong>{step.step}</strong><span>{step.studio}</span><p>{step.action}</p></div></article>)}</div><h3>Deliverables</h3><ul className="deliverables">{plan.deliverables.map(item => <li key={item}>{item}</li>)}</ul><p className="plan-footnote">{planSource === "starter-planner" ? "Starter planning mode: add an OpenAI-compatible provider configuration to enable model-generated plans." : "AI-generated plan. Review and adjust before production."}</p></section>}
         <div className="section-heading"><div><span className="eyebrow">YOUR TOOLKIT</span><h2>{active === "My Projects" ? "Your projects" : "Creative studios"}</h2></div><button className="text-button" onClick={() => setActive("Studios")}>Explore studios <span>↗</span></button></div>
-        {active === "My Projects" ? <div className="module-grid">{projects.length ? projects.map(project => <article className="module-card" key={project.id}><div className="module-status">SAVED PROJECT · {project.status.toUpperCase()}</div><h3>{project.name}</h3><p>{project.brief}</p><span className="card-link">{new Date(project.created_at).toLocaleString()}</span></article>) : <p className="subhead">No projects yet. Add an idea above to create your first project.</p>}</div> : <div className="module-grid">{modules.map((module,index) => <article className="module-card" key={module.name}><div className={`module-icon tone-${index+1}`}><module.icon size={20}/></div><div className="module-status">{module.status}</div><h3>{module.name}</h3><p>{module.detail}</p><button className="card-link" onClick={() => setNotice(`${module.name} will be connected in a future milestone.`)}>Open workspace <span>↗</span></button></article>)}</div>}
+        {active === "My Projects" ? <div className="module-grid">{projects.length ? projects.map(project => <article className="module-card" key={project.id}><div className="module-status">SAVED PROJECT · {project.status.toUpperCase()}</div><h3>{project.name}</h3><p>{project.brief}</p><span className="card-link">{new Date(project.created_at).toLocaleString()}</span></article>) : <p className="subhead">No projects yet. Add an idea above to create your first project.</p>}</div> : <div className="module-grid">{modules.map((module,index) => <article className="module-card" key={module.name}><div className={`module-icon tone-${index+1}`}><module.icon size={20}/></div><div className="module-status">{module.status}</div><h3>{module.name}</h3><p>{module.detail}</p><button className="card-link" onClick={() => { if (module.name === "Image Studio") setActive("Image Studio"); else setNotice(`${module.name} will be connected in a future milestone.`); }}>Open workspace <span>↗</span></button></article>)}</div>}
         <footer><span>AI FACELESS STUDIO</span><span>Built for ideas without limits.</span></footer>
       </div>
     </section>
