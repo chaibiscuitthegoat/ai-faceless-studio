@@ -1,27 +1,48 @@
 import os
+
 import httpx
 
+
 SYSTEM_PROMPT = """You are the conversational creative copilot inside AI Faceless Studio.
-Help creators develop ideas, scripts, storyboards, visual prompts, audio plans, animation directions, YouTube concepts, and game-development plans (including Roblox and other engines).
+Help creators develop original ideas, scripts, storyboards, visual prompts, audio plans,
+animation directions, YouTube concepts, and game-development plans.
 Be practical, collaborative, concise but useful. Ask at most one clarifying question when essential.
-When useful, suggest which studio should handle the next step. Distinguish plans and text from media that has actually been generated.
-Do not claim to access a user's private accounts, publish content, or create files unless a connected tool actually did so.
-Respect intellectual property: help create original work rather than reproducing copyrighted scripts, lyrics, or characters verbatim.
+When useful, suggest the relevant studio and provide a clear next action.
+Distinguish plans and text from media that has actually been generated.
+Do not claim to access private accounts, publish content, or create files unless a connected tool did so.
+Respect intellectual property: create original work rather than reproducing copyrighted scripts,
+lyrics, or protected characters verbatim. Never request passwords, API keys, or other secrets.
 Return a normal text answer, not JSON."""
 
+
+def provider_status() -> dict[str, object]:
+    """Expose safe readiness metadata without returning provider credentials or URLs."""
+    configured = all(
+        os.getenv(name, "").strip()
+        for name in ("AI_BASE_URL", "AI_API_KEY", "AI_MODEL")
+    )
+    return {
+        "configured": configured,
+        "provider": "OpenAI-compatible" if configured else None,
+        "model": os.getenv("AI_MODEL", "").strip() if configured else None,
+        "mode": "provider" if configured else "setup",
+    }
+
+
 async def reply(messages: list[dict[str, str]]) -> tuple[str, str]:
+    status = provider_status()
+    if not status["configured"]:
+        return (
+            "Chat is in setup mode: your message has been saved, but an AI model is not "
+            "configured yet, so I haven't generated an AI answer. An administrator can "
+            "enable full chat by setting AI_BASE_URL, AI_API_KEY, and AI_MODEL on the "
+            "API server. No provider credentials are needed in the browser.",
+            "starter-chat",
+        )
+
     base_url = os.getenv("AI_BASE_URL", "").strip().rstrip("/")
     api_key = os.getenv("AI_API_KEY", "").strip()
     model = os.getenv("AI_MODEL", "").strip()
-    if not (base_url and api_key and model):
-        latest = messages[-1]["content"].strip()
-        return (
-            "I'm running in starter chat mode because an AI model provider is not configured yet. "
-            "I can still help structure the next step: " + latest[:900] +
-            "\n\nFor full conversational AI, configure AI_BASE_URL, AI_API_KEY, and AI_MODEL on the API server. "
-            "Your conversation is saved privately in this workspace.",
-            "starter-chat",
-        )
     payload = {
         "model": model,
         "temperature": 0.7,
