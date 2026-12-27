@@ -11,7 +11,7 @@ from uuid import uuid4
 import httpx
 
 from .director import create_plan
-from .media_storage import upload_bytes, create_download_url
+from .media_storage import upload_bytes, create_download_url, download_bytes
 from .runway_video import create_video_task, get_video_task
 from .video_archive import download_runway_output
 from .video_render import render_video
@@ -111,7 +111,7 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
                 f"Scene {index} of {len(scenes)} generated and archived.",
                 {"completed_scenes": index, "asset_ids": [a["id"] for a, _ in archived]})
         _progress(job_id, owner_id, "running", "rendering", 78, "Assembling the final MP4.")
-        clips = [await asyncio.to_thread(__import__("app.media_storage", fromlist=["download_bytes"]).download_bytes, key) for _, key in archived]
+        clips = [await asyncio.to_thread(download_bytes, key) for _, key in archived]
         final_bytes = await asyncio.to_thread(render_video, clips, ratio, None)
         final_id = str(uuid4())
         final_key = f"projects/{project_id}/renders/{final_id}.mp4"
