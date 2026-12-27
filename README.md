@@ -85,6 +85,20 @@ AUDIO_TTS_MODEL=your-tts-model
 
 Video Studio continues to use the authenticated Runway Developer API workflow: submit a selected animation shot, edit its prompt before submission, check task status, preview the provider output, and archive completed MP4 output to private storage. Runway output URLs remain temporary unless explicitly archived. The ChatGPT Runway app connection does not configure the website's Developer API credentials.
 
+## Auto Studio — Phase 8 foundation
+
+Auto Studio starts with one prompt, a visual style, and an output format. The authenticated
+`POST /api/auto/create` endpoint creates an owner-scoped project, asks AI Director for a
+creative plan, and saves the workflow as a persistent Production Pipeline board.
+
+- Supported styles: cinematic, documentary, anime, illustration, photorealistic, 3D, minimal, and editorial.
+- Supported formats: YouTube video, YouTube Short, social reel, story video, and image set.
+- The response explicitly reports `status: blueprint_ready` and `media_generated: false`.
+- This first step does not claim to have generated media or rendered a final file. Provider orchestration,
+  timeline assembly, rendering, and export are the next Phase 8 deliverables.
+- The Editing Studio remains optional in the intended product experience; Auto Studio is being built
+  toward a prompt-to-finished-output workflow, with honest readiness and failure states.
+
 ## Creative Production Pipeline
 
 The Production Pipeline connects saved projects and media into a persistent production board.
