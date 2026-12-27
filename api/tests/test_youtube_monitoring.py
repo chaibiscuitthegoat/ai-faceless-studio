@@ -1,0 +1,54 @@
+import asyncio
+
+import pytest
+
+from app import storage, youtube_monitoring
+
+
+def use_temp_db(monkeypatch, tmp_path):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "monitoring.sqlite3")
+
+
+def test_monitoring_requires_connected_channel_for_opt_in(monkeypatch, tmp_path):
+    use_temp_db(monkeypatch, tmp_path)
+    monkeypatch.setattr(youtube_monitoring.youtube, "status", lambda owner: {"connected": False})
+    with pytest.raises(LookupError, match="Connect a YouTube channel"):
+        youtube_monitoring.set_enabled("owner-a", True)
+    assert youtube_monitoring.settings("owner-a")["enabled"] is False
+
+
+def test_monitoring_is_opt_in_and_owner_scoped(monkeypatch, tmp_path):
+    use_temp_db(monkeypatch, tmp_path)
+    monkeypatch.setattr(youtube_monitoring.youtube, "status", lambda owner: {"connected": True})
+    assert youtube_monitoring.set_enabled("owner-a", True)["enabled"] is True
+    assert youtube_monitoring.settings("owner-b")["enabled"] is False
+
+
+def test_daily_runner_only_processes_opted_in_channel_and_is_daily(monkeypatch, tmp_path):
+    use_temp_db(monkeypatch, tmp_path)
+    monkeypatch.setenv("YOUTUBE_MONITOR_CRON_SECRET", "scheduler-secret")
+    monkeypatch.setattr(youtube_monitoring.youtube, "status", lambda owner: {"connected": True})
+    youtube_monitoring.set_enabled("owner-a", True)
+    youtube_monitoring.set_enabled("owner-b", False)
+    calls = []
+
+    async def fake_overview(owner):
+        calls.append(owner)
+        return {"videos": []}
+
+    monkeypatch.setattr(youtube_monitoring.youtube, "overview", fake_overview)
+    first = asyncio.run(youtube_monitoring.run_daily("scheduler-secret"))
+    second = asyncio.run(youtube_monitoring.run_daily("scheduler-secret"))
+    assert first == {"checked": 1, "succeeded": 1, "failed": 0, "skipped": 0}
+    assert second == {"checked": 0, "succeeded": 0, "failed": 0, "skipped": 0}
+    assert calls == ["owner-a"]
+    assert youtube_monitoring.settings("owner-a")["last_success_at"]
+
+
+def test_daily_runner_rejects_missing_or_wrong_secret(monkeypatch, tmp_path):
+    use_temp_db(monkeypatch, tmp_path)
+    monkeypatch.setenv("YOUTUBE_MONITOR_CRON_SECRET", "expected-secret")
+    with pytest.raises(PermissionError):
+        asyncio.run(youtube_monitoring.run_daily(None))
+    with pytest.raises(PermissionError):
+        asyncio.run(youtube_monitoring.run_daily("wrong-secret"))
