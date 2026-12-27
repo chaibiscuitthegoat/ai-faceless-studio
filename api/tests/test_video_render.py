@@ -78,3 +78,36 @@ def test_renderer_supports_music_without_narration(monkeypatch):
     video_render.render_video([b"clip-bytes"], music=b"music")
     assert "0.18" in " ".join(calls[-1])
     assert "-stream_loop" in calls[-1]
+
+
+def test_renderer_delays_and_mixes_timed_scene_effects(monkeypatch):
+    calls = []
+    fake_ffmpeg = SimpleNamespace(get_ffmpeg_exe=lambda: "ffmpeg-test")
+    monkeypatch.setitem(sys.modules, "imageio_ffmpeg", fake_ffmpeg)
+
+    def fake_run(command, check, capture_output, timeout):
+        calls.append(command)
+        with open(command[-1], "wb") as output:
+            output.write(b"rendered")
+
+    monkeypatch.setattr(video_render.subprocess, "run", fake_run)
+    result = video_render.render_video(
+        [b"clip-bytes"], "1280:720", b"voice", None, None,
+        sound_effects=[{"audio": b"effect", "start_seconds": 8, "gain": 0.3}],
+    )
+    assert result == b"rendered"
+    command = " ".join(calls[-1])
+    assert "adelay=8000|8000" in command
+    assert "volume=0.300" in command
+    assert "amix=inputs=2" in command
+    assert "apad[narr]" in command
+
+
+def test_renderer_rejects_too_many_sound_effects(monkeypatch):
+    effects = [{"audio": b"x", "start_seconds": 0} for _ in range(13)]
+    try:
+        video_render.render_video([b"clip-bytes"], sound_effects=effects)
+    except ValueError as exc:
+        assert "at most 12" in str(exc)
+    else:
+        raise AssertionError("Expected sound-effect count limit.")
