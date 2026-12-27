@@ -29,3 +29,16 @@ def test_insights_clamps_requested_window(monkeypatch, tmp_path):
     result = youtube_insights.insights("owner-a", 500)
     assert result["window_days"] == 90
     assert result["daily_series"] == []
+
+from fastapi.testclient import TestClient
+from app.main import app
+
+
+def test_insights_endpoint_is_authenticated_and_validates_window(monkeypatch):
+    monkeypatch.setattr(youtube_insights, "insights", lambda owner, days: {"owner": owner, "window_days": days})
+    client = TestClient(app)
+    response = client.get("/api/youtube/insights?days=30")
+    assert response.status_code == 200
+    assert response.json() == {"owner": "test-user", "window_days": 30}
+    invalid = client.get("/api/youtube/insights?days=120")
+    assert invalid.status_code == 422
