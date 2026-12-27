@@ -1,6 +1,7 @@
 from fastapi.testclient import TestClient
 
 from app import storage
+from app import main as main_module
 from app.main import app
 
 
@@ -148,3 +149,36 @@ def test_asset_library_requires_http_url():
             json={"name": "Invalid", "asset_type": "image", "source_url": "javascript:alert(1)"},
         )
     assert response.status_code == 422
+
+
+def test_generated_image_is_archived_to_private_object_storage(tmp_path, monkeypatch):
+    import base64
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "stored-image.db")
+    monkeypatch.setattr(main_module, "storage_status", lambda: {"configured": True})
+    uploaded = {}
+    monkeypatch.setattr(main_module, "upload_bytes", lambda key, body, content_type: uploaded.update(key=key, body=body, content_type=content_type))
+    monkeypatch.setattr(main_module, "create_download_url", lambda key: "https://storage.example.test/signed-image")
+    image_data = base64.b64encode(b"fake-png-bytes").decode("ascii")
+    async def fake_generate_image(prompt, size):
+        return f"data:image/png;base64,{image_data}", "test-image-model"
+    monkeypatch.setattr(main_module, "generate_image", fake_generate_image)
+
+    with TestClient(app) as client:
+        project = client.post("/api/projects", json={"brief": "A space exploration short film"}).json()["project"]
+        response = client.post(
+            "/api/image/generate",
+            json={"prompt": "A colorful illustrated moon base", "project_id": project["id"]},
+        )
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["stored"] is True
+        assert payload["image_url"] == "https://storage.example.test/signed-image"
+        assert payload["asset"]["project_id"] == project["id"]
+        assert uploaded["body"] == b"fake-png-bytes"
+        assert uploaded["content_type"] == "image/png"
+        listing = client.get("/api/assets", params={"project_id": project["id"]}).json()["assets"]
+        assert len(listing) == 1
+        assert listing[0]["metadata"]["durable"] is True
+        download = client.get(f"/api/assets/{payload['asset_id']}/download", follow_redirects=False)
+        assert download.status_code == 307
+        assert download.headers["location"] == "https://storage.example.test/signed-image"
