@@ -23,7 +23,7 @@ from .animation_studio import create_animation_plan
 from .runway_video import VideoProviderNotConfigured, create_video_task, get_video_task, video_provider_status
 from .image_studio import ImageProviderNotConfigured, generate_image
 from .media_storage import MediaStorageNotConfigured, create_download_url, delete_object, storage_status, upload_bytes
-from .storage import asset_library_stats, create_asset, create_asset_folder, create_project, delete_asset, delete_asset_folder, delete_project, get_asset, get_project, initialize, list_asset_folders, list_assets, list_projects, save_project_reference, update_asset, update_asset_folder, update_project
+from .storage import asset_library_stats, create_asset, create_asset_folder, create_project, delete_asset, delete_asset_folder, delete_project, get_asset, get_project, initialize, list_asset_folders, list_assets, list_projects, save_project_reference, update_asset, update_asset_folder, update_assets_bulk, update_project
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -146,25 +146,13 @@ async def patch_assets_bulk(payload: BulkAssetUpdate, user: dict = Depends(requi
     updates = payload.model_dump(exclude_unset=True, exclude={"asset_ids"})
     if not updates:
         raise HTTPException(status_code=422, detail="Choose at least one bulk update.")
-    unique_ids = list(dict.fromkeys(payload.asset_ids))
-    for asset_id in unique_ids:
-        if get_asset(asset_id, user["sub"]) is None:
-            raise HTTPException(status_code=404, detail="One or more assets were not found.")
-    if updates.get("project_id") and get_project(updates["project_id"], user["sub"]) is None:
-        raise HTTPException(status_code=404, detail="Project not found.")
-    if updates.get("folder_id") and not any(folder["id"] == updates["folder_id"] for folder in list_asset_folders(user["sub"])):
-        raise HTTPException(status_code=404, detail="Folder not found.")
-    updated = []
     try:
-        for asset_id in unique_ids:
-            asset = update_asset(asset_id, updates, user["sub"])
-            if asset is None:
-                raise HTTPException(status_code=404, detail="One or more assets were not found.")
-            updated.append(asset)
+        updated = update_assets_bulk(payload.asset_ids, updates, user["sub"])
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        message = str(exc)
+        status = 404 if "not found" in message.lower() else 422
+        raise HTTPException(status_code=status, detail=message) from exc
     return {"assets": updated, "updated_count": len(updated)}
-
 
 
 class AssetUpdate(BaseModel):
