@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, HttpUrl
 
 from .director import create_plan
 
@@ -17,7 +17,7 @@ from .audio_studio import create_audio_plan
 from .animation_studio import create_animation_plan
 from .runway_video import VideoProviderNotConfigured, create_video_task, get_video_task, video_provider_status
 from .image_studio import ImageProviderNotConfigured, generate_image
-from .storage import create_project, get_project, initialize, list_projects, save_project_reference
+from .storage import create_asset, create_project, get_project, initialize, list_assets, list_projects, save_project_reference
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -61,6 +61,41 @@ async def api_info():
 @app.get("/api/projects", tags=["projects"])
 async def get_projects():
     return {"projects": list_projects()}
+
+class AssetCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    asset_type: str = Field(pattern="^(image|video|audio|document|other)$")
+    source_url: HttpUrl
+    project_id: str | None = Field(default=None, max_length=80)
+    provider: str = Field(default="external", min_length=1, max_length=40)
+    prompt: str = Field(default="", max_length=4000)
+    metadata: dict = Field(default_factory=dict)
+
+
+@app.get("/api/assets", tags=["assets"])
+async def get_assets(project_id: str | None = None):
+    return {"assets": list_assets(project_id)}
+
+
+@app.post("/api/assets", status_code=201, tags=["assets"])
+async def post_asset(payload: AssetCreate):
+    asset = {
+        "id": str(uuid4()),
+        "project_id": payload.project_id,
+        "name": payload.name.strip(),
+        "asset_type": payload.asset_type,
+        "source_url": str(payload.source_url),
+        "provider": payload.provider.strip(),
+        "prompt": payload.prompt.strip(),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "metadata": payload.metadata,
+    }
+    try:
+        return {"asset": create_asset(asset)}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Project not found.") from exc
+
+
 
 
 @app.post("/api/projects", status_code=201, tags=["projects"])
