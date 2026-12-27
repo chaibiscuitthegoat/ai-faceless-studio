@@ -61,6 +61,11 @@ export default function Home() {
   const [assetNameDraft, setAssetNameDraft] = useState("");
   const [assetBusy, setAssetBusy] = useState(false);
   const [selectedProjectId, setSelectedProjectId] = useState("");
+  const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
+  const [projectNameDraft, setProjectNameDraft] = useState("");
+  const [projectBriefDraft, setProjectBriefDraft] = useState("");
+  const [projectBusy, setProjectBusy] = useState(false);
+  const [confirmDeleteProjectId, setConfirmDeleteProjectId] = useState<string | null>(null);
   const [savingReference, setSavingReference] = useState(false);
   const [profileBrief, setProfileBrief] = useState("");
   const [profileStyle, setProfileStyle] = useState("Cinematic");
@@ -153,6 +158,34 @@ export default function Home() {
       setEditingAssetId(null); setNotice("Asset details updated.");
     } catch (error) { setNotice(error instanceof Error ? error.message : "Could not update this asset."); }
     finally { setAssetBusy(false); }
+  }
+
+  async function updateProjectDetails(projectId: string) {
+    if (!projectNameDraft.trim() || projectBriefDraft.trim().length < 3) { setNotice("Add a project name and a brief of at least 3 characters."); return; }
+    setProjectBusy(true); setNotice("");
+    try {
+      const response = await apiFetch(API + "/api/projects/" + projectId, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: projectNameDraft.trim(), brief: projectBriefDraft.trim() }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not update this project.");
+      setProjects(current => current.map(project => project.id === projectId ? data.project : project));
+      setEditingProjectId(null); setNotice("Project updated.");
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not update this project."); }
+    finally { setProjectBusy(false); }
+  }
+
+  async function deleteProject(projectId: string) {
+    setProjectBusy(true); setNotice("");
+    try {
+      const response = await apiFetch(API + "/api/projects/" + projectId, { method: "DELETE" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not delete this project.");
+      setProjects(current => current.filter(project => project.id !== projectId));
+      setAssets(current => current.map(asset => asset.project_id === projectId ? { ...asset, project_id: null } : asset));
+      if (selectedProjectId === projectId) setSelectedProjectId("");
+      setEditingProjectId(null); setConfirmDeleteProjectId(null);
+      setNotice("Project deleted. Its saved assets were preserved and moved to Unassigned.");
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not delete this project."); }
+    finally { setProjectBusy(false); }
   }
 
   async function saveAsset(assetType: Asset["asset_type"], name: string, sourceUrl: string, provider: string, prompt: string, metadata: Record<string, unknown> = {}) {
@@ -378,7 +411,7 @@ export default function Home() {
         </section>}
         {plan && <section className="plan-panel"><div className="section-heading"><div><span className="eyebrow">DIRECTOR'S BLUEPRINT · {planSource}</span><h2>{plan.project_title}</h2></div><div className="sparkle-icon"><ListChecks size={20}/></div></div><p className="subhead">{plan.summary}</p><p className="plan-audience"><strong>Audience:</strong> {plan.audience}</p><h3>Creative directions</h3><div className="direction-grid">{plan.creative_directions.map((direction,index) => <article className="direction-card" key={index}><span>0{index+1}</span><p>{direction}</p></article>)}</div><h3>Production workflow</h3><div className="workflow-list">{plan.workflow.map((step,index) => <article className="workflow-step" key={index}><div className="workflow-number">{index+1}</div><div><strong>{step.step}</strong><span>{step.studio}</span><p>{step.action}</p></div></article>)}</div><h3>Deliverables</h3><ul className="deliverables">{plan.deliverables.map(item => <li key={item}>{item}</li>)}</ul><p className="plan-footnote">{planSource === "starter-planner" ? "Starter planning mode: add an OpenAI-compatible provider configuration to enable model-generated plans." : "AI-generated plan. Review and adjust before production."}</p></section>}
         <div className="section-heading"><div><span className="eyebrow">YOUR TOOLKIT</span><h2>{active === "My Projects" ? "Your projects" : "Creative studios"}</h2></div><button className="text-button" onClick={() => setActive("Studios")}>Explore studios <span>↗</span></button></div>
-        {active === "My Projects" ? <div className="module-grid">{projects.length ? projects.map(project => <article className="module-card" key={project.id}><div className="module-status">SAVED PROJECT · {project.status.toUpperCase()}</div><h3>{project.name}</h3><p>{project.brief}</p><div className="project-reference-tags">{project.id === selectedProjectId ? "SELECTED FOR REFERENCES" : ""}</div><button className="card-link" onClick={() => void selectProjectForReferences(project.id)}>Use for creative references ↗</button><span className="card-link">{new Date(project.created_at).toLocaleString()}</span></article>) : <p className="subhead">No projects yet. Add an idea above to create your first project.</p>}</div> : <div className="module-grid">{modules.map((module,index) => <article className="module-card" key={module.name}><div className={`module-icon tone-${index+1}`}><module.icon size={20}/></div><div className="module-status">{module.status}</div><h3>{module.name}</h3><p>{module.detail}</p><button className="card-link" onClick={() => { if (module.name === "Image Studio" || module.name === "Character Studio" || module.name === "World Studio" || module.name === "Audio Studio" || module.name === "Animation Studio") setActive(module.name); else setNotice(`${module.name} will be connected in a future milestone.`); }}>Open workspace <span>↗</span></button></article>)}</div>}
+        {active === "My Projects" ? <div className="module-grid">{projects.length ? projects.map(project => <article className="module-card" key={project.id}><div className="module-status">SAVED PROJECT · {project.status.toUpperCase()}</div>{editingProjectId === project.id ? <div className="asset-edit-row"><input value={projectNameDraft} onChange={e => setProjectNameDraft(e.target.value)} aria-label="Project name"/><textarea value={projectBriefDraft} onChange={e => setProjectBriefDraft(e.target.value)} aria-label="Project brief"/><button onClick={() => void updateProjectDetails(project.id)} disabled={projectBusy || !projectNameDraft.trim() || projectBriefDraft.trim().length < 3}>Save changes</button><button className="text-button" onClick={() => setEditingProjectId(null)}>Cancel</button></div> : <><h3>{project.name}</h3><p>{project.brief}</p></>}<div className="project-reference-tags">{project.id === selectedProjectId ? "SELECTED FOR REFERENCES" : ""}</div><button className="card-link" onClick={() => void selectProjectForReferences(project.id)}>Use for creative references ↗</button>{editingProjectId !== project.id && <button className="text-button" onClick={() => { setEditingProjectId(project.id); setProjectNameDraft(project.name); setProjectBriefDraft(project.brief); setConfirmDeleteProjectId(null); }}>Edit project</button>}{confirmDeleteProjectId === project.id ? <div className="asset-edit-row"><span>Delete this project? Saved assets will be preserved.</span><button onClick={() => void deleteProject(project.id)} disabled={projectBusy}>Confirm delete</button><button className="text-button" onClick={() => setConfirmDeleteProjectId(null)}>Keep project</button></div> : <button className="text-button" onClick={() => { setConfirmDeleteProjectId(project.id); setEditingProjectId(null); }}>Delete project</button>}<span className="card-link">{new Date(project.created_at).toLocaleString()}</span></article>) : <p className="subhead">No projects yet. Add an idea above to create your first project.</p>}</div> : <div className="module-grid">{modules.map((module,index) => <article className="module-card" key={module.name}><div className={`module-icon tone-${index+1}`}><module.icon size={20}/></div><div className="module-status">{module.status}</div><h3>{module.name}</h3><p>{module.detail}</p><button className="card-link" onClick={() => { if (module.name === "Image Studio" || module.name === "Character Studio" || module.name === "World Studio" || module.name === "Audio Studio" || module.name === "Animation Studio") setActive(module.name); else setNotice(`${module.name} will be connected in a future milestone.`); }}>Open workspace <span>↗</span></button></article>)}</div>}
         <footer><span>AI FACELESS STUDIO</span><span>Built for ideas without limits.</span></footer>
       </div>
     </section>
