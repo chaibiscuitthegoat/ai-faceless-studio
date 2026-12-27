@@ -59,7 +59,7 @@ def test_renderer_mixes_background_music_under_narration(monkeypatch):
     assert result == b"rendered"
     command = calls[-1]
     assert "-stream_loop" in command
-    assert "0.18" in command
+    assert "0.18" in " ".join(command)
     assert "amix=inputs=2" in command
     assert "[aout]" in command
 
@@ -76,5 +76,5 @@ def test_renderer_supports_music_without_narration(monkeypatch):
 
     monkeypatch.setattr(video_render.subprocess, "run", fake_run)
     video_render.render_video([b"clip-bytes"], music=b"music")
-    assert "0.18" in calls[-1]
+    assert "0.18" in " ".join(calls[-1])
     assert "-stream_loop" in calls[-1]
