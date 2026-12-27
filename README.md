@@ -70,3 +70,17 @@ The adapter sends `POST /images/generations` with a prompt and square image size
 ## Current limitations
 
 Character and World profile builders currently produce structured planning references, not generated character or environment artwork. Media generation beyond the configured Image Studio adapter, YouTube analytics, clipping, game-engine integrations, user accounts, production deployment, and cloud media storage are not yet implemented. Provider-specific media workflows will be added as separate adapters and tested before being labelled operational.
+
+
+## Runway Video Studio configuration
+
+Animation Studio can submit and check text-to-video tasks through the Runway Developer API. This is separate from the Runway ChatGPT app connection and requires a Developer API key configured only on the API server:
+
+```env
+RUNWAYML_API_SECRET=your_runway_developer_api_key
+RUNWAY_VIDEO_MODEL=gen4.5
+```
+
+The API exposes `GET /api/video/providers`, `POST /api/video/generate`, and `GET /api/video/tasks/{task_id}`. The browser never receives the API key. Generated Runway output URLs are temporary (24–48 hours); durable media storage and project asset management are still required before production launch. Review provider billing and task estimates before generating.
+
+Official references: [Runway text-to-video API](https://docs.dev.runwayml.com/api/) and [task management/output guidance](https://docs.dev.runwayml.com/assets/outputs/).
