@@ -170,7 +170,8 @@ export default function Home() {
 
   useEffect(() => {
     fetch(API + "/api/video/providers").then(response => response.json()).then(data => setVideoProviderReady(Boolean(data.runway?.configured))).catch(() => setVideoProviderReady(false));
-    fetch(API + "/api/storage/status").then(response => response.json()).then(data => setStorageReady(Boolean(data.configured))).catch(() => setStorageReady(false));\n    fetch(API + "/api/chat/status").then(response => response.json()).then(data => setChatProviderReady(Boolean(data.configured))).catch(() => setChatProviderReady(false));
+    fetch(API + "/api/storage/status").then(response => response.json()).then(data => setStorageReady(Boolean(data.configured))).catch(() => setStorageReady(false));
+    fetch(API + "/api/chat/status").then(response => response.json()).then(data => setChatProviderReady(Boolean(data.configured))).catch(() => setChatProviderReady(false));
     if (!userId) { setProjects([]); setAssets([]); setAssetFolders([]); setChatConversations([]); setChatConversationId(null); setChatMessages([]); return; }
     apiFetch(API + "/api/chat/conversations").then(async response => {
       if (!response.ok) throw new Error("Conversations could not be loaded.");
