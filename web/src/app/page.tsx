@@ -5,7 +5,7 @@ import { supabase } from "@/lib/supabase";
 import { AudioLines, Clapperboard, Compass, FolderOpen, Image, Layers3, Menu, Mic2, Plus, Search, Settings2, Sparkles, Globe2, UserRound, WandSparkles, X, ListChecks } from "lucide-react";
 
 type Project = { id: string; name: string; brief: string; status: string; created_at: string; character_reference?: StudioProfile | null; world_reference?: StudioProfile | null };
-type GeneratedImage = { image_url: string; provider: string; asset_id?: string; stored?: boolean };
+type GeneratedImage = { image_url: string; provider: string; asset_id?: string; stored?: boolean; asset?: Asset };
 type Asset = { id: string; project_id?: string | null; folder_id?: string | null; name: string; asset_type: "image" | "video" | "audio" | "document" | "other"; source_url: string; provider: string; prompt: string; created_at: string; metadata: Record<string, unknown>; tags: string[]; is_favorite: boolean };
 type AssetFolder = { id: string; name: string; created_at: string; asset_count?: number };
 type AnimationPlan = { title: string; summary: string; provider: string; estimated_duration_seconds: number; shots: { scene_number: number; title: string; visual: string; shot: string; duration_seconds: number; camera_movement: string; character_motion: string; transition: string; animation_prompt: string; continuity_checklist: string[] }[]; production_notes: string[] };
