@@ -26,3 +26,20 @@ def test_project_brief_validation():
     with TestClient(app) as client:
         response = client.post("/api/projects", json={"brief": "x"})
         assert response.status_code == 422
+
+
+def test_ai_director_returns_starter_plan_without_provider(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "director-test.db")
+    monkeypatch.delenv("AI_BASE_URL", raising=False)
+    monkeypatch.delenv("AI_API_KEY", raising=False)
+    monkeypatch.delenv("AI_MODEL", raising=False)
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/director/plan",
+            json={"brief": "Create a Roblox adventure game about exploring a floating island"},
+        )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["provider"] == "starter-planner"
+    assert payload["plan"]["project_title"].startswith("Create a Roblox")
+    assert any("Game Development Studio" == step["studio"] for step in payload["plan"]["workflow"])
