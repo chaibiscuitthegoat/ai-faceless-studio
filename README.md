@@ -315,8 +315,12 @@ stops future scheduled refreshes; disconnecting the channel also makes future
 refreshes fail safely. The cron secret must remain in the scheduler/server
 environment and must never be placed in browser code or committed to source
 control. A deployment scheduler is not provisioned by this repository, so daily
-checks will not run until the account owner configures one. Alerts/notifications
-and long-term chart visualizations remain follow-up work.
+checks will not run until the account owner configures one. The authenticated
+`GET /api/youtube/insights?days=30` endpoint returns daily tracked-video totals,
+per-video changes, top-viewed videos, and a descriptive title-style profile based
+on the owner's own top-viewed titles. The dashboard displays this history and
+profile. This is a snapshot-based view, not a complete lifetime export from
+YouTube Analytics; alerts/notifications remain follow-up work.
 
 
 ## Auto Studio asynchronous production runner
