@@ -82,3 +82,28 @@ def delete_object(key: str) -> None:
     if not key or key.startswith("/") or ".." in key.split("/"):
         raise ValueError("Invalid storage object key.")
     _client().delete_object(Bucket=settings["bucket"], Key=key)
+
+
+def download_bytes(key: str, max_bytes: int = 500 * 1024 * 1024) -> bytes:
+    """Read a bounded private object from the configured bucket."""
+    settings = _settings()
+    if not storage_status()["configured"]:
+        raise MediaStorageNotConfigured
+    if not key or key.startswith("/") or ".." in key.split("/"):
+        raise ValueError("Invalid storage object key.")
+    response = _client().get_object(Bucket=settings["bucket"], Key=key)
+    body = response["Body"]
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        while True:
+            chunk = body.read(1024 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError("Source media exceeds the render input size limit.")
+            chunks.append(chunk)
+    finally:
+        body.close()
+    return b"".join(chunks)
