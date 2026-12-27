@@ -148,3 +148,10 @@ python -m scripts.migrate_legacy_ownership --owner-id SUPABASE_AUTH_USER_UUID --
 ```
 
 Repeat `--project-id` and `--asset-id` for each selected record. Omit the option type if no records of that type are being migrated. The script stores a timestamped `.bak` copy beside the SQLite database before updating ownership. Keep that backup securely. Do not run a migration for records unless the account owner has confirmed their ownership; do not use a shared or guessed user ID. For managed production databases, use a reviewed maintenance procedure and a database backup instead of running this local SQLite script.
+
+
+## Asset deletion and private storage cleanup
+
+The My Assets screen provides a confirmation step before deletion. The authenticated `DELETE /api/assets/{asset_id}` route only looks up assets owned by the caller. For private generated media, it validates that the stored object key is under the generated-media namespace, matches the asset's own ID, and matches the configured bucket before deleting the object. The database row is removed only after object deletion succeeds. If storage is unavailable or deletion fails, the asset record remains so the operation can be retried. External source references remove only the library record; the remote source is not deleted.
+
+Project deletion is different: it preserves assets and unassigns them. Deleting an asset is permanent for private stored media. Signed URLs already issued before deletion may remain usable until their short expiry; use short signed URL lifetimes and private buckets.
