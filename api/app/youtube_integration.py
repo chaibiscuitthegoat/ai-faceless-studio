@@ -157,6 +157,7 @@ async def overview(owner_id: str):
     channel_id = row["channel_id"]
     uploads = await _youtube_get("/channels", access, {"part":"contentDetails,statistics,snippet","id":channel_id})
     channel_item = (uploads.get("items") or [{}])[0]
+    stats = channel_item.get("statistics", {})
     playlist = channel_item.get("contentDetails",{}).get("relatedPlaylists",{}).get("uploads")
     videos = []
     if playlist:
