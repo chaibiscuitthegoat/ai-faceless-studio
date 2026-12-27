@@ -116,7 +116,7 @@ async def storyboard_generate(payload: StoryboardRequest):
             scenes.append({
                 "scene_number": index + 1,
                 "title": source.get("step", f"Scene {index + 1}"),
-                "visual": f"{direction}. Show this story beat: {source.get('action', payload.brief.strip())}",
+                "visual": f"{direction}. Show this story beat: {source.get('action', payload.brief.strip())}" + (f" Maintain continuity with these references: {reference_context}" if reference_context else ""),
                 "narration": source.get("action", payload.brief.strip()),
                 "shot": ["Wide establishing shot", "Medium narrative shot", "Close-up detail", "Over-the-shoulder shot"][index % 4],
                 "studio": source.get("studio", "Storyboard Studio"),
