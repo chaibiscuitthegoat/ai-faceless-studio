@@ -112,7 +112,7 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
                 "id": str(uuid4()), "scene_number": index,
                 "title": str(scene.get("step") or f"Scene {index}")[:120],
                 "description": str(scene.get("action") or "")[:2000],
-                "duration_seconds": 8, "transition": "cut", "status": "planned",
+                "duration_seconds": 8, "transition": "fade", "status": "planned",
                 "asset_ids": [], "narration": ""
             })
         save_production_board(project_id, owner_id, f"{title} — Auto Production", "in-production", board_items,
@@ -269,7 +269,7 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
             })
         final_bytes = await asyncio.to_thread(
             render_video, clips, ratio, audio_bytes, subtitles_srt or None,
-            music=music_bytes, sound_effects=sound_effect_tracks
+            music=music_bytes, sound_effects=sound_effect_tracks, transition="fade"
         )
         subtitle_asset = None
         if subtitles_srt:
