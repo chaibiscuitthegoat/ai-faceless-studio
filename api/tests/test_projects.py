@@ -71,3 +71,25 @@ def test_storyboard_generates_requested_number_of_scenes(tmp_path, monkeypatch):
     assert data["scenes"][0]["scene_number"] == 1
     assert data["scenes"][0]["shot"]
     assert data["provider"] == "starter-planner"
+
+
+def test_project_references_persist_and_load(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "references-test.db")
+    with TestClient(app) as client:
+        created = client.post("/api/projects", json={"brief": "A fantasy animation about a sky city"})
+        project_id = created.json()["project"]["id"]
+        character = {"name": "Mira", "brief": "A curious explorer", "continuity_rules": ["Keep the compass"]}
+        saved = client.put(f"/api/projects/{project_id}/references", json={"reference_kind": "character", "profile": character})
+        assert saved.status_code == 200
+        assert saved.json()["project"]["character_reference"] == character
+        loaded = client.get(f"/api/projects/{project_id}")
+        assert loaded.status_code == 200
+        assert loaded.json()["project"]["character_reference"] == character
+        assert loaded.json()["project"]["world_reference"] is None
+
+
+def test_project_reference_returns_404_for_unknown_project(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "missing-reference.db")
+    with TestClient(app) as client:
+        response = client.put("/api/projects/missing/references", json={"reference_kind": "world", "profile": {"name": "Sky City"}})
+    assert response.status_code == 404
