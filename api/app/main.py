@@ -10,7 +10,7 @@ from uuid import uuid4
 from dotenv import load_dotenv
 import httpx
 from fastapi import Depends, FastAPI, HTTPException
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, HttpUrl
 
@@ -20,6 +20,7 @@ from .chat_studio import provider_status as chat_provider_status, reply as chat_
 
 from .character_studio import create_character_profile, create_world_profile
 from .audio_studio import create_audio_plan
+from .audio_provider import AudioProviderNotConfigured, audio_provider_status, create_srt, synthesize_speech
 from .animation_studio import create_animation_plan
 from .runway_video import VideoProviderNotConfigured, create_video_task, get_video_task, video_provider_status
 from .image_studio import ImageProviderNotConfigured, generate_image
@@ -603,6 +604,70 @@ async def animation_plan(payload: AnimationPlanRequest):
 class AudioPlanRequest(BaseModel):
     brief: str = Field(min_length=5, max_length=4000)
     scenes: list[dict] = Field(default_factory=list, max_length=24)
+
+
+class AudioSynthesisRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=5000)
+    voice: str = Field(default="alloy", pattern="^(alloy|ash|coral|echo|fable|onyx|nova|sage|shimmer)$")
+    response_format: str = Field(default="mp3", pattern="^(mp3|wav|opus|aac|flac)$")
+    project_id: str | None = Field(default=None, max_length=80)
+
+
+class SubtitleRequest(BaseModel):
+    scenes: list[dict] = Field(min_length=1, max_length=100)
+
+
+@app.get("/api/audio/status", tags=["audio-studio"])
+async def get_audio_status():
+    return audio_provider_status()
+
+
+@app.post("/api/audio/synthesize", tags=["audio-studio"])
+async def audio_synthesize(payload: AudioSynthesisRequest, user: dict = Depends(require_user)):
+    if payload.project_id and get_project(payload.project_id, user["sub"]) is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    try:
+        audio_bytes, audio_format = await synthesize_speech(payload.text, payload.voice, payload.response_format)
+        stored = False
+        if storage_status()["configured"]:
+            asset_id = str(uuid4())
+            content_types = {"mp3": "audio/mpeg", "wav": "audio/wav", "opus": "audio/ogg", "aac": "audio/aac", "flac": "audio/flac"}
+            extension = "ogg" if audio_format == "opus" else audio_format
+            content_type = content_types[audio_format]
+            key = f"projects/{payload.project_id or 'unassigned'}/audio/{asset_id}.{extension}"
+            await asyncio.to_thread(upload_bytes, key, audio_bytes, content_type)
+            asset = create_asset({
+                "id": asset_id, "project_id": payload.project_id,
+                "name": f"Narration · {payload.text[:56]}",
+                "asset_type": "audio", "source_url": f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}",
+                "provider": "openai-compatible-tts", "prompt": payload.text,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "metadata": {"storage_key": key, "content_type": content_type, "size_bytes": len(audio_bytes), "durable": True, "voice": payload.voice, "format": audio_format},
+                "owner_id": user["sub"],
+            })
+            stored = True
+        else:
+            asset_id = ""
+            content_type = {"mp3": "audio/mpeg", "wav": "audio/wav", "opus": "audio/ogg", "aac": "audio/aac", "flac": "audio/flac"}[audio_format]
+        headers = {"X-Audio-Provider": "openai-compatible-tts", "X-Audio-Stored": "true" if stored else "false"}
+        if stored:
+            headers["X-Asset-Id"] = asset_id
+        return StreamingResponse(iter([audio_bytes]), media_type=content_type, headers=headers)
+    except AudioProviderNotConfigured as exc:
+        raise HTTPException(status_code=503, detail="Text-to-speech is not configured. Add AUDIO_API_BASE_URL, AUDIO_API_KEY and AUDIO_TTS_MODEL on the API server.") from exc
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=502, detail=f"The audio provider rejected the synthesis request (HTTP {exc.response.status_code}).") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="Could not reach the configured audio provider.") from exc
+    except MediaStorageNotConfigured as exc:
+        raise HTTPException(status_code=503, detail="Private media storage is not configured correctly.") from exc
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=502, detail="The audio provider returned an unsupported response.") from exc
+
+
+@app.post("/api/audio/subtitles", tags=["audio-studio"])
+async def audio_subtitles(payload: SubtitleRequest, user: dict = Depends(require_user)):
+    return {"srt": create_srt(payload.scenes), "timing_mode": "estimated-from-text", "note": "Subtitle timing is an editable estimate. Use forced alignment against the final narration audio for word-level accuracy."}
 
 
 @app.post("/api/audio/plan", tags=["audio-studio"])
