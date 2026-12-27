@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { supabase } from "@/lib/supabase";
 import { AudioLines, Clapperboard, Compass, FolderOpen, Image, Layers3, Menu, Mic2, Plus, Search, Settings2, Sparkles, Globe2, UserRound, WandSparkles, X, ListChecks } from "lucide-react";
 
 type Project = { id: string; name: string; brief: string; status: string; created_at: string; character_reference?: StudioProfile | null; world_reference?: StudioProfile | null };
@@ -67,22 +68,67 @@ export default function Home() {
   const [studioProfile, setStudioProfile] = useState<StudioProfile | null>(null);
   const [characterReference, setCharacterReference] = useState<StudioProfile | null>(null);
   const [worldReference, setWorldReference] = useState<StudioProfile | null>(null);
+  const [userId, setUserId] = useState<string | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authEmail, setAuthEmail] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authMessage, setAuthMessage] = useState("");
   const nav = [{label:"Overview",icon:Compass},{label:"AI Director",icon:Sparkles},{label:"Image Studio",icon:Image},{label:"Storyboard Studio",icon:Clapperboard},{label:"Audio Studio",icon:AudioLines},{label:"Animation Studio",icon:WandSparkles},{label:"Character Studio",icon:UserRound},{label:"World Studio",icon:Globe2},{label:"My Projects",icon:FolderOpen},{label:"My Assets",icon:Image},{label:"Studios",icon:Layers3}];
+
+  async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
+    if (!supabase) throw new Error("Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY to enable sign-in.");
+    const { data } = await supabase.auth.getSession();
+    const token = data.session?.access_token;
+    if (!token) throw new Error("Sign in to continue.");
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", `Bearer ${token}`);
+    return fetch(input, { ...init, headers });
+  }
+
+  async function sendMagicLink() {
+    if (!supabase) { setAuthMessage("Authentication is not configured. Add the Supabase public URL and anon key to the web environment."); return; }
+    if (!authEmail.trim()) { setAuthMessage("Enter your email address first."); return; }
+    setAuthBusy(true); setAuthMessage("");
+    try {
+      const { error } = await supabase.auth.signInWithOtp({ email: authEmail.trim() });
+      if (error) throw error;
+      setAuthMessage("Check your email for a sign-in link. Return here after confirming it.");
+    } catch (error) {
+      setAuthMessage(error instanceof Error ? error.message : "Could not send the sign-in link.");
+    } finally { setAuthBusy(false); }
+  }
+
+  async function signOut() {
+    if (!supabase) return;
+    await supabase.auth.signOut();
+    setUserId(null); setProjects([]); setAssets([]); setAuthMessage("You are signed out.");
+  }
+
+  useEffect(() => {
+    if (!supabase) { setAuthReady(true); return; }
+    supabase.auth.getSession().then(({ data }) => { setUserId(data.session?.user.id || null); setAuthReady(true); });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUserId(session?.user.id || null);
+      setAuthReady(true);
+    });
+    return () => subscription.unsubscribe();
+  }, []);
 
   useEffect(() => {
     fetch(API + "/api/video/providers").then(response => response.json()).then(data => setVideoProviderReady(Boolean(data.runway?.configured))).catch(() => setVideoProviderReady(false));
-    fetch(API + "/api/projects").then(async response => {
+    fetch(API + "/api/storage/status").then(response => response.json()).then(data => setStorageReady(Boolean(data.configured))).catch(() => setStorageReady(false));
+    if (!userId) { setProjects([]); setAssets([]); return; }
+    apiFetch(API + "/api/projects").then(async response => {
       if (!response.ok) throw new Error("Projects could not be loaded.");
       const data = await response.json();
       setProjects(data.projects || []);
-    }).catch(() => setNotice("Connect the API to load saved projects. See the setup guide in the repository."));
-    fetch(API + "/api/storage/status").then(response => response.json()).then(data => setStorageReady(Boolean(data.configured))).catch(() => setStorageReady(false));
-    fetch(API + "/api/assets").then(async response => {
+    }).catch(error => setNotice(error instanceof Error ? error.message : "Projects could not be loaded."));
+    apiFetch(API + "/api/assets").then(async response => {
       if (!response.ok) throw new Error("Assets could not be loaded.");
       const data = await response.json();
       setAssets(data.assets || []);
     }).catch(() => setAssets([]));
-  }, []);
+  }, [userId]);
 
   async function startProject() {
     if (idea.trim().length < 3) { setNotice("Add at least 3 characters describing your project."); return; }
@@ -293,6 +339,12 @@ export default function Home() {
     <section className="main-area">
       <header className="topbar"><button className="icon-button mobile-menu" onClick={() => setMenuOpen(true)} aria-label="Open menu"><Menu/></button><div className="breadcrumb">Workspace <span>/</span> {active}</div><div className="top-actions"><div className="search-pill"><Search size={16}/><span>Search your studio</span><kbd>⌘ K</kbd></div><div className="avatar small-avatar">AF</div></div></header>
       <div className="content">
+        <section className="auth-panel">
+          <div><span className="eyebrow">ACCOUNT SECURITY</span><h2>{userId ? "Your private workspace is active" : "Sign in to your studio"}</h2><p>{userId ? "Your saved projects and assets are linked to your account." : "Use a secure email sign-in link to access your saved projects and assets."}</p></div>
+          {userId ? <button className="primary-button" onClick={() => void signOut()}>Sign out</button> : <div className="auth-controls"><input type="email" value={authEmail} onChange={e => setAuthEmail(e.target.value)} placeholder="you@example.com" aria-label="Email address" disabled={!authReady || authBusy}/><button className="primary-button" onClick={() => void sendMagicLink()} disabled={!authReady || authBusy || !supabase}>{authBusy ? "Sending…" : "Email me a sign-in link"}</button></div>}
+          {authMessage && <p className="auth-message">{authMessage}</p>}
+          {!supabase && <p className="auth-message">Supabase is not configured yet. Add the two public web environment variables to enable sign-in.</p>}
+        </section>
         <div className="welcome-row"><div><div className="eyebrow"><span className="live-dot"/> YOUR CREATIVE WORKSPACE</div><h1>Make something<br/><em>remarkable.</em></h1><p className="subhead">Your ideas, tools, and creative workflows — brought together in one studio.</p></div><div className="orb-wrap"><div className="orb"><div className="orb-core"/></div><span>ONE STUDIO<br/>ENDLESS POSSIBILITIES</span></div></div>
         <section className="idea-panel"><div className="panel-top"><div><span className="eyebrow">AI DIRECTOR</span><h2>What are we creating today?</h2><p>Describe your idea and get a production plan with creative directions and studio steps.</p></div><div className="sparkle-icon"><Sparkles size={21}/></div></div><div className="idea-input"><input value={idea} onChange={e => {setIdea(e.target.value);setNotice("");}} onKeyDown={e => {if(e.key === "Enter") void planWithDirector();}} placeholder="A faceless YouTube documentary about deep sea discoveries…" aria-label="Describe your project idea"/><button onClick={() => void planWithDirector()} disabled={planning}><Sparkles size={17}/>{planning ? "Planning…" : "Plan with AI Director"}</button></div><div className="idea-actions"><button className="text-button" onClick={() => void startProject()} disabled={busy}><Plus size={14}/>{busy ? "Saving…" : "Save as project"}</button></div>{notice && <p className="notice" role="status">{notice}</p>}</section>
         {active === "Storyboard Studio" && <section className="idea-panel"><div className="panel-top"><div><span className="eyebrow">STORYBOARD STUDIO</span><h2>Turn your idea into scenes.</h2><p>Generate a six-scene outline with narration, shot suggestions and production handoffs. {characterReference || worldReference ? "Saved creative references will guide scene continuity." : "Build Character or World references first to reuse them here."}</p></div><div className="sparkle-icon"><Clapperboard size={21}/></div></div><textarea className="image-prompt" value={storyBrief} onChange={e => setStoryBrief(e.target.value)} placeholder="A short animated story about an explorer discovering a hidden city..." aria-label="Storyboard story brief"/><div className="image-actions"><span>6 scenes · planning outline</span><button onClick={() => void generateStoryboard()} disabled={storyBusy}><Sparkles size={16}/>{storyBusy ? "Building scenes…" : "Generate storyboard"}</button></div></section>}
