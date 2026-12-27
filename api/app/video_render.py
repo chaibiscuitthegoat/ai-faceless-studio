@@ -20,6 +20,7 @@ def render_video(
     clips: Sequence[bytes],
     ratio: str = "1280:720",
     audio: bytes | None = None,
+    subtitles_srt: str | None = None,
 ) -> bytes:
     """Normalize owned source clips and assemble a downloadable MP4."""
     if not clips or len(clips) > MAX_RENDER_CLIPS:
@@ -69,19 +70,23 @@ def render_video(
             raise VideoRenderError("The selected clips could not be assembled.") from exc
 
         final = root / "final.mp4"
+        command = [ffmpeg, "-y", "-v", "error", "-i", str(joined)]
         if audio:
             audio_path = root / "narration.audio"
             audio_path.write_bytes(audio)
-            command = [
-                ffmpeg, "-y", "-v", "error", "-i", str(joined), "-i", str(audio_path),
-                "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac",
-                "-b:a", "192k", "-af", "apad", "-movflags", "+faststart", str(final),
-            ]
-        else:
-            command = [
-                ffmpeg, "-y", "-v", "error", "-i", str(joined),
-                "-c", "copy", "-movflags", "+faststart", str(final),
-            ]
+            command.extend(["-i", str(audio_path)])
+        if subtitles_srt:
+            subtitle_path = root / "subtitles.srt"
+            subtitle_path.write_text(subtitles_srt, encoding="utf-8")
+            command.extend(["-i", str(subtitle_path)])
+        command.extend(["-map", "0:v:0", "-c:v", "copy"])
+        input_index = 1
+        if audio:
+            command.extend(["-map", f"{input_index}:a:0", "-c:a", "aac", "-b:a", "192k", "-af", "apad"])
+            input_index += 1
+        if subtitles_srt:
+            command.extend(["-map", f"{input_index}:0", "-c:s", "mov_text"])
+        command.extend(["-movflags", "+faststart", str(final)])
         try:
             subprocess.run(command, check=True, capture_output=True, timeout=900)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
