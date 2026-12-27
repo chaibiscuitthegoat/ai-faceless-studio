@@ -11,7 +11,7 @@ A responsive, modular creative workspace for planning and producing faceless con
 - SQLite persistence for locally saved projects.
 - AI Director production planning endpoint.
 - OpenAI-compatible model adapter configured only through server-side environment variables.
-- Clearly labelled deterministic planning fallback when no model provider is configured.
+- Clearly labelled deterministic planning fallback when no model provider is configured.\n- Character and World profile builders with reusable visual briefs and continuity rules.
 - GitHub Actions workflow for API tests and web production build.
 
 ## Run locally
@@ -69,4 +69,4 @@ The adapter sends `POST /images/generations` with a prompt and square image size
 
 ## Current limitations
 
-Media generation, YouTube analytics, clipping, game-engine integrations, user accounts, production deployment, and cloud media storage are not yet implemented. Provider-specific media workflows will be added as separate adapters and tested before being labelled operational.
+Character and World profile builders currently produce structured planning references, not generated character or environment artwork. Media generation beyond the configured Image Studio adapter, YouTube analytics, clipping, game-engine integrations, user accounts, production deployment, and cloud media storage are not yet implemented. Provider-specific media workflows will be added as separate adapters and tested before being labelled operational.
