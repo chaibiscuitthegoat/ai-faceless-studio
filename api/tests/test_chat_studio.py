@@ -1,4 +1,8 @@
-import asyncio\n\nfrom fastapi.testclient import TestClient\n\nfrom app import chat_studio
+import asyncio
+
+from fastapi.testclient import TestClient
+
+from app import chat_studio
 
 from app import storage
 from app.main import app
