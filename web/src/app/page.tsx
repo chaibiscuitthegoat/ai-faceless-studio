@@ -126,7 +126,8 @@ export default function Home() {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatDraft, setChatDraft] = useState("");
   const [chatBusy, setChatBusy] = useState(false);
-  const [chatLoading, setChatLoading] = useState(false);\n  const [chatProviderReady, setChatProviderReady] = useState(false);
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatProviderReady, setChatProviderReady] = useState(false);
   const nav = [{label:"Overview",icon:Compass},{label:"Chat Studio",icon:Mic2},{label:"AI Director",icon:Sparkles},{label:"Image Studio",icon:Image},{label:"Storyboard Studio",icon:Clapperboard},{label:"Audio Studio",icon:AudioLines},{label:"Animation Studio",icon:WandSparkles},{label:"Character Studio",icon:UserRound},{label:"World Studio",icon:Globe2},{label:"My Projects",icon:FolderOpen},{label:"My Assets",icon:Image},{label:"Studios",icon:Layers3}];
 
   async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
