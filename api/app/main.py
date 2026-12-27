@@ -403,17 +403,36 @@ async def put_project_reference(project_id: str, payload: ProjectReferenceReques
 class ImageRequest(BaseModel):
     prompt: str = Field(min_length=5, max_length=2000)
     size: str = Field(default="1024x1024", pattern="^(1024x1024|1024x1536|1536x1024)$")
+    style: str = Field(default="cinematic", pattern="^(cinematic|editorial|illustration|photorealistic|3d|minimal)$")
     project_id: str | None = Field(default=None, max_length=80)
     character_reference: dict | None = None
     world_reference: dict | None = None
 
 
+@app.get("/api/image/status", tags=["image-studio"])
+async def get_image_status():
+    configured = all(os.getenv(name, "").strip() for name in ("IMAGE_API_BASE_URL", "IMAGE_API_KEY", "IMAGE_MODEL"))
+    return {"configured": configured, "provider": "OpenAI-compatible" if configured else None, "model": os.getenv("IMAGE_MODEL", "").strip() if configured else None}
+
+
 @app.post("/api/image/generate", tags=["image-studio"])
 async def image_generate(payload: ImageRequest, user: dict = Depends(require_user)):
     try:
+        if payload.project_id and get_project(payload.project_id, user["sub"]) is None:
+            raise HTTPException(status_code=404, detail="Project not found.")
         from .character_studio import format_reference_context
         reference_context = format_reference_context(payload.character_reference, payload.world_reference)
-        prompt = payload.prompt.strip() + (f"\n\nContinuity references:\n{reference_context}" if reference_context else "")
+        style_guidance = {
+            "cinematic": "Cinematic lighting, intentional composition, rich atmosphere, professional visual storytelling.",
+            "editorial": "Editorial art direction, refined composition, typography-safe negative space, polished magazine aesthetic.",
+            "illustration": "Original detailed illustration, expressive shapes, cohesive palette, deliberate visual hierarchy.",
+            "photorealistic": "Photorealistic materials, natural lighting, realistic depth and fine detail.",
+            "3d": "High-quality 3D render, physically based materials, controlled studio lighting, refined geometry.",
+            "minimal": "Minimalist composition, restrained palette, clean geometry, generous negative space.",
+        }
+        prompt = payload.prompt.strip() + f"\n\nArt direction: {style_guidance[payload.style]}"
+        if reference_context:
+            prompt += f"\n\nContinuity references:\n{reference_context}"
         image_url, provider = await generate_image(prompt, payload.size)
         if image_url.startswith("data:image/") and storage_status()["configured"]:
             try:
@@ -424,8 +443,6 @@ async def image_generate(payload: ImageRequest, user: dict = Depends(require_use
                 raise HTTPException(status_code=502, detail="The image provider returned invalid image data.") from exc
             if len(image_bytes) > 20 * 1024 * 1024:
                 raise HTTPException(status_code=413, detail="Generated image exceeds the 20 MB storage limit.")
-            if payload.project_id and get_project(payload.project_id, user["sub"]) is None:
-                raise HTTPException(status_code=404, detail="Project not found.")
             asset_id = str(uuid4())
             extension = "jpg" if content_type == "image/jpeg" else "webp" if content_type == "image/webp" else "png"
             key = f"projects/{payload.project_id or 'unassigned'}/images/{asset_id}.{extension}"
@@ -436,11 +453,22 @@ async def image_generate(payload: ImageRequest, user: dict = Depends(require_use
                 "asset_type": "image", "source_url": f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}",
                 "provider": provider, "prompt": payload.prompt.strip(),
                 "created_at": datetime.now(timezone.utc).isoformat(),
-                "metadata": {"storage_key": key, "content_type": content_type, "size_bytes": len(image_bytes), "durable": True},
+                "metadata": {"storage_key": key, "content_type": content_type, "size_bytes": len(image_bytes), "durable": True, "style": payload.style, "size": payload.size},
                 "owner_id": user["sub"],
             })
             download_url = await asyncio.to_thread(create_download_url, key)
             return {"image_url": download_url, "provider": provider, "asset_id": asset["id"], "asset": asset, "stored": True}
+        if image_url.startswith("https://"):
+            asset = create_asset({
+                "id": str(uuid4()), "project_id": payload.project_id,
+                "name": payload.prompt.strip()[:80] or "Generated image",
+                "asset_type": "image", "source_url": image_url,
+                "provider": provider, "prompt": payload.prompt.strip(),
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "metadata": {"durable": False, "style": payload.style, "size": payload.size, "provider_url": True},
+                "owner_id": user["sub"],
+            })
+            return {"image_url": image_url, "provider": provider, "asset_id": asset["id"], "asset": asset, "stored": False}
         return {"image_url": image_url, "provider": provider, "stored": False}
     except ImageProviderNotConfigured as exc:
         raise HTTPException(status_code=503, detail="Image generation is not configured yet. Add IMAGE_API_BASE_URL, IMAGE_API_KEY, and IMAGE_MODEL to the API server environment.") from exc
@@ -448,7 +476,6 @@ async def image_generate(payload: ImageRequest, user: dict = Depends(require_use
         raise HTTPException(status_code=502, detail="The image provider could not complete the request. Check provider configuration and try again.") from exc
     except (ValueError, KeyError, TypeError) as exc:
         raise HTTPException(status_code=502, detail="The image provider returned an unsupported response.") from exc
-
 
 class StoryboardRequest(BaseModel):
     brief: str = Field(min_length=5, max_length=4000)
