@@ -65,6 +65,8 @@ export default function Home() {
   const [autoFormat, setAutoFormat] = useState("youtube-video");
   const [autoBusy, setAutoBusy] = useState(false);
   const [autoResult, setAutoResult] = useState<{ project: Project; board: ProductionBoard; status: string; media_generated: boolean; message: string } | null>(null);
+  const [autoJob, setAutoJob] = useState<any>(null);
+  const [autoJobId, setAutoJobId] = useState<string | null>(null);
   const [idea, setIdea] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -257,23 +259,36 @@ export default function Home() {
     finally { setYoutubeBusy(false); }
   }
 
+  useEffect(() => {
+    if (!autoJobId) return;
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        const response = await apiFetch(API + '/api/auto/jobs/' + autoJobId);
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || 'Could not refresh Auto Studio progress.');
+        if (cancelled) return;
+        setAutoJob(data.job);
+        if (data.job.status === 'completed' || data.job.status === 'failed') setAutoJobId(null);
+      } catch (error) { if (!cancelled) setNotice(error instanceof Error ? error.message : 'Could not refresh Auto Studio progress.'); }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 8000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [autoJobId]);
   async function createAutoProduction() {
-    if (!autoPrompt.trim()) { setNotice("Describe what you want to create first."); return; }
-    setAutoBusy(true); setAutoResult(null); setNotice("");
+    if (!autoPrompt.trim()) { setNotice('Describe what you want to create first.'); return; }
+    setAutoBusy(true); setAutoResult(null); setAutoJob(null); setAutoJobId(null); setNotice('');
     try {
-      const response = await apiFetch(API + "/api/auto/create", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+      const response = await apiFetch(API + '/api/auto/jobs', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: autoPrompt.trim(), style: autoStyle, output_format: autoFormat }),
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || "Auto Studio could not create the production blueprint.");
-      setAutoResult(data);
-      setProjects(current => [data.project, ...current.filter(project => project.id !== data.project.id)]);
-      setSelectedProjectId(data.project.id);
-      setProductionBoard(data.board); setProductionTitle(data.board.title);
-      setProductionStatus(data.board.status); setProductionNotes(data.board.notes);
-      setNotice("Production blueprint created and saved to My Projects.");
-    } catch (error) { setNotice(error instanceof Error ? error.message : "Auto Studio could not create the production blueprint."); }
+      if (!response.ok) throw new Error(data.detail || 'Auto Studio could not start production.');
+      setAutoJob(data.job); setAutoJobId(data.job.id);
+      setNotice('Auto Studio production started. You can return later to check its saved progress.');
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Auto Studio could not start production.'); }
     finally { setAutoBusy(false); }
   }
 
@@ -926,7 +941,7 @@ export default function Home() {
           <p className="plan-footnote">Analytics and recent uploads require channel authorization. Public trend research requires a YouTube Data API key. Trend results are discovery signals, not proof that a topic will perform well. Background scheduled monitoring and alerts are a later step.</p>
         </section>}
         {active === "Auto Studio" && <section className="idea-panel production-panel auto-studio-panel">
-          <div className="panel-top"><div><span className="eyebrow">PHASE 8 · AUTO STUDIO</span><h2>One prompt. One finished creation journey.</h2><p>Describe your idea, choose a style and format, and Auto Studio will organize the production workflow. Manual editing stays optional.</p></div><div className="sparkle-icon"><WandSparkles size={21}/></div></div>
+          <div className="panel-top"><div><span className="eyebrow">PHASE 8 · AUTO STUDIO</span><h2>One prompt. One finished creation journey.</h2><p>Describe your idea, choose a style and format, and Auto Studio will generate scenes, archive them, and assemble a final MP4 when the account owner has enabled the required providers. Manual editing stays optional.</p></div><div className="sparkle-icon"><WandSparkles size={21}/></div></div>
           <label className="production-notes-label">Your creative prompt<textarea value={autoPrompt} onChange={e => setAutoPrompt(e.target.value)} placeholder="A cinematic 60-second story about a tiny robot exploring an abandoned greenhouse…" rows={5} maxLength={4000}/></label>
           <div className="production-board-fields">
             <label>Visual style<select className="profile-style" value={autoStyle} onChange={e => setAutoStyle(e.target.value)}><option value="cinematic">Cinematic</option><option value="documentary">Documentary</option><option value="anime">Anime</option><option value="illustration">Illustration</option><option value="photorealistic">Photorealistic</option><option value="3d">3D</option><option value="minimal">Minimal</option><option value="editorial">Editorial</option></select></label>
@@ -934,7 +949,7 @@ export default function Home() {
           </div>
           <div className="audio-action-row"><button onClick={() => void createAutoProduction()} disabled={!userId || autoBusy || autoPrompt.trim().length < 10}>{autoBusy ? "Building production plan…" : "Create with Auto Studio"}</button></div>
           {!userId && <p className="notice">Sign in above to create and save a private production.</p>}
-          {autoResult && <div className="video-task-status"><strong>{autoResult.project.name}</strong><span>Production blueprint saved · {autoResult.board.items.length} workflow steps</span><p>{autoResult.message}</p><p>Media has not been generated or rendered yet. The next Auto Studio stage will connect the configured media providers and final export pipeline.</p><button className="copy-prompt" onClick={() => setActive("Production Pipeline")}>Open optional Production Pipeline</button></div>}
+          {autoJob && <div className="video-task-status"><strong>{autoJob.details?.project_title || "Auto Studio production"}</strong><span>{autoJob.status.toUpperCase()} · {autoJob.stage.replaceAll("_"," ")}</span><p>{autoJob.message}</p><div className="progress-track"><div className="progress-fill" style={{width: autoJob.progress + "%"}} /></div><p>{autoJob.progress}% complete · {autoJob.details?.completed_scenes || 0}/{autoJob.details?.scene_count || 0} scenes archived</p>{autoJob.status === "completed" && autoJob.details?.download_url && <><a className="copy-prompt" href={autoJob.details.download_url} target="_blank" rel="noreferrer">Open final MP4</a><p>Final MP4 saved in My Assets. Project ID: {autoJob.details.project_id}</p></>}{autoJob.status === "failed" && <p>The job stopped before export. Your completed assets remain in the project if any scenes were already archived.</p>}</div>}{autoResult && <div className="video-task-status"><strong>{autoResult.project.name}</strong><span>Production blueprint saved · {autoResult.board.items.length} workflow steps</span><p>{autoResult.message}</p></div>}
           {notice && active === "Auto Studio" && <p className="notice" role="status">{notice}</p>}
         </section>}
         {active !== "Chat Studio" && <><div className="welcome-row"><div><div className="eyebrow"><span className="live-dot"/> YOUR CREATIVE WORKSPACE</div><h1>Make something<br/><em>remarkable.</em></h1><p className="subhead">Your ideas, tools, and creative workflows — brought together in one studio.</p></div><div className="orb-wrap"><div className="orb"><div className="orb-core"/></div><span>ONE STUDIO<br/>ENDLESS POSSIBILITIES</span></div></div>
