@@ -36,3 +36,10 @@ The adapter uses the OpenAI-compatible `POST /chat/completions` contract and req
 2. AI Director conversation and workflow planning.
 3. Provider adapter contracts and secure credential management.
 4. First end-to-end creative workflow, then additional studios.
+
+
+## Image Studio
+
+The first image-generation integration uses a server-side OpenAI-compatible Images API adapter at `POST /api/image/generate`. Configure `IMAGE_API_BASE_URL`, `IMAGE_API_KEY`, and `IMAGE_MODEL` only in the API server environment. The browser receives the generated image result but never the provider secret.
+
+This generic adapter is not a claim of direct compatibility with proprietary Higgsfield, Kling, or Runway endpoints. Each of those providers needs a dedicated adapter based on its official API contract and account permissions.
