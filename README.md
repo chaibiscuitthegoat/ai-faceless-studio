@@ -325,6 +325,12 @@ status, but execution currently uses the API process background-task facility; f
 production-grade crash recovery, multi-worker scaling, retries/cancellation, and
 long-running workloads, deploy a dedicated durable queue/worker service.
 
+The manual Production Pipeline renderer also accepts an optional archived
+background-music asset from the same project. It loops the selected music to the
+video duration and mixes it at a restrained level beneath narration. The music
+track must be an owner-owned audio asset archived under the project's private
+audio storage prefix. This is a user-selected soundtrack, not AI music generation.
+
 Current scope: up to four video scenes, sequential provider polling, private
 archival, and hard-cut MP4 assembly. When the AI chat provider is configured,
 Auto Studio drafts an original voiceover script. When the text-to-speech provider
