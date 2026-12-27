@@ -6,7 +6,8 @@ import { AudioLines, Clapperboard, Compass, FolderOpen, Image, Layers3, Menu, Mi
 
 type Project = { id: string; name: string; brief: string; status: string; created_at: string; character_reference?: StudioProfile | null; world_reference?: StudioProfile | null };
 type GeneratedImage = { image_url: string; provider: string; asset_id?: string; stored?: boolean };
-type Asset = { id: string; project_id?: string | null; name: string; asset_type: "image" | "video" | "audio" | "document" | "other"; source_url: string; provider: string; prompt: string; created_at: string; metadata: Record<string, unknown> };
+type Asset = { id: string; project_id?: string | null; folder_id?: string | null; name: string; asset_type: "image" | "video" | "audio" | "document" | "other"; source_url: string; provider: string; prompt: string; created_at: string; metadata: Record<string, unknown>; tags: string[]; is_favorite: boolean };
+type AssetFolder = { id: string; name: string; created_at: string; asset_count?: number };
 type AnimationPlan = { title: string; summary: string; provider: string; estimated_duration_seconds: number; shots: { scene_number: number; title: string; visual: string; shot: string; duration_seconds: number; camera_movement: string; character_motion: string; transition: string; animation_prompt: string; continuity_checklist: string[] }[]; production_notes: string[] };
 type VideoTask = { task_id: string; status: string; provider: string; model?: string; output_url?: string | null; estimated_cost?: { credits?: number } | null; failure?: string | null };
 type AudioPlan = { title: string; summary: string; provider: string; segments: { scene_number: number; title: string; narration: string; delivery: string; music: string; sound_effects: string[]; mix_notes: string }[]; production_notes: string[] };
@@ -14,6 +15,32 @@ type Storyboard = { title: string; summary: string; provider: string; scenes: { 
 type StudioProfile = { name: string; brief: string; style: string; [key: string]: unknown };
 type Plan = { project_title: string; summary: string; audience: string; creative_directions: string[]; workflow: { step: string; studio: string; action: string }[]; deliverables: string[] };
 const API = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
+
+function AssetThumbnail({ asset }: { asset: Asset }) {
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    if (asset.asset_type !== "image") return;
+    if (!asset.metadata.storage_key && asset.source_url.startsWith("https://")) {
+      setSrc(asset.source_url);
+      return;
+    }
+    if (!supabase) return;
+    supabase.auth.getSession().then(async ({ data }) => {
+      const token = data.session?.access_token;
+      if (!token) return;
+      try {
+        const response = await fetch(API + "/api/assets/" + asset.id + "/preview", { headers: { Authorization: "Bearer " + token } });
+        if (!response.ok) return;
+        const result = await response.json();
+        if (active) setSrc(result.url);
+      } catch { /* Preview remains unavailable; asset itself is unaffected. */ }
+    });
+    return () => { active = false; };
+  }, [asset.id, asset.asset_type, asset.source_url, asset.metadata.storage_key]);
+  if (src) return <img className="asset-thumbnail" src={src} alt={asset.name} loading="lazy" />;
+  return <div className="asset-thumbnail-placeholder">{asset.asset_type.toUpperCase()}</div>;
+}
 const modules = [
   { name: "Image Studio", detail: "Create visual concepts and assets", icon: Image, status: "Workspace foundation" },
   { name: "Story Studio", detail: "Turn an idea into a structured story", icon: Clapperboard, status: "Workspace foundation" },
@@ -52,11 +79,23 @@ export default function Home() {
   const [videoRatio, setVideoRatio] = useState("1280:720");
   const [projects, setProjects] = useState<Project[]>([]);
   const [assets, setAssets] = useState<Asset[]>([]);
+  const [assetFolders, setAssetFolders] = useState<AssetFolder[]>([]);
+  const [assetStats, setAssetStats] = useState<{ total_assets: number; estimated_bytes: number; duplicate_groups: number; by_type: Record<string, number> } | null>(null);
   const [storageReady, setStorageReady] = useState(false);
   const [savingAsset, setSavingAsset] = useState(false);
   const [assetTypeFilter, setAssetTypeFilter] = useState("all");
   const [assetProjectFilter, setAssetProjectFilter] = useState("all");
+  const [assetFolderFilter, setAssetFolderFilter] = useState("all");
+  const [assetFavoriteFilter, setAssetFavoriteFilter] = useState("all");
+  const [assetSort, setAssetSort] = useState("newest");
   const [assetSearch, setAssetSearch] = useState("");
+  const [newFolderName, setNewFolderName] = useState("");
+  const [folderBusy, setFolderBusy] = useState(false);
+  const [selectedAssetIds, setSelectedAssetIds] = useState<string[]>([]);
+  const [bulkProjectId, setBulkProjectId] = useState("");
+  const [bulkFolderId, setBulkFolderId] = useState("");
+  const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
+  const [assetTagsDraft, setAssetTagsDraft] = useState<Record<string, string>>({});
   const [editingAssetId, setEditingAssetId] = useState<string | null>(null);
   const [assetNameDraft, setAssetNameDraft] = useState("");
   const [assetBusy, setAssetBusy] = useState(false);
@@ -107,7 +146,7 @@ export default function Home() {
   async function signOut() {
     if (!supabase) return;
     await supabase.auth.signOut();
-    setUserId(null); setProjects([]); setAssets([]); setAuthMessage("You are signed out.");
+    setUserId(null); setProjects([]); setAssets([]); setAssetFolders([]); setAssetStats(null); setSelectedAssetIds([]); setAuthMessage("You are signed out.");
   }
 
   useEffect(() => {
@@ -123,7 +162,7 @@ export default function Home() {
   useEffect(() => {
     fetch(API + "/api/video/providers").then(response => response.json()).then(data => setVideoProviderReady(Boolean(data.runway?.configured))).catch(() => setVideoProviderReady(false));
     fetch(API + "/api/storage/status").then(response => response.json()).then(data => setStorageReady(Boolean(data.configured))).catch(() => setStorageReady(false));
-    if (!userId) { setProjects([]); setAssets([]); return; }
+    if (!userId) { setProjects([]); setAssets([]); setAssetFolders([]); setAssetStats(null); return; }
     apiFetch(API + "/api/projects").then(async response => {
       if (!response.ok) throw new Error("Projects could not be loaded.");
       const data = await response.json();
@@ -134,6 +173,15 @@ export default function Home() {
       const data = await response.json();
       setAssets(data.assets || []);
     }).catch(() => setAssets([]));
+    apiFetch(API + "/api/asset-folders").then(async response => {
+      if (!response.ok) throw new Error("Folders could not be loaded.");
+      const data = await response.json();
+      setAssetFolders(data.folders || []);
+    }).catch(() => setAssetFolders([]));
+    apiFetch(API + "/api/assets/stats").then(async response => {
+      if (!response.ok) throw new Error("Asset statistics could not be loaded.");
+      setAssetStats(await response.json());
+    }).catch(() => setAssetStats(null));
   }, [userId]);
 
   async function startProject() {
@@ -149,7 +197,7 @@ export default function Home() {
     finally { setBusy(false); }
   }
 
-  async function updateAssetDetails(assetId: string, updates: { name?: string; project_id?: string | null }) {
+  async function updateAssetDetails(assetId: string, updates: { name?: string; project_id?: string | null; folder_id?: string | null; tags?: string[]; is_favorite?: boolean }) {
     setAssetBusy(true); setNotice("");
     try {
       const response = await apiFetch(API + "/api/assets/" + assetId, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(updates) });
@@ -159,6 +207,79 @@ export default function Home() {
       setEditingAssetId(null); setNotice("Asset details updated.");
     } catch (error) { setNotice(error instanceof Error ? error.message : "Could not update this asset."); }
     finally { setAssetBusy(false); }
+  }
+
+  async function createAssetFolder() {
+    if (!newFolderName.trim()) return;
+    setFolderBusy(true); setNotice("");
+    try {
+      const response = await apiFetch(API + "/api/asset-folders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: newFolderName.trim() }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not create folder.");
+      setAssetFolders(current => [...current, data.folder].sort((a, b) => a.name.localeCompare(b.name)));
+      setNewFolderName(""); setNotice("Folder created.");
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not create folder."); }
+    finally { setFolderBusy(false); }
+  }
+
+  async function renameAssetFolder(folder: AssetFolder) {
+    const nextName = window.prompt("Rename folder", folder.name);
+    if (nextName === null || !nextName.trim() || nextName.trim() === folder.name) return;
+    setFolderBusy(true);
+    try {
+      const response = await apiFetch(API + "/api/asset-folders/" + folder.id, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: nextName.trim() }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not rename folder.");
+      setAssetFolders(current => current.map(item => item.id === folder.id ? { ...item, ...data.folder } : item));
+      setNotice("Folder renamed.");
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not rename folder."); }
+    finally { setFolderBusy(false); }
+  }
+
+  async function removeAssetFolder(folder: AssetFolder) {
+    if (!window.confirm("Delete this folder? Its assets and stored files will be kept and moved to Unfiled.")) return;
+    setFolderBusy(true);
+    try {
+      const response = await apiFetch(API + "/api/asset-folders/" + folder.id, { method: "DELETE" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not delete folder.");
+      setAssetFolders(current => current.filter(item => item.id !== folder.id));
+      setAssets(current => current.map(asset => asset.folder_id === folder.id ? { ...asset, folder_id: null } : asset));
+      if (assetFolderFilter === folder.id) setAssetFolderFilter("all");
+      setNotice("Folder deleted. Assets were preserved.");
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not delete folder."); }
+    finally { setFolderBusy(false); }
+  }
+
+  async function updateSelectedAssets(updates: { project_id?: string | null; folder_id?: string | null; is_favorite?: boolean }) {
+    if (!selectedAssetIds.length) return;
+    setAssetBusy(true); setNotice("");
+    try {
+      const response = await apiFetch(API + "/api/assets/bulk-update", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ asset_ids: selectedAssetIds, ...updates }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Bulk update failed.");
+      setAssets(current => current.map(asset => data.assets.find((updated: Asset) => updated.id === asset.id) || asset));
+      setSelectedAssetIds([]); setNotice(data.updated_count + " assets updated.");
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Bulk update failed."); }
+    finally { setAssetBusy(false); }
+  }
+
+  async function deleteSelectedAssets() {
+    if (!selectedAssetIds.length) return;
+    setAssetBusy(true); setNotice("");
+    const deleted: string[] = [];
+    const failures: string[] = [];
+    for (const assetId of selectedAssetIds) {
+      try {
+        const response = await apiFetch(API + "/api/assets/" + assetId, { method: "DELETE" });
+        if (!response.ok) { const data = await response.json(); throw new Error(data.detail || "Delete failed."); }
+        deleted.push(assetId);
+      } catch (error) { failures.push(error instanceof Error ? error.message : "Delete failed."); }
+    }
+    setAssets(current => current.filter(asset => !deleted.includes(asset.id)));
+    setSelectedAssetIds(current => current.filter(id => !deleted.includes(id)));
+    setBulkDeleteConfirm(false); setAssetBusy(false);
+    setNotice(deleted.length + " assets deleted." + (failures.length ? " " + failures.length + " could not be deleted: " + failures[0] : ""));
   }
 
   async function deleteAsset(assetId: string) {
