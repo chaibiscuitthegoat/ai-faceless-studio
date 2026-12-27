@@ -63,5 +63,5 @@ def format_reference_context(character: dict[str, Any] | None = None, world: dic
                 value = "; ".join(str(item) for item in value[:8])
             fields.append(f"{key.replace('_', ' ')}: {str(value)[:1200]}")
         if fields:
-            sections.append(label + " reference\\n" + "\\n".join(fields))
-    return "\\n\\n".join(sections)[:5000]
+            sections.append(label + " reference\n" + "\n".join(fields))
+    return "\n\n".join(sections)[:5000]
