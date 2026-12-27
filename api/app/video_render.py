@@ -75,7 +75,7 @@ def render_video(
             command = [
                 ffmpeg, "-y", "-v", "error", "-i", str(joined), "-i", str(audio_path),
                 "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac",
-                "-b:a", "192k", "-shortest", "-movflags", "+faststart", str(final),
+                "-b:a", "192k", "-af", "apad", "-movflags", "+faststart", str(final),
             ]
         else:
             command = [
