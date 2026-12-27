@@ -25,7 +25,7 @@ from .animation_studio import create_animation_plan
 from .runway_video import VideoProviderNotConfigured, create_video_task, get_video_task, video_provider_status
 from .image_studio import ImageProviderNotConfigured, generate_image
 from .media_storage import MediaStorageNotConfigured, create_download_url, delete_object, storage_status, upload_bytes
-from .storage import create_chat_conversation, list_chat_conversations, get_chat_conversation, list_chat_messages, add_chat_message, update_chat_title, delete_chat_conversation, asset_library_stats, create_asset, create_asset_folder, create_project, delete_asset, delete_asset_folder, delete_project, get_asset, get_project, initialize, list_asset_folders, list_assets, list_projects, save_project_reference, update_asset, update_asset_folder, update_assets_bulk, update_project
+from .storage import create_chat_conversation, list_chat_conversations, get_chat_conversation, list_chat_messages, add_chat_message, update_chat_title, delete_chat_conversation, asset_library_stats, create_asset, create_asset_folder, create_project, delete_asset, delete_asset_folder, delete_project, get_asset, get_project, initialize, list_asset_folders, list_assets, list_projects, save_project_reference, update_asset, update_asset_folder, update_assets_bulk, update_project, get_production_board, save_production_board
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -669,6 +669,52 @@ async def archive_video_task(task_id: str, payload: VideoArchiveRequest, user: d
         raise HTTPException(status_code=502, detail="Could not download the completed Runway video.") from exc
     except ValueError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+class ProductionTimelineItem(BaseModel):
+    id: str = Field(min_length=1, max_length=80)
+    scene_number: int = Field(ge=1, le=100)
+    title: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=2000)
+    duration_seconds: int = Field(default=10, ge=1, le=3600)
+    transition: str = Field(default="cut", pattern="^(cut|fade|dissolve|wipe|match-cut|other)$")
+    status: str = Field(default="planned", pattern="^(planned|in-progress|review|complete)$")
+    asset_ids: list[str] = Field(default_factory=list, max_length=20)
+    narration: str = Field(default="", max_length=3000)
+
+
+class ProductionBoardUpdate(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    status: str = Field(default="planning", pattern="^(planning|in-production|review|complete|on-hold)$")
+    items: list[ProductionTimelineItem] = Field(default_factory=list, max_length=100)
+    notes: str = Field(default="", max_length=8000)
+
+
+@app.get("/api/projects/{project_id}/production", tags=["production-pipeline"])
+async def get_project_production(project_id: str, user: dict = Depends(require_user)):
+    if get_project(project_id, user["sub"]) is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    board = get_production_board(project_id, user["sub"])
+    return {"board": board}
+
+
+@app.put("/api/projects/{project_id}/production", tags=["production-pipeline"])
+async def put_project_production(project_id: str, payload: ProductionBoardUpdate, user: dict = Depends(require_user)):
+    items = [item.model_dump() for item in payload.items]
+    seen = set()
+    for item in items:
+        if item["id"] in seen:
+            raise HTTPException(status_code=422, detail="Timeline item IDs must be unique.")
+        seen.add(item["id"])
+    try:
+        board = save_production_board(
+            project_id, user["sub"], payload.title.strip(), payload.status,
+            items, payload.notes.strip(), datetime.now(timezone.utc).isoformat(),
+        )
+    except ValueError as exc:
+        message = str(exc)
+        raise HTTPException(status_code=404 if message == "Project not found." else 422, detail=message) from exc
+    return {"board": board}
 
 
 class AnimationPlanRequest(BaseModel):
