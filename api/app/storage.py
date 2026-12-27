@@ -218,3 +218,22 @@ def delete_project(project_id: str, owner_id: str) -> bool:
             (project_id, owner_id),
         )
     return True
+
+
+def delete_asset(asset_id: str, owner_id: str) -> dict[str, Any] | None:
+    """Delete one owner's asset row and return its prior record."""
+    import json
+    with connect() as db:
+        row = db.execute(
+            "SELECT * FROM assets WHERE id = ? AND owner_id = ?",
+            (asset_id, owner_id),
+        ).fetchone()
+        if row is None:
+            return None
+        asset = dict(row)
+        asset["metadata"] = json.loads(asset["metadata"])
+        db.execute(
+            "DELETE FROM assets WHERE id = ? AND owner_id = ?",
+            (asset_id, owner_id),
+        )
+    return asset
