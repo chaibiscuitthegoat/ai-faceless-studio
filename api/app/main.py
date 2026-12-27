@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, HttpUrl
 
 from .auth import require_user
+from . import youtube_integration as youtube
 from .director import create_plan
 from .chat_studio import provider_status as chat_provider_status, reply as chat_reply
 
@@ -963,3 +964,93 @@ async def director_plan(payload: PlanRequest):
         raise HTTPException(status_code=502, detail="The configured AI provider could not complete the plan. Check provider settings and try again.") from exc
     except (ValueError, KeyError, TypeError) as exc:
         raise HTTPException(status_code=502, detail="The AI provider returned an invalid plan. Please try again.") from exc
+
+
+# YouTube channel intelligence — read-only OAuth scopes.
+@app.get("/api/youtube/status", tags=["youtube"])
+async def youtube_status(user: dict = Depends(require_user)):
+    return youtube.status(user["sub"])
+
+
+@app.get("/api/youtube/connect", tags=["youtube"])
+async def youtube_connect(user: dict = Depends(require_user)):
+    try:
+        return {"authorization_url": youtube.authorization_url(user["sub"]), "access": "read-only"}
+    except youtube.YouTubeNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.get("/api/youtube/oauth/callback", tags=["youtube"])
+async def youtube_oauth_callback(code: str | None = None, state: str | None = None, error: str | None = None):
+    from urllib.parse import quote
+    frontend = os.getenv("YOUTUBE_APP_RETURN_URL", "http://localhost:3000")
+    if error or not code or not state:
+        return RedirectResponse(frontend + "?youtube=authorization_failed")
+    try:
+        await youtube.oauth_callback(code, state)
+        return RedirectResponse(frontend + "?youtube=connected")
+    except (youtube.YouTubeNotConfigured, ValueError, httpx.HTTPError) as exc:
+        return RedirectResponse(frontend + "?youtube=connection_error&reason=" + quote(str(exc)[:180]))
+
+
+@app.delete("/api/youtube/connection", tags=["youtube"])
+async def youtube_disconnect(user: dict = Depends(require_user)):
+    youtube.disconnect(user["sub"])
+    return {"disconnected": True}
+
+
+@app.get("/api/youtube/overview", tags=["youtube"])
+async def youtube_overview(user: dict = Depends(require_user)):
+    try:
+        return await youtube.overview(user["sub"])
+    except LookupError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except youtube.YouTubeNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="YouTube could not return channel data. Reconnect if authorization has changed.") from exc
+
+
+class YouTubeTrendRequest(BaseModel):
+    query: str = Field(min_length=2, max_length=100)
+    region: str = Field(default="US", pattern="^[A-Z]{2}$")
+
+
+@app.post("/api/youtube/trends", tags=["youtube"])
+async def youtube_trend_research(payload: YouTubeTrendRequest, user: dict = Depends(require_user)):
+    try:
+        return await youtube.trends(payload.query.strip(), payload.region)
+    except youtube.YouTubeNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="YouTube trend search is temporarily unavailable.") from exc
+
+
+class YouTubeTitleRequest(BaseModel):
+    topic: str = Field(min_length=3, max_length=300)
+    audience: str = Field(default="general audience", max_length=120)
+
+
+@app.post("/api/youtube/title-ideas", tags=["youtube"])
+async def youtube_title_ideas(payload: YouTubeTitleRequest, user: dict = Depends(require_user)):
+    connection = youtube.status(user["sub"])
+    if not connection["connected"]:
+        raise HTTPException(status_code=409, detail="Connect a YouTube channel first to use its style context.")
+    try:
+        overview = await youtube.overview(user["sub"])
+        recent = overview.get("videos", [])[:12]
+        prompt = (
+            "Act as a responsible YouTube channel strategist. Suggest 10 original, accurate, non-misleading titles. "
+            "Use the channel's own title patterns as style guidance, but do not copy titles. Avoid fake urgency, "
+            "unsupported claims, keyword stuffing, or guaranteed performance claims. Return numbered titles and "
+            "one short rationale each.\nTOPIC: " + payload.topic +
+            "\nAUDIENCE: " + payload.audience +
+            "\nCHANNEL: " + overview["channel"]["title"] +
+            "\nRECENT CHANNEL TITLES: " + json.dumps([v["title"] for v in recent], ensure_ascii=False)
+        )
+        answer, provider = await chat_reply([{"role":"user","content":prompt}])
+        return {"ideas":answer,"provider":provider,"channel":overview["channel"]["title"],"based_on_recent_videos":len(recent)}
+    except youtube.YouTubeNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="Could not load channel context or generate title ideas.") from exc
