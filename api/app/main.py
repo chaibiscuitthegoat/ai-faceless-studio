@@ -193,24 +193,8 @@ async def remove_asset(asset_id: str, user: dict = Depends(require_user)):
     if asset is None:
         raise HTTPException(status_code=404, detail="Asset not found.")
 
-    metadata = asset.get("metadata") or {}
-    key = metadata.get("storage_key")
+    key = validated_private_storage_key(asset)
     if key:
-        parts = key.split("/")
-        filename = parts[-1] if parts else ""
-        # Only delete objects created under this asset's own generated UUID.
-        # This prevents client-supplied metadata from targeting another key.
-        valid_key = (
-            len(parts) == 4
-            and parts[0] == "projects"
-            and parts[1]
-            and parts[2] in {"images", "videos"}
-            and filename.startswith(asset_id + ".")
-            and filename.rsplit(".", 1)[-1] in {"png", "jpg", "webp", "mp4"}
-            and asset.get("source_url") == f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}"
-        )
-        if not valid_key:
-            raise HTTPException(status_code=409, detail="Stored file key failed safety validation; asset was not deleted.")
         try:
             await asyncio.to_thread(delete_object, key)
         except MediaStorageNotConfigured as exc:
@@ -234,7 +218,7 @@ async def preview_asset(asset_id: str, user: dict = Depends(require_user)):
     asset = get_asset(asset_id, user["sub"])
     if asset is None:
         raise HTTPException(status_code=404, detail="Asset not found.")
-    key = (asset.get("metadata") or {}).get("storage_key")
+    key = validated_private_storage_key(asset)
     if key:
         try:
             url = await asyncio.to_thread(create_download_url, key, 300)
@@ -247,12 +231,33 @@ async def preview_asset(asset_id: str, user: dict = Depends(require_user)):
     raise HTTPException(status_code=404, detail="No preview is available for this asset.")
 
 
+def validated_private_storage_key(asset: dict) -> str | None:
+    metadata = asset.get("metadata") or {}
+    key = metadata.get("storage_key")
+    if not key:
+        return None
+    parts = str(key).split("/")
+    filename = parts[-1] if parts else ""
+    valid = (
+        len(parts) == 4
+        and parts[0] == "projects"
+        and parts[1] not in {"", ".", ".."}
+        and parts[2] in {"images", "videos"}
+        and filename.startswith(str(asset.get("id", "")) + ".")
+        and filename.rsplit(".", 1)[-1] in {"png", "jpg", "webp", "mp4"}
+        and asset.get("source_url") == f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}"
+    )
+    if not valid:
+        raise HTTPException(status_code=409, detail="Stored file key failed safety validation.")
+    return str(key)
+
+
 @app.get("/api/assets/{asset_id}/download", tags=["assets"])
 async def download_asset(asset_id: str, user: dict = Depends(require_user)):
     asset = get_asset(asset_id, user["sub"])
     if asset is None:
         raise HTTPException(status_code=404, detail="Asset not found.")
-    key = (asset.get("metadata") or {}).get("storage_key")
+    key = validated_private_storage_key(asset)
     if key:
         try:
             url = await asyncio.to_thread(create_download_url, key)
