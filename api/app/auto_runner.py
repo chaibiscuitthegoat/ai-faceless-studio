@@ -15,6 +15,8 @@ from .media_storage import upload_bytes, create_download_url, download_bytes
 from .runway_video import create_video_task, get_video_task
 from .video_archive import download_runway_output
 from .video_render import render_video
+from .audio_provider import audio_provider_status, synthesize_speech, create_srt
+from .chat_studio import provider_status as chat_provider_status, reply as chat_reply
 from .storage import create_asset, get_auto_job, update_auto_job, create_project, save_production_board
 
 
@@ -110,9 +112,49 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
                 10 + int(index / len(scenes) * 60),
                 f"Scene {index} of {len(scenes)} generated and archived.",
                 {"completed_scenes": index, "asset_ids": [a["id"] for a, _ in archived]})
-        _progress(job_id, owner_id, "running", "rendering", 78, "Assembling the final MP4.")
+        _progress(job_id, owner_id, "running", "rendering", 78, "Preparing narration and subtitles.")
         clips = [await asyncio.to_thread(download_bytes, key) for _, key in archived]
-        final_bytes = await asyncio.to_thread(render_video, clips, ratio, None)
+        scene_notes = [
+            {"scene_number": i, "title": str(scene.get("step") or f"Scene {i}"),
+             "narration": str(scene.get("action") or scene.get("step") or "").strip()[:1200]}
+            for i, scene in enumerate(scenes, 1)
+        ]
+        narration_text = ""
+        if chat_provider_status()["configured"]:
+            script_request = (
+                "Write an original, natural voiceover script for this video. "
+                "Return only the spoken narration, with no headings or production notes. "
+                "Keep it concise and aligned to these scenes. Creator brief: " + prompt +
+                "\\nScenes: " + "\\n".join(
+                    f"{item['scene_number']}. {item['title']}: {item['narration']}" for item in scene_notes
+                )
+            )
+            narration_text, _ = await chat_reply([{"role": "user", "content": script_request}])
+        else:
+            narration_text = " ".join(item["narration"] for item in scene_notes if item["narration"])
+        subtitle_segments = [{"narration": part.strip()} for part in narration_text.split("\\n") if part.strip()]
+        if not subtitle_segments and narration_text.strip():
+            subtitle_segments = [{"narration": narration_text.strip()}]
+        subtitles_srt = create_srt(subtitle_segments) if subtitle_segments else ""
+        audio_bytes = None
+        audio_info = None
+        if narration_text.strip() and audio_provider_status()["configured"]:
+            audio_bytes, audio_format = await synthesize_speech(narration_text[:5000], voice="alloy", response_format="mp3")
+            audio_info = {"format": audio_format, "size_bytes": len(audio_bytes)}
+        final_bytes = await asyncio.to_thread(render_video, clips, ratio, audio_bytes, subtitles_srt or None)
+        subtitle_asset = None
+        if subtitles_srt:
+            subtitle_id = str(uuid4())
+            subtitle_key = f"projects/{project_id}/renders/{subtitle_id}.srt"
+            await asyncio.to_thread(upload_bytes, subtitle_key, subtitles_srt.encode("utf-8"), "application/x-subrip")
+            subtitle_asset = create_asset({
+                "id": subtitle_id, "project_id": project_id, "name": f"{title} — Subtitles",
+                "asset_type": "document", "source_url": f"s3://{os.getenv('S3_BUCKET').strip()}/{subtitle_key}",
+                "provider": "auto-studio-subtitles", "prompt": prompt, "created_at": _now(),
+                "metadata": {"storage_key": subtitle_key, "content_type": "application/x-subrip",
+                             "size_bytes": len(subtitles_srt.encode("utf-8")), "durable": True, "auto_job_id": job_id},
+                "owner_id": owner_id
+            })
         final_id = str(uuid4())
         final_key = f"projects/{project_id}/renders/{final_id}.mp4"
         await asyncio.to_thread(upload_bytes, final_key, final_bytes, "video/mp4")
@@ -128,6 +170,7 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
         _progress(job_id, owner_id, "completed", "complete", 100, "Your final MP4 is rendered and saved in My Assets.", {
             "project_id": project_id, "project_title": title,
             "asset_ids": [a["id"] for a, _ in archived], "final_asset": final_asset,
+            "subtitle_asset": subtitle_asset, "audio_generated": bool(audio_info), "audio_info": audio_info,
             "download_url": download_url, "size_bytes": len(final_bytes)
         })
     except Exception as exc:
