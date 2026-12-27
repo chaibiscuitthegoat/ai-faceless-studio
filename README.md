@@ -304,3 +304,28 @@ Endpoints: `GET /api/youtube/status`, `GET /api/youtube/connect`,
 `DELETE /api/youtube/connection`. All user data endpoints are owner-scoped.
 The current integration is read-only; scheduled background monitoring and automatic
 alerts are not yet implemented.
+
+
+## Auto Studio asynchronous production runner
+
+The authenticated `POST /api/auto/jobs` endpoint starts an asynchronous production
+job. The job creates an owned project and production board, generates up to four
+video scenes through Runway, archives each completed MP4 in private project storage,
+and assembles a final MP4 using the existing FFmpeg renderer. The UI polls
+`GET /api/auto/jobs/{job_id}` and displays persisted stage/progress, completed
+scene count, failures, and the final download link. `GET /api/auto/jobs` lists
+the signed-in user's recent jobs.
+
+**Provider usage is disabled by default.** The account owner must explicitly set
+`AUTO_STUDIO_GENERATION_ENABLED=true` after reviewing provider billing/credits.
+The runner also requires `RUNWAYML_API_SECRET`, `RUNWAY_OUTPUT_HOSTS`, and
+configured private S3-compatible storage. Do not put secrets in the browser or
+commit them. Starting a job can consume provider credits. The job database persists
+status, but execution currently uses the API process background-task facility; for
+production-grade crash recovery, multi-worker scaling, retries/cancellation, and
+long-running workloads, deploy a dedicated durable queue/worker service.
+
+Current scope: video-only scene generation, sequential provider polling, private
+archival, and hard-cut MP4 assembly. It does not yet generate narration, music,
+captions, or transitions, and does not publish to YouTube. Image-set output is
+not supported by this runner.
