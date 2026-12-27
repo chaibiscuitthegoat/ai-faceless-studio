@@ -671,6 +671,67 @@ async def archive_video_task(task_id: str, payload: VideoArchiveRequest, user: d
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+class AutoCreateRequest(BaseModel):
+    prompt: str = Field(min_length=10, max_length=4000)
+    style: str = Field(default="cinematic", pattern="^(cinematic|documentary|anime|illustration|photorealistic|3d|minimal|editorial)$")
+    output_format: str = Field(default="youtube-video", pattern="^(youtube-video|youtube-short|social-reel|story-video|image-set)$")
+
+
+@app.post("/api/auto/create", tags=["auto-studio"])
+async def auto_create(payload: AutoCreateRequest, user: dict = Depends(require_user)):
+    """Turn one prompt into an owned project and a production-ready board.
+
+    This creates the production blueprint only; it never mislabels a plan as rendered media.
+    """
+    brief = (
+        f"Create a {payload.output_format} in a {payload.style} visual style. "
+        f"Creator brief: {payload.prompt.strip()}"
+    )
+    try:
+        plan, provider = await create_plan(brief)
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail="The AI planner could not create this production plan.") from exc
+
+    now = datetime.now(timezone.utc).isoformat()
+    project_id = str(uuid4())
+    title = str(plan.get("project_title") or "Untitled production")[:120].strip() or "Untitled production"
+    project = create_project(project_id, title, brief, now, user["sub"])
+    workflow = plan.get("workflow") if isinstance(plan.get("workflow"), list) else []
+    items = []
+    for index, step in enumerate(workflow[:40], start=1):
+        if not isinstance(step, dict):
+            continue
+        step_title = str(step.get("step") or f"Scene {index}")[:120]
+        action = str(step.get("action") or "")[:2000]
+        studio = str(step.get("studio") or "AI Director")[:80]
+        items.append({
+            "id": str(uuid4()),
+            "scene_number": index,
+            "title": step_title,
+            "description": f"{studio}: {action}".strip(),
+            "duration_seconds": 10,
+            "transition": "cut",
+            "status": "planned",
+            "asset_ids": [],
+            "narration": "",
+        })
+    board = save_production_board(
+        project_id, user["sub"], f"{title} — Auto Production",
+        "planning", items,
+        f"Style: {payload.style}\nOutput: {payload.output_format}\n\n{plan.get('summary', '')}",
+        now,
+    )
+    return {
+        "project": project,
+        "board": board,
+        "creative_plan": plan,
+        "planner": provider,
+        "status": "blueprint_ready",
+        "media_generated": False,
+        "message": "Your production blueprint is ready. Media generation and final rendering are separate steps and have not run yet.",
+    }
+
+
 class ProductionTimelineItem(BaseModel):
     id: str = Field(min_length=1, max_length=80)
     scene_number: int = Field(ge=1, le=100)
