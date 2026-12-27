@@ -24,7 +24,7 @@ from .audio_provider import AudioProviderNotConfigured, audio_provider_status, c
 from .animation_studio import create_animation_plan
 from .runway_video import VideoProviderNotConfigured, create_video_task, get_video_task, video_provider_status
 from .image_studio import ImageProviderNotConfigured, generate_image
-from .media_storage import MediaStorageNotConfigured, create_download_url, delete_object, storage_status, upload_bytes
+from .media_storage import MediaStorageNotConfigured, create_download_url, delete_object, download_bytes, storage_status, upload_bytes
 from .storage import create_chat_conversation, list_chat_conversations, get_chat_conversation, list_chat_messages, add_chat_message, update_chat_title, delete_chat_conversation, asset_library_stats, create_asset, create_asset_folder, create_project, delete_asset, delete_asset_folder, delete_project, get_asset, get_project, initialize, list_asset_folders, list_assets, list_projects, save_project_reference, update_asset, update_asset_folder, update_assets_bulk, update_project, get_production_board, save_production_board
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
@@ -627,6 +627,79 @@ async def video_task_status(task_id: str, user: dict = Depends(require_user)):
         raise HTTPException(status_code=502, detail=f"Could not retrieve the Runway task (HTTP {exc.response.status_code}).") from exc
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail="Could not reach the Runway task service.") from exc
+
+
+class VideoRenderRequest(BaseModel):
+    asset_ids: list[str] = Field(min_length=1, max_length=20)
+    audio_asset_id: str | None = Field(default=None, max_length=80)
+    ratio: str = Field(default="1280:720", pattern="^(1280:720|720:1280)$")
+
+
+@app.post("/api/projects/{project_id}/render", tags=["video-studio"])
+async def render_project_video(project_id: str, payload: VideoRenderRequest, user: dict = Depends(require_user)):
+    owner_id = user["sub"]
+    if get_project(project_id, owner_id) is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    if not storage_status()["configured"]:
+        raise HTTPException(status_code=503, detail="Private media storage must be configured before rendering.")
+    if len(set(payload.asset_ids)) != len(payload.asset_ids):
+        raise HTTPException(status_code=422, detail="Duplicate video assets are not allowed.")
+
+    selected = []
+    for asset_id in payload.asset_ids:
+        asset = get_asset(asset_id, owner_id)
+        if asset is None or asset.get("project_id") != project_id or asset.get("asset_type") != "video":
+            raise HTTPException(status_code=404, detail="One or more project video assets were not found.")
+        key = (asset.get("metadata") or {}).get("storage_key")
+        expected_prefix = f"projects/{project_id}/videos/"
+        expected_source = f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}" if key else ""
+        if not isinstance(key, str) or not key.startswith(expected_prefix) or "/" in key[len(expected_prefix):] or not key.endswith(".mp4") or asset.get("source_url") != expected_source or not expected_source.startswith("s3://"):
+            raise HTTPException(status_code=409, detail="Every video input must be archived in this project's private storage.")
+        selected.append((asset, key))
+
+    audio_key = None
+    if payload.audio_asset_id:
+        audio_asset = get_asset(payload.audio_asset_id, owner_id)
+        if audio_asset is None or audio_asset.get("project_id") != project_id or audio_asset.get("asset_type") != "audio":
+            raise HTTPException(status_code=404, detail="Project narration asset was not found.")
+        audio_key = (audio_asset.get("metadata") or {}).get("storage_key")
+        expected_prefix = f"projects/{project_id}/audio/"
+        expected_source = f"s3://{os.getenv('S3_BUCKET', '').strip()}/{audio_key}" if audio_key else ""
+        if not isinstance(audio_key, str) or not audio_key.startswith(expected_prefix) or "/" in audio_key[len(expected_prefix):] or not expected_source.startswith("s3://") or audio_asset.get("source_url") != expected_source:
+            raise HTTPException(status_code=409, detail="Narration must be archived in this project's private storage.")
+
+    try:
+        clips = [await asyncio.to_thread(download_bytes, key) for _, key in selected]
+        narration = await asyncio.to_thread(download_bytes, audio_key, 200 * 1024 * 1024) if audio_key else None
+        from .video_render import VideoRenderError, render_video
+        rendered = await asyncio.to_thread(render_video, clips, payload.ratio, narration)
+        asset_id = str(uuid4())
+        key = f"projects/{project_id}/renders/{asset_id}.mp4"
+        await asyncio.to_thread(upload_bytes, key, rendered, "video/mp4")
+        now = datetime.now(timezone.utc).isoformat()
+        asset = create_asset({
+            "id": asset_id, "project_id": project_id,
+            "name": f"Final render · {now[:10]}",
+            "asset_type": "video",
+            "source_url": f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}",
+            "provider": "studio-renderer", "prompt": "",
+            "created_at": now,
+            "metadata": {"storage_key": key, "content_type": "video/mp4", "size_bytes": len(rendered), "durable": True, "rendered": True, "source_asset_ids": payload.asset_ids, "audio_asset_id": payload.audio_asset_id, "ratio": payload.ratio},
+            "owner_id": owner_id,
+        })
+        download_url = await asyncio.to_thread(create_download_url, key)
+        return {"status": "completed", "asset": asset, "download_url": download_url, "size_bytes": len(rendered), "format": "mp4"}
+    except MediaStorageNotConfigured as exc:
+        raise HTTPException(status_code=503, detail="Private media storage is not configured correctly.") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        from .video_render import VideoRenderError
+        if isinstance(exc, VideoRenderError):
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        if isinstance(exc, httpx.HTTPError):
+            raise HTTPException(status_code=502, detail="Could not retrieve source media for rendering.") from exc
+        raise
 
 
 class VideoArchiveRequest(BaseModel):
