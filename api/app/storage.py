@@ -290,6 +290,9 @@ def create_asset_folder(folder_id: str, owner_id: str, name: str, created_at: st
     if not clean_name or len(clean_name) > 60:
         raise ValueError("Folder name must contain 1 to 60 characters")
     with connect() as db:
+        existing = db.execute("SELECT id FROM asset_folders WHERE owner_id = ? AND lower(name) = lower(?)", (owner_id, clean_name)).fetchone()
+        if existing:
+            raise ValueError("A folder with that name already exists.")
         db.execute(
             "INSERT INTO asset_folders (id, owner_id, name, created_at) VALUES (?, ?, ?, ?)",
             (folder_id, owner_id, clean_name, created_at),
@@ -316,6 +319,9 @@ def update_asset_folder(folder_id: str, owner_id: str, name: str) -> dict[str, A
     if not clean_name or len(clean_name) > 60:
         raise ValueError("Folder name must contain 1 to 60 characters")
     with connect() as db:
+        existing = db.execute("SELECT id FROM asset_folders WHERE owner_id = ? AND lower(name) = lower(?) AND id != ?", (owner_id, clean_name, folder_id)).fetchone()
+        if existing:
+            raise ValueError("A folder with that name already exists.")
         cursor = db.execute(
             "UPDATE asset_folders SET name = ? WHERE id = ? AND owner_id = ?",
             (clean_name, folder_id, owner_id),
@@ -347,7 +353,7 @@ def asset_library_stats(owner_id: str) -> dict[str, Any]:
     import json
     with connect() as db:
         rows = db.execute(
-            "SELECT asset_type, metadata FROM assets WHERE owner_id = ?",
+            "SELECT asset_type, source_url, metadata FROM assets WHERE owner_id = ?",
             (owner_id,),
         ).fetchall()
     by_type: dict[str, int] = {}
@@ -357,7 +363,7 @@ def asset_library_stats(owner_id: str) -> dict[str, Any]:
         by_type[row["asset_type"]] = by_type.get(row["asset_type"], 0) + 1
         metadata = json.loads(row["metadata"] or "{}")
         total_bytes += int(metadata.get("size_bytes") or 0)
-        fingerprint = metadata.get("storage_key") or metadata.get("content_hash") or None
+        fingerprint = metadata.get("storage_key") or metadata.get("content_hash") or row["source_url"] or None
         if fingerprint:
             duplicate_groups[fingerprint] = duplicate_groups.get(fingerprint, 0) + 1
     return {
