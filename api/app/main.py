@@ -22,8 +22,8 @@ from .audio_studio import create_audio_plan
 from .animation_studio import create_animation_plan
 from .runway_video import VideoProviderNotConfigured, create_video_task, get_video_task, video_provider_status
 from .image_studio import ImageProviderNotConfigured, generate_image
-from .media_storage import MediaStorageNotConfigured, create_download_url, storage_status, upload_bytes
-from .storage import create_asset, create_project, delete_project, get_asset, get_project, initialize, list_assets, list_projects, save_project_reference, update_asset, update_project
+from .media_storage import MediaStorageNotConfigured, create_download_url, delete_object, storage_status, upload_bytes
+from .storage import create_asset, create_project, delete_asset, delete_project, get_asset, get_project, initialize, list_assets, list_projects, save_project_reference, update_asset, update_project
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -99,6 +99,43 @@ async def patch_asset(asset_id: str, payload: AssetUpdate, user: dict = Depends(
     if asset is None:
         raise HTTPException(status_code=404, detail='Asset not found.')
     return {'asset': asset}
+
+
+@app.delete("/api/assets/{asset_id}", tags=["assets"])
+async def remove_asset(asset_id: str, user: dict = Depends(require_user)):
+    asset = get_asset(asset_id, user["sub"])
+    if asset is None:
+        raise HTTPException(status_code=404, detail="Asset not found.")
+
+    metadata = asset.get("metadata") or {}
+    key = metadata.get("storage_key")
+    if key:
+        parts = key.split("/")
+        filename = parts[-1] if parts else ""
+        # Only delete objects created under this asset's own generated UUID.
+        # This prevents client-supplied metadata from targeting another key.
+        valid_key = (
+            len(parts) == 4
+            and parts[0] == "projects"
+            and parts[1]
+            and parts[2] in {"images", "videos"}
+            and filename.startswith(asset_id + ".")
+            and filename.rsplit(".", 1)[-1] in {"png", "jpg", "webp", "mp4"}
+            and asset.get("source_url") == f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}"
+        )
+        if not valid_key:
+            raise HTTPException(status_code=409, detail="Stored file key failed safety validation; asset was not deleted.")
+        try:
+            await asyncio.to_thread(delete_object, key)
+        except MediaStorageNotConfigured as exc:
+            raise HTTPException(status_code=503, detail="Private media storage is not configured; asset was not deleted.") from exc
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail="Could not remove the stored file; asset record was preserved.") from exc
+
+    deleted = delete_asset(asset_id, user["sub"])
+    if deleted is None:
+        raise HTTPException(status_code=404, detail="Asset not found.")
+    return {"deleted": True, "asset_id": asset_id, "stored_file_deleted": bool(key)}
 
 
 @app.get("/api/storage/status", tags=["assets"])
