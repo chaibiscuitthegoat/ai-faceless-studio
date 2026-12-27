@@ -40,6 +40,7 @@ def test_delete_asset_removes_private_object_before_database_record(tmp_path, mo
     monkeypatch.setattr(storage, "DB_PATH", tmp_path / "delete-stored-asset.db")
     monkeypatch.setenv("S3_BUCKET", "studio-private")
     app.dependency_overrides[require_user] = lambda: {"sub": "alice"}
+    monkeypatch.setattr(main_module, "uuid4", lambda: "asset-uuid-123")
     with TestClient(app) as client:
         asset_id = "asset-uuid-123"
         key = f"projects/unassigned/images/{asset_id}.png"
@@ -76,6 +77,7 @@ def test_delete_asset_preserves_record_when_storage_delete_fails(tmp_path, monke
     monkeypatch.setattr(storage, "DB_PATH", tmp_path / "delete-storage-failure.db")
     monkeypatch.setenv("S3_BUCKET", "studio-private")
     app.dependency_overrides[require_user] = lambda: {"sub": "alice"}
+    monkeypatch.setattr(main_module, "uuid4", lambda: "asset-uuid-456")
     with TestClient(app) as client:
         asset_id = "asset-uuid-456"
         key = f"projects/unassigned/videos/{asset_id}.mp4"
