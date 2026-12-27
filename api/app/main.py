@@ -86,6 +86,36 @@ async def image_generate(payload: ImageRequest):
         raise HTTPException(status_code=502, detail="The image provider returned an unsupported response.") from exc
 
 
+class StoryboardRequest(BaseModel):
+    brief: str = Field(min_length=5, max_length=4000)
+    scene_count: int = Field(default=6, ge=3, le=12)
+
+
+@app.post("/api/storyboard/generate", tags=["storyboard-studio"])
+async def storyboard_generate(payload: StoryboardRequest):
+    try:
+        plan, provider = await create_plan(payload.brief.strip())
+        workflow = plan.get("workflow") or []
+        directions = plan.get("creative_directions") or []
+        scenes = []
+        for index in range(payload.scene_count):
+            source = workflow[index % len(workflow)] if workflow else {}
+            direction = directions[index % len(directions)] if directions else "Cinematic visual storytelling"
+            scenes.append({
+                "scene_number": index + 1,
+                "title": source.get("step", f"Scene {index + 1}"),
+                "visual": f"{direction}. Show this story beat: {source.get('action', payload.brief.strip())}",
+                "narration": source.get("action", payload.brief.strip()),
+                "shot": ["Wide establishing shot", "Medium narrative shot", "Close-up detail", "Over-the-shoulder shot"][index % 4],
+                "studio": source.get("studio", "Storyboard Studio"),
+            })
+        return {"title": plan.get("project_title", "Untitled storyboard"), "summary": plan.get("summary", ""), "scenes": scenes, "provider": provider}
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="The configured AI provider could not create the storyboard.") from exc
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=502, detail="The AI provider returned an invalid storyboard plan.") from exc
+
+
 class PlanRequest(BaseModel):
     brief: str = Field(min_length=3, max_length=4000)
 
