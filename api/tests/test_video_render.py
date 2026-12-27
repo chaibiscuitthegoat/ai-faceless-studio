@@ -111,3 +111,27 @@ def test_renderer_rejects_too_many_sound_effects(monkeypatch):
         assert "at most 12" in str(exc)
     else:
         raise AssertionError("Expected sound-effect count limit.")
+
+
+def test_renderer_mixes_generated_music_with_timed_effects_and_bounds_duration(monkeypatch):
+    calls = []
+    fake_ffmpeg = SimpleNamespace(get_ffmpeg_exe=lambda: "ffmpeg-test")
+    monkeypatch.setitem(sys.modules, "imageio_ffmpeg", fake_ffmpeg)
+
+    def fake_run(command, check, capture_output, timeout):
+        calls.append(command)
+        with open(command[-1], "wb") as output:
+            output.write(b"rendered")
+
+    monkeypatch.setattr(video_render.subprocess, "run", fake_run)
+    result = video_render.render_video(
+        [b"clip-bytes"], "1280:720", b"voice", None, b"original-score",
+        sound_effects=[{"audio": b"effect", "start_seconds": 8, "gain": 0.28}],
+    )
+    assert result == b"rendered"
+    command = " ".join(calls[-1])
+    assert "-stream_loop" in command
+    assert "volume=0.18" in command
+    assert "adelay=8000|8000" in command
+    assert "amix=inputs=3" in command
+    assert "-shortest" in calls[-1]
