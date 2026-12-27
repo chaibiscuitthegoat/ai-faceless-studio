@@ -96,7 +96,7 @@ The first Asset Library milestone stores searchable asset records linked to proj
 
 Each record keeps its name, source URL, provider, prompt, project link, timestamp, and optional metadata. The web workspace includes **My Assets** and save actions for generated images and completed Runway clips.
 
-**Storage limitation:** this milestone stores metadata and source URLs, not media bytes. It does not yet copy files into durable object storage. Runway output links can expire, so a saved Runway link is a reference rather than a permanent backup. Cloud object storage (for example, an S3-compatible bucket) is a required follow-up before treating the library as production-safe.
+**Storage behavior:** asset records keep metadata and source URLs. Generated image bytes and explicitly archived completed Runway videos can also be copied into durable private object storage when it is configured. Saving a Runway output URL alone remains a temporary reference, not a permanent backup.
 
 
 ## Durable media storage (S3-compatible)
