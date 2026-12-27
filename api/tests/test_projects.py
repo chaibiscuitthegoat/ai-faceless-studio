@@ -43,3 +43,16 @@ def test_ai_director_returns_starter_plan_without_provider(tmp_path, monkeypatch
     assert payload["provider"] == "starter-planner"
     assert payload["plan"]["project_title"].startswith("Create a Roblox")
     assert any("Game Development Studio" == step["studio"] for step in payload["plan"]["workflow"])
+
+
+def test_image_generation_reports_missing_provider_configuration(monkeypatch):
+    monkeypatch.delenv("IMAGE_API_BASE_URL", raising=False)
+    monkeypatch.delenv("IMAGE_API_KEY", raising=False)
+    monkeypatch.delenv("IMAGE_MODEL", raising=False)
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/image/generate",
+            json={"prompt": "A bright paper-cut illustration of a treehouse"},
+        )
+    assert response.status_code == 503
+    assert "not configured" in response.json()["detail"].lower()
