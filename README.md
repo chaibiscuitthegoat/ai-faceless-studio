@@ -254,3 +254,14 @@ Chat history is private to the authenticated owner. The workspace provides a res
 - Scene-frame generation uses the configured image provider and may consume provider credits. Enable paid generation only with account-owner approval.
 - Visual consistency is prompt/reference-guided; it does not guarantee pixel-identical characters or locations. Stronger reference-image conditioning depends on the selected image provider's support.
 
+
+## Phase 8 — Final MP4 rendering and export
+
+The authenticated `POST /api/projects/{project_id}/render` route assembles already-archived project video clips into a real MP4 using the bundled FFmpeg runtime (`imageio-ffmpeg`). It can optionally replace the clip audio with one archived narration track, normalizes clips to landscape 16:9 or portrait 9:16, and stores the result as a durable owner-scoped My Assets video with a short-lived download URL.
+
+- Inputs must be video assets archived under the selected project's private `projects/{project_id}/videos/` prefix. Optional narration must be a private audio asset under that project's audio prefix.
+- The endpoint rejects foreign-owner assets, assets from other projects, and external/temporary provider URLs.
+- Limits: 1–20 clips, 1 GB combined video input, 200 MB narration input, and a 15-minute FFmpeg timeout per render stage.
+- Requires configured S3-compatible private storage and the `imageio-ffmpeg` package. The renderer runs on the API server; production deployments should provide adequate CPU, memory, temporary disk, and request timeout capacity.
+- The current renderer concatenates clips with hard cuts and normalizes dimensions/frame rate. It does not yet implement timeline-position editing, animated transitions, caption burn-in, multi-track mixing, background music ducking, or a durable asynchronous render queue.
+- Auto Studio still needs to automate scene generation and connect generated clips/narration to this render endpoint before it can promise prompt-to-finished-output in one click.
