@@ -4,6 +4,7 @@ Generation is explicitly gated by AUTO_STUDIO_GENERATION_ENABLED=true so an
 account owner must enable provider usage on the server before any paid job can run.
 """
 import asyncio
+import json
 import os
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -22,6 +23,53 @@ from .storage import create_asset, get_auto_job, update_auto_job, create_project
 
 def _now():
     return datetime.now(timezone.utc).isoformat()
+
+
+
+async def _build_sound_design_cues(prompt: str, scenes: list[dict]) -> dict:
+    """Create per-scene sound-design direction without claiming to generate audio."""
+    rows = [{"scene_number": i, "title": str(s.get("step") or f"Scene {i}")[:120],
+             "visual": str(s.get("action") or s.get("step") or "")[:700]}
+            for i, s in enumerate(scenes, 1)]
+    def fallback(row):
+        return {"kind": "ambience", "description": "Choose subtle environmental ambience matching this scene.", "timing": "throughout scene", "mix_note": "Keep below narration."}
+    if not chat_provider_status().get("configured"):
+        return {"status": "needs_ai_provider", "scenes": [{**row, "cues": [fallback(row)]} for row in rows]}
+    request = (
+        "Create an original sound-design cue sheet. Return only valid JSON. "
+        "Use a top-level scenes array; each scene has scene_number and 1-3 cues. "
+        "Each cue has kind (foley, ambience, transition, or impact), description, timing, and mix_note. "
+        "Describe sound ideas, do not provide audio files. Avoid copyrighted songs and sound-alike requests. "
+        "Creator brief: " + prompt + "\nScenes: " + json.dumps(rows, ensure_ascii=False)
+    )
+    answer, _ = await chat_reply([{"role": "user", "content": request}])
+    raw = answer.strip()
+    if raw.startswith("```"):
+        raw = raw.split("\n", 1)[-1]
+        if raw.endswith("```"):
+            raw = raw[:-3].strip()
+    try:
+        parsed = json.loads(raw)
+        proposed = parsed.get("scenes", []) if isinstance(parsed, dict) else []
+    except (json.JSONDecodeError, TypeError):
+        proposed = []
+    by_number = {row["scene_number"]: row for row in rows}
+    result = []
+    for item in proposed:
+        if not isinstance(item, dict) or item.get("scene_number") not in by_number:
+            continue
+        cues = []
+        for cue in (item.get("cues") or [])[:3]:
+            if isinstance(cue, dict):
+                cues.append({"kind": str(cue.get("kind") or "foley")[:24],
+                    "description": str(cue.get("description") or "")[:240],
+                    "timing": str(cue.get("timing") or "during scene")[:120],
+                    "mix_note": str(cue.get("mix_note") or "Keep balanced beneath narration.")[:160]})
+        result.append({**by_number[item["scene_number"]], "cues": cues or [fallback(by_number[item["scene_number"]])]})
+    present = {row["scene_number"] for row in result}
+    result.extend({**row, "cues": [fallback(row)]} for row in rows if row["scene_number"] not in present)
+    result.sort(key=lambda row: row["scene_number"])
+    return {"status": "cue_sheet_ready", "scenes": result}
 
 
 def _progress(job_id, owner_id, status, stage, percent, message, extra=None):
@@ -112,7 +160,22 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
                 10 + int(index / len(scenes) * 60),
                 f"Scene {index} of {len(scenes)} generated and archived.",
                 {"completed_scenes": index, "asset_ids": [a["id"] for a, _ in archived]})
-        _progress(job_id, owner_id, "running", "rendering", 78, "Preparing narration and subtitles.")
+        _progress(job_id, owner_id, "running", "sound_design", 74, "Planning scene-by-scene sound effects.")
+        sound_design = await _build_sound_design_cues(prompt, scenes)
+        sound_design_id = str(uuid4())
+        sound_design_key = f"projects/{project_id}/renders/{sound_design_id}.sound-design.json"
+        sound_design_bytes = json.dumps(sound_design, ensure_ascii=False, indent=2).encode("utf-8")
+        await asyncio.to_thread(upload_bytes, sound_design_key, sound_design_bytes, "application/json")
+        sound_design_asset = create_asset({
+            "id": sound_design_id, "project_id": project_id, "name": f"{title} — Sound Design Cues",
+            "asset_type": "document", "source_url": f"s3://{os.getenv('S3_BUCKET').strip()}/{sound_design_key}",
+            "provider": "auto-studio-sound-design", "prompt": prompt, "created_at": _now(),
+            "metadata": {"storage_key": sound_design_key, "content_type": "application/json",
+                         "size_bytes": len(sound_design_bytes), "durable": True, "auto_job_id": job_id,
+                         "cue_count": sum(len(row.get("cues", [])) for row in sound_design.get("scenes", []))},
+            "owner_id": owner_id
+        })
+        _progress(job_id, owner_id, "running", "rendering", 78, "Preparing narration and subtitles.", {"sound_design_asset": sound_design_asset})
         clips = [await asyncio.to_thread(download_bytes, key) for _, key in archived]
         scene_notes = [
             {"scene_number": i, "title": str(scene.get("step") or f"Scene {i}"),
@@ -170,7 +233,7 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
         _progress(job_id, owner_id, "completed", "complete", 100, "Your final MP4 is rendered and saved in My Assets.", {
             "project_id": project_id, "project_title": title,
             "asset_ids": [a["id"] for a, _ in archived], "final_asset": final_asset,
-            "subtitle_asset": subtitle_asset, "audio_generated": bool(audio_info), "audio_info": audio_info,
+            "subtitle_asset": subtitle_asset, "sound_design_asset": sound_design_asset, "sound_design_status": sound_design.get("status"), "audio_generated": bool(audio_info), "audio_info": audio_info,
             "download_url": download_url, "size_bytes": len(final_bytes)
         })
     except Exception as exc:
