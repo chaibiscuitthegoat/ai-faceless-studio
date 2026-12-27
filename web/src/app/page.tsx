@@ -100,6 +100,22 @@ export default function Home() {
     finally { setProfileBusy(false); }
   }
 
+  async function saveReferenceToProject() {
+    if (!selectedProjectId || !studioProfile) { setNotice("Choose a project and build a profile first."); return; }
+    const kind = active === "Character Studio" ? "character" : "world";
+    setSavingReference(true); setNotice("");
+    try {
+      const response = await fetch(API + `/api/projects/${selectedProjectId}/references`, {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reference_kind: kind, profile: studioProfile })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not save this reference.");
+      setNotice(`${kind === "character" ? "Character" : "World"} reference saved to project.`);
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not save the reference."); }
+    finally { setSavingReference(false); }
+  }
+
   async function planWithDirector() {
     if (idea.trim().length < 3) { setNotice("Describe your idea first, then ask the AI Director to plan it."); return; }
     setPlanning(true); setNotice(""); setPlan(null);
