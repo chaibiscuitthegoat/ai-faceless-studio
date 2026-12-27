@@ -634,6 +634,7 @@ async def video_task_status(task_id: str, user: dict = Depends(require_user)):
 class VideoRenderRequest(BaseModel):
     asset_ids: list[str] = Field(min_length=1, max_length=20)
     audio_asset_id: str | None = Field(default=None, max_length=80)
+    music_asset_id: str | None = Field(default=None, max_length=80)
     ratio: str = Field(default="1280:720", pattern="^(1280:720|720:1280)$")
 
 
@@ -670,11 +671,23 @@ async def render_project_video(project_id: str, payload: VideoRenderRequest, use
         if not isinstance(audio_key, str) or not audio_key.startswith(expected_prefix) or "/" in audio_key[len(expected_prefix):] or not expected_source.startswith("s3://") or audio_asset.get("source_url") != expected_source:
             raise HTTPException(status_code=409, detail="Narration must be archived in this project's private storage.")
 
+    music_key = None
+    if payload.music_asset_id:
+        music_asset = get_asset(payload.music_asset_id, owner_id)
+        if music_asset is None or music_asset.get("project_id") != project_id or music_asset.get("asset_type") != "audio":
+            raise HTTPException(status_code=404, detail="Project background-music asset was not found.")
+        music_key = (music_asset.get("metadata") or {}).get("storage_key")
+        expected_prefix = f"projects/{project_id}/audio/"
+        expected_source = f"s3://{os.getenv('S3_BUCKET', '').strip()}/{music_key}" if music_key else ""
+        if not isinstance(music_key, str) or not music_key.startswith(expected_prefix) or "/" in music_key[len(expected_prefix):] or not expected_source.startswith("s3://") or music_asset.get("source_url") != expected_source:
+            raise HTTPException(status_code=409, detail="Background music must be archived in this project's private storage.")
+
     try:
         clips = [await asyncio.to_thread(download_bytes, key) for _, key in selected]
         narration = await asyncio.to_thread(download_bytes, audio_key, 200 * 1024 * 1024) if audio_key else None
+        music = await asyncio.to_thread(download_bytes, music_key, 200 * 1024 * 1024) if music_key else None
         from .video_render import VideoRenderError, render_video
-        rendered = await asyncio.to_thread(render_video, clips, payload.ratio, narration)
+        rendered = await asyncio.to_thread(render_video, clips, payload.ratio, narration, None, music)
         asset_id = str(uuid4())
         key = f"projects/{project_id}/renders/{asset_id}.mp4"
         await asyncio.to_thread(upload_bytes, key, rendered, "video/mp4")
@@ -686,7 +699,7 @@ async def render_project_video(project_id: str, payload: VideoRenderRequest, use
             "source_url": f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}",
             "provider": "studio-renderer", "prompt": "",
             "created_at": now,
-            "metadata": {"storage_key": key, "content_type": "video/mp4", "size_bytes": len(rendered), "durable": True, "rendered": True, "source_asset_ids": payload.asset_ids, "audio_asset_id": payload.audio_asset_id, "ratio": payload.ratio},
+            "metadata": {"storage_key": key, "content_type": "video/mp4", "size_bytes": len(rendered), "durable": True, "rendered": True, "source_asset_ids": payload.asset_ids, "audio_asset_id": payload.audio_asset_id, "music_asset_id": payload.music_asset_id, "ratio": payload.ratio},
             "owner_id": owner_id,
         })
         download_url = await asyncio.to_thread(create_download_url, key)
