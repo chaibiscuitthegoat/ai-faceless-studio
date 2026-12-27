@@ -32,7 +32,7 @@ def test_asset_folders_tags_favorites_bulk_and_safe_delete(tmp_path, monkeypatch
 
         second = client.post("/api/assets", json={
             "name": "Second frame", "asset_type": "image",
-            "source_url": "https://example.com/second.png",
+            "source_url": "https://example.com/hero.png",
         }).json()["asset"]
         bulk = client.patch("/api/assets/bulk-update", json={
             "asset_ids": [asset["id"], second["id"]], "folder_id": folder["id"],
@@ -49,6 +49,7 @@ def test_asset_folders_tags_favorites_bulk_and_safe_delete(tmp_path, monkeypatch
         assert stats["total_assets"] == 2
         assert stats["estimated_bytes"] == 1024
         assert stats["by_type"]["image"] == 2
+        assert stats["duplicate_groups"] == 1
 
         deleted = client.delete(f"/api/asset-folders/{folder['id']}")
         assert deleted.status_code == 200
