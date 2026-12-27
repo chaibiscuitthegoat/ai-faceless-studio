@@ -1,4 +1,7 @@
 import os
+import asyncio
+import base64
+import binascii
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -7,6 +10,7 @@ from uuid import uuid4
 from dotenv import load_dotenv
 import httpx
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, HttpUrl
 
@@ -17,7 +21,8 @@ from .audio_studio import create_audio_plan
 from .animation_studio import create_animation_plan
 from .runway_video import VideoProviderNotConfigured, create_video_task, get_video_task, video_provider_status
 from .image_studio import ImageProviderNotConfigured, generate_image
-from .storage import create_asset, create_project, get_project, initialize, list_assets, list_projects, save_project_reference
+from .media_storage import MediaStorageNotConfigured, create_download_url, storage_status, upload_bytes
+from .storage import create_asset, create_project, get_asset, get_project, initialize, list_assets, list_projects, save_project_reference
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -76,6 +81,28 @@ class AssetCreate(BaseModel):
 async def get_assets(project_id: str | None = None):
     return {"assets": list_assets(project_id)}
 
+@app.get("/api/storage/status", tags=["assets"])
+async def get_storage_status():
+    return storage_status()
+
+
+@app.get("/api/assets/{asset_id}/download", tags=["assets"])
+async def download_asset(asset_id: str):
+    asset = get_asset(asset_id)
+    if asset is None:
+        raise HTTPException(status_code=404, detail="Asset not found.")
+    key = (asset.get("metadata") or {}).get("storage_key")
+    if key:
+        try:
+            url = await asyncio.to_thread(create_download_url, key)
+            return RedirectResponse(url, status_code=307)
+        except MediaStorageNotConfigured as exc:
+            raise HTTPException(status_code=503, detail="Media storage is not configured.") from exc
+    source_url = asset.get("source_url", "")
+    if source_url.startswith(("https://", "http://")):
+        return RedirectResponse(source_url, status_code=307)
+    raise HTTPException(status_code=404, detail="This asset has no downloadable source.")
+
 
 @app.post("/api/assets", status_code=201, tags=["assets"])
 async def post_asset(payload: AssetCreate):
@@ -132,6 +159,7 @@ async def put_project_reference(project_id: str, payload: ProjectReferenceReques
 class ImageRequest(BaseModel):
     prompt: str = Field(min_length=5, max_length=2000)
     size: str = Field(default="1024x1024", pattern="^(1024x1024|1024x1536|1536x1024)$")
+    project_id: str | None = Field(default=None, max_length=80)
     character_reference: dict | None = None
     world_reference: dict | None = None
 
@@ -143,7 +171,32 @@ async def image_generate(payload: ImageRequest):
         reference_context = format_reference_context(payload.character_reference, payload.world_reference)
         prompt = payload.prompt.strip() + (f"\n\nContinuity references:\n{reference_context}" if reference_context else "")
         image_url, provider = await generate_image(prompt, payload.size)
-        return {"image_url": image_url, "provider": provider}
+        if image_url.startswith("data:image/") and storage_status()["configured"]:
+            try:
+                header, encoded = image_url.split(",", 1)
+                content_type = header.split(";", 1)[0].replace("data:", "", 1)
+                image_bytes = base64.b64decode(encoded, validate=True)
+            except (ValueError, binascii.Error) as exc:
+                raise HTTPException(status_code=502, detail="The image provider returned invalid image data.") from exc
+            if len(image_bytes) > 20 * 1024 * 1024:
+                raise HTTPException(status_code=413, detail="Generated image exceeds the 20 MB storage limit.")
+            if payload.project_id and get_project(payload.project_id) is None:
+                raise HTTPException(status_code=404, detail="Project not found.")
+            asset_id = str(uuid4())
+            extension = "jpg" if content_type == "image/jpeg" else "webp" if content_type == "image/webp" else "png"
+            key = f"projects/{payload.project_id or 'unassigned'}/images/{asset_id}.{extension}"
+            await asyncio.to_thread(upload_bytes, key, image_bytes, content_type)
+            asset = create_asset({
+                "id": asset_id, "project_id": payload.project_id,
+                "name": payload.prompt.strip()[:80] or "Generated image",
+                "asset_type": "image", "source_url": f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}",
+                "provider": provider, "prompt": payload.prompt.strip(),
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "metadata": {"storage_key": key, "content_type": content_type, "size_bytes": len(image_bytes), "durable": True},
+            })
+            download_url = await asyncio.to_thread(create_download_url, key)
+            return {"image_url": download_url, "provider": provider, "asset_id": asset["id"], "stored": True}
+        return {"image_url": image_url, "provider": provider, "stored": False}
     except ImageProviderNotConfigured as exc:
         raise HTTPException(status_code=503, detail="Image generation is not configured yet. Add IMAGE_API_BASE_URL, IMAGE_API_KEY, and IMAGE_MODEL to the API server environment.") from exc
     except httpx.HTTPError as exc:
