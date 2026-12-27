@@ -331,12 +331,15 @@ video duration and mixes it at a restrained level beneath narration. The music
 track must be an owner-owned audio asset archived under the project's private
 audio storage prefix. This is a user-selected soundtrack, not AI music generation.
 
-Auto Studio also creates a per-scene sound-design cue sheet (foley, ambience,
+Auto Studio creates a per-scene sound-design cue sheet (foley, ambience,
 transition, and impact suggestions) and saves it as a private JSON document in
-My Assets. This is production direction only: it does not generate or mix
-sound-effect audio automatically yet. The cue sheet uses the configured AI chat
-provider when available; otherwise it contains clearly labeled generic ambience
-placeholders.
+My Assets. Optional generated sound effects use the ElevenLabs sound-generation
+API and are mixed into the final MP4 at each scene's start, with a restrained
+gain. Generation is disabled by default: the account owner must set
+AUTO_STUDIO_SFX_ENABLED=true and ELEVENLABS_API_KEY on the API server after
+reviewing provider billing. At most one selected cue per scene (up to four in
+the current workflow) is generated. Without this opt-in, the cue sheet remains
+production guidance only and no sound-effect generation request is sent.
 
 Current scope: up to four video scenes, sequential provider polling, private
 archival, and hard-cut MP4 assembly. When the AI chat provider is configured,
@@ -345,6 +348,5 @@ is also configured, it synthesizes narration and mixes it into the final MP4.
 Auto Studio creates an editable SRT file and embeds a soft subtitle track in the
 MP4; subtitle timing is estimated from text and should be reviewed. If either
 optional provider is unavailable, the video can still complete without generated
-voice audio (and scene-description captions may be used). Background music,
-transitions, caption burn-in, waveform-aligned subtitles, durable queue recovery,
-and YouTube publishing are not included. Image-set output is not supported.
+voice audio (and scene-description captions may be used). Automatic AI music generation, transitions, caption burn-in, waveform-aligned
+subtitles, durable queue recovery, and YouTube publishing are not included. Image-set output is not supported.
