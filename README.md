@@ -157,6 +157,18 @@ The My Assets screen provides a confirmation step before deletion. The authentic
 Project deletion is different: it preserves assets and unassigns them. Deleting an asset is permanent for private stored media. Signed URLs already issued before deletion may remain usable until their short expiry; use short signed URL lifetimes and private buckets.
 
 
+## Image and Design Studio
+
+The authenticated Image Studio supports configurable OpenAI-compatible image generation, six art-direction presets (cinematic, editorial, illustration, photorealistic, 3D, minimal), and square/portrait/landscape canvas sizes. Design Studio adds starter compositions for social campaign visuals, poster concepts, and landscape covers. Character and world references are incorporated into the generation prompt when supplied.
+
+- `GET /api/image/status` reports safe provider readiness metadata only.
+- `POST /api/image/generate` accepts prompt, size, style, optional project and continuity references.
+- Generated HTTPS provider URLs are recorded as owner-scoped My Assets references; provider-hosted URLs may expire.
+- Base64 image output is archived to private object storage when S3-compatible storage is configured. Without private storage, base64 output is temporary and is not represented as permanently saved.
+- Image generation requires server-side `IMAGE_API_BASE_URL`, `IMAGE_API_KEY`, and `IMAGE_MODEL`. Never place provider credentials in the browser or source control.
+
+The design presets create image-generation art direction, not editable vector layers or finished typography. Dedicated layer-based design editing, inpainting, outpainting, and upscaling remain future work.
+
 ## My Assets: folders and library management
 
 The authenticated Asset Library supports owner-private folders, folder rename/delete, asset tags, favorites, sorting, type/project/folder filters, text search, thumbnail previews, and bulk organization. Bulk operations support moving selected assets between folders, assigning projects, favoriting, and deleting selected records. Private image previews use short-lived signed URLs; previews are not made public.
