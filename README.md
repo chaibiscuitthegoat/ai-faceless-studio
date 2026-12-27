@@ -123,3 +123,10 @@ Current scope: generated image archival is connected. Runway video archival, gen
 The API now includes a Supabase Auth JWT verifier in `api/app/auth.py`. It validates asymmetric ES256/RS256 access tokens against the project's JWKS endpoint, issuer, audience, expiry, and subject. Configure `SUPABASE_URL` and (optionally) `SUPABASE_JWT_AUDIENCE` in the API server environment. Never place a Supabase service-role key in browser code.
 
 **Important:** this is the verification foundation only; protected routes and per-user ownership enforcement are the next security step. Do not expose this API publicly as a multi-user service until every project, asset, download, archive, and generation route enforces identity and ownership. Existing SQLite records have no account owner yet and need a deliberate legacy-data migration before account rollout.
+
+## Web sign-in setup
+
+The web app uses Supabase email-link sign-in. Configure `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` in the web deployment environment, and configure the same project URL as `SUPABASE_URL` in the API environment. In Supabase Auth, set the site URL and allowed redirect URLs for the deployed web app and local development. The browser anon key is public; never use a service-role key in the browser.
+
+Saved project and asset API routes now require a verified bearer token and scope reads and writes to the token's `sub`. Existing rows with no owner remain in a legacy/unassigned partition and are not returned to signed-in accounts. They need an explicit owner-approved migration before they can appear in an account. Generation routes that persist or spend provider credits are also authenticated where applicable.
+
