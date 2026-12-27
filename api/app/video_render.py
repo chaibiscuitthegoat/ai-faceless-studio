@@ -101,6 +101,8 @@ def render_video(
             command.extend(["-filter_complex", f"[{music_index}:a]volume=0.18,apad[aout]", "-map", "[aout]", "-c:a", "aac", "-b:a", "192k"])
         if subtitles_srt:
             command.extend(["-map", f"{subtitle_index}:0", "-c:s", "mov_text"])
+        if audio or music:
+            command.append("-shortest")
         command.extend(["-movflags", "+faststart", str(final)])
         try:
             subprocess.run(command, check=True, capture_output=True, timeout=900)
