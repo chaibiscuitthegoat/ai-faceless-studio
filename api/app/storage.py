@@ -44,12 +44,32 @@ def initialize() -> None:
                 created_at TEXT NOT NULL,
                 metadata TEXT NOT NULL DEFAULT '{}',
                 owner_id TEXT,
+                folder_id TEXT,
+                tags TEXT NOT NULL DEFAULT '[]',
+                is_favorite INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE SET NULL
             )
         """)
         asset_columns = {row["name"] for row in db.execute("PRAGMA table_info(assets)").fetchall()}
         if "owner_id" not in asset_columns:
             db.execute("ALTER TABLE assets ADD COLUMN owner_id TEXT")
+        if "folder_id" not in asset_columns:
+            db.execute("ALTER TABLE assets ADD COLUMN folder_id TEXT")
+        if "tags" not in asset_columns:
+            db.execute("ALTER TABLE assets ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'")
+        if "is_favorite" not in asset_columns:
+            db.execute("ALTER TABLE assets ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0")
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS asset_folders (
+                id TEXT PRIMARY KEY,
+                owner_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE(owner_id, name)
+            )
+        """)
+        db.execute("CREATE INDEX IF NOT EXISTS idx_folders_owner_name ON asset_folders(owner_id, name)")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_assets_folder_owner ON assets(owner_id, folder_id)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_assets_project_created ON assets(project_id, created_at DESC)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_projects_owner_created ON projects(owner_id, created_at DESC)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_assets_owner_created ON assets(owner_id, created_at DESC)")
@@ -121,6 +141,8 @@ def create_asset(asset: dict[str, Any]) -> dict[str, Any]:
         row = db.execute("SELECT * FROM assets WHERE id = ?", (asset["id"],)).fetchone()
     result = dict(row)
     result["metadata"] = json.loads(result["metadata"])
+    result["tags"] = json.loads(result.get("tags") or "[]")
+    result["is_favorite"] = bool(result.get("is_favorite", 0))
     return result
 
 
@@ -139,6 +161,8 @@ def list_assets(project_id: str | None = None, owner_id: str | None = None) -> l
     for row in rows:
         asset = dict(row)
         asset["metadata"] = json.loads(asset["metadata"])
+        asset["tags"] = json.loads(asset.get("tags") or "[]")
+        asset["is_favorite"] = bool(asset.get("is_favorite", 0))
         assets.append(asset)
     return assets
 
@@ -154,26 +178,43 @@ def get_asset(asset_id: str, owner_id: str | None = None) -> dict[str, Any] | No
         return None
     asset = dict(row)
     asset["metadata"] = json.loads(asset["metadata"])
+    asset["tags"] = json.loads(asset.get("tags") or "[]")
+    asset["is_favorite"] = bool(asset.get("is_favorite", 0))
     return asset
 
 
 
 def update_asset(asset_id: str, updates: dict[str, Any], owner_id: str | None = None) -> dict[str, Any] | None:
     import json
-    values = {key: value for key, value in updates.items() if key in {'name', 'project_id'}}
+    values = {key: value for key, value in updates.items() if key in {'name', 'project_id', 'folder_id', 'tags', 'is_favorite'}}
     if not values:
         return get_asset(asset_id, owner_id)
     if 'name' in values:
         values['name'] = str(values['name']).strip()
         if not values['name']:
             raise ValueError('Asset name cannot be empty')
+    if 'tags' in values:
+        if not isinstance(values['tags'], list) or len(values['tags']) > 30:
+            raise ValueError('Tags must be a list of at most 30 items')
+        cleaned = []
+        for tag in values['tags']:
+            value = str(tag).strip().lower()[:32]
+            if value and value not in cleaned:
+                cleaned.append(value)
+        values['tags'] = json.dumps(cleaned)
+    if 'is_favorite' in values:
+        values['is_favorite'] = 1 if values['is_favorite'] else 0
     with connect() as db:
         if 'project_id' in values and values['project_id']:
-            project = db.execute('SELECT id FROM projects WHERE id = ? AND owner_id IS ?', (values['project_id'], owner_id)).fetchone()
+            project = db.execute('SELECT id FROM projects WHERE id = ? AND owner_id = ?', (values['project_id'], owner_id)).fetchone()
             if project is None:
                 raise ValueError('Project not found')
+        if 'folder_id' in values and values['folder_id']:
+            folder = db.execute('SELECT id FROM asset_folders WHERE id = ? AND owner_id = ?', (values['folder_id'], owner_id)).fetchone()
+            if folder is None:
+                raise ValueError('Folder not found')
         assignments = ', '.join(f'{column} = ?' for column in values)
-        db.execute(f'UPDATE assets SET {assignments} WHERE id = ? AND owner_id IS ?', (*values.values(), asset_id, owner_id))
+        db.execute(f'UPDATE assets SET {assignments} WHERE id = ? AND owner_id = ?', (*values.values(), asset_id, owner_id))
     return get_asset(asset_id, owner_id)
 
 
@@ -237,3 +278,87 @@ def delete_asset(asset_id: str, owner_id: str) -> dict[str, Any] | None:
             (asset_id, owner_id),
         )
     return asset
+
+
+
+def create_asset_folder(folder_id: str, owner_id: str, name: str, created_at: str) -> dict[str, Any]:
+    clean_name = str(name).strip()
+    if not clean_name or len(clean_name) > 60:
+        raise ValueError("Folder name must contain 1 to 60 characters")
+    with connect() as db:
+        db.execute(
+            "INSERT INTO asset_folders (id, owner_id, name, created_at) VALUES (?, ?, ?, ?)",
+            (folder_id, owner_id, clean_name, created_at),
+        )
+        row = db.execute("SELECT * FROM asset_folders WHERE id = ? AND owner_id = ?", (folder_id, owner_id)).fetchone()
+    return dict(row)
+
+
+def list_asset_folders(owner_id: str) -> list[dict[str, Any]]:
+    with connect() as db:
+        rows = db.execute(
+            """SELECT f.*, COUNT(a.id) AS asset_count
+               FROM asset_folders f LEFT JOIN assets a
+                 ON a.folder_id = f.id AND a.owner_id = f.owner_id
+               WHERE f.owner_id = ?
+               GROUP BY f.id ORDER BY f.name COLLATE NOCASE""",
+            (owner_id,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def update_asset_folder(folder_id: str, owner_id: str, name: str) -> dict[str, Any] | None:
+    clean_name = str(name).strip()
+    if not clean_name or len(clean_name) > 60:
+        raise ValueError("Folder name must contain 1 to 60 characters")
+    with connect() as db:
+        cursor = db.execute(
+            "UPDATE asset_folders SET name = ? WHERE id = ? AND owner_id = ?",
+            (clean_name, folder_id, owner_id),
+        )
+        if cursor.rowcount == 0:
+            return None
+        row = db.execute("SELECT * FROM asset_folders WHERE id = ? AND owner_id = ?", (folder_id, owner_id)).fetchone()
+    return dict(row)
+
+
+def delete_asset_folder(folder_id: str, owner_id: str) -> bool:
+    with connect() as db:
+        row = db.execute(
+            "SELECT id FROM asset_folders WHERE id = ? AND owner_id = ?",
+            (folder_id, owner_id),
+        ).fetchone()
+        if row is None:
+            return False
+        # Folder deletion only clears organization; assets and media files remain intact.
+        db.execute(
+            "UPDATE assets SET folder_id = NULL WHERE folder_id = ? AND owner_id = ?",
+            (folder_id, owner_id),
+        )
+        db.execute("DELETE FROM asset_folders WHERE id = ? AND owner_id = ?", (folder_id, owner_id))
+    return True
+
+
+def asset_library_stats(owner_id: str) -> dict[str, Any]:
+    import json
+    with connect() as db:
+        rows = db.execute(
+            "SELECT asset_type, metadata FROM assets WHERE owner_id = ?",
+            (owner_id,),
+        ).fetchall()
+    by_type: dict[str, int] = {}
+    total_bytes = 0
+    duplicate_groups: dict[str, int] = {}
+    for row in rows:
+        by_type[row["asset_type"]] = by_type.get(row["asset_type"], 0) + 1
+        metadata = json.loads(row["metadata"] or "{}")
+        total_bytes += int(metadata.get("size_bytes") or 0)
+        fingerprint = metadata.get("storage_key") or metadata.get("content_hash") or None
+        if fingerprint:
+            duplicate_groups[fingerprint] = duplicate_groups.get(fingerprint, 0) + 1
+    return {
+        "total_assets": len(rows),
+        "estimated_bytes": total_bytes,
+        "by_type": by_type,
+        "duplicate_groups": sum(1 for count in duplicate_groups.values() if count > 1),
+    }
