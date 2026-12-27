@@ -87,6 +87,14 @@ def initialize() -> None:
             )
         """)
         db.execute("CREATE INDEX IF NOT EXISTS idx_production_boards_owner_updated ON production_boards(owner_id, updated_at DESC)")
+        db.execute("""CREATE TABLE IF NOT EXISTS auto_studio_jobs (
+            id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, prompt TEXT NOT NULL,
+            style TEXT NOT NULL, output_format TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'queued',
+            stage TEXT NOT NULL DEFAULT 'queued', progress INTEGER NOT NULL DEFAULT 0,
+            message TEXT NOT NULL DEFAULT 'Waiting to start.', details TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        )""")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_auto_jobs_owner_created ON auto_studio_jobs(owner_id, created_at DESC)")
         db.execute("""
             CREATE TABLE IF NOT EXISTS chat_conversations (
                 id TEXT PRIMARY KEY,
@@ -577,3 +585,39 @@ def save_production_board(project_id: str, owner_id: str, title: str, status: st
             (project_id, owner_id, title, status, json.dumps(items), notes, updated_at),
         )
     return get_production_board(project_id, owner_id)
+
+
+def create_auto_job(job: dict[str, Any]) -> dict[str, Any]:
+    import json
+    with connect() as db:
+        db.execute("INSERT INTO auto_studio_jobs (id,owner_id,prompt,style,output_format,status,stage,progress,message,details,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+          (job['id'],job['owner_id'],job['prompt'],job['style'],job['output_format'],job.get('status','queued'),job.get('stage','queued'),job.get('progress',0),job.get('message','Waiting to start.'),json.dumps(job.get('details') or {}),job['created_at'],job['updated_at']))
+    return get_auto_job(job['id'],job['owner_id'])
+
+def get_auto_job(job_id: str, owner_id: str) -> dict[str, Any] | None:
+    import json
+    with connect() as db:
+        row = db.execute('SELECT * FROM auto_studio_jobs WHERE id=? AND owner_id=?',(job_id,owner_id)).fetchone()
+    if row is None: return None
+    result = dict(row)
+    result['details'] = json.loads(result.get('details') or '{}')
+    return result
+
+def update_auto_job(job_id: str, owner_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
+    import json
+    allowed = {'status','stage','progress','message','details','updated_at'}
+    values = {key:value for key,value in updates.items() if key in allowed}
+    if not values: return get_auto_job(job_id,owner_id)
+    if 'details' in values: values['details'] = json.dumps(values['details'])
+    assignments = ', '.join(key+'=?' for key in values)
+    with connect() as db: db.execute('UPDATE auto_studio_jobs SET '+assignments+' WHERE id=? AND owner_id=?',(*values.values(),job_id,owner_id))
+    return get_auto_job(job_id,owner_id)
+
+def list_auto_jobs(owner_id: str, limit: int = 20) -> list[dict[str, Any]]:
+    import json
+    with connect() as db:
+        rows = db.execute('SELECT * FROM auto_studio_jobs WHERE owner_id=? ORDER BY created_at DESC LIMIT ?',(owner_id,max(1,min(50,limit)))).fetchall()
+    result=[]
+    for row in rows:
+        item=dict(row); item['details']=json.loads(item.get('details') or '{}'); result.append(item)
+    return result
