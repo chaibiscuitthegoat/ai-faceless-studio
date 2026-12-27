@@ -69,6 +69,7 @@ def initialize() -> None:
             )
         """)
         db.execute("CREATE INDEX IF NOT EXISTS idx_folders_owner_name ON asset_folders(owner_id, name)")
+        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_asset_folders_owner_lower_name ON asset_folders(owner_id, lower(name))")
         db.execute("CREATE INDEX IF NOT EXISTS idx_assets_folder_owner ON assets(owner_id, folder_id)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_assets_project_created ON assets(project_id, created_at DESC)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_projects_owner_created ON projects(owner_id, created_at DESC)")
@@ -372,3 +373,56 @@ def asset_library_stats(owner_id: str) -> dict[str, Any]:
         "by_type": by_type,
         "duplicate_groups": sum(1 for count in duplicate_groups.values() if count > 1),
     }
+
+
+
+def update_assets_bulk(asset_ids: list[str], updates: dict[str, Any], owner_id: str) -> list[dict[str, Any]]:
+    import json
+    ids = list(dict.fromkeys(asset_ids))
+    values = {key: value for key, value in updates.items() if key in {"project_id", "folder_id", "is_favorite", "tags"}}
+    if not ids or not values:
+        raise ValueError("Choose assets and at least one update.")
+    if "project_id" in values and values["project_id"]:
+        with connect() as db:
+            if db.execute("SELECT 1 FROM projects WHERE id = ? AND owner_id = ?", (values["project_id"], owner_id)).fetchone() is None:
+                raise ValueError("Project not found.")
+    if "folder_id" in values and values["folder_id"]:
+        with connect() as db:
+            if db.execute("SELECT 1 FROM asset_folders WHERE id = ? AND owner_id = ?", (values["folder_id"], owner_id)).fetchone() is None:
+                raise ValueError("Folder not found.")
+    if "tags" in values:
+        if not isinstance(values["tags"], list) or len(values["tags"]) > 30:
+            raise ValueError("Tags must be a list of at most 30 items.")
+        cleaned = []
+        for tag in values["tags"]:
+            value = str(tag).strip().lower()[:32]
+            if value and value not in cleaned:
+                cleaned.append(value)
+        values["tags"] = json.dumps(cleaned)
+    if "is_favorite" in values:
+        values["is_favorite"] = 1 if values["is_favorite"] else 0
+    placeholders = ",".join("?" for _ in ids)
+    with connect() as db:
+        rows = db.execute(
+            f"SELECT id FROM assets WHERE owner_id = ? AND id IN ({placeholders})",
+            (owner_id, *ids),
+        ).fetchall()
+        if len(rows) != len(ids):
+            raise ValueError("One or more assets were not found.")
+        assignments = ", ".join(f"{column} = ?" for column in values)
+        db.execute(
+            f"UPDATE assets SET {assignments} WHERE owner_id = ? AND id IN ({placeholders})",
+            (*values.values(), owner_id, *ids),
+        )
+        updated_rows = db.execute(
+            f"SELECT * FROM assets WHERE owner_id = ? AND id IN ({placeholders})",
+            (owner_id, *ids),
+        ).fetchall()
+    results = []
+    for row in updated_rows:
+        asset = dict(row)
+        asset["metadata"] = json.loads(asset["metadata"] or "{}")
+        asset["tags"] = json.loads(asset.get("tags") or "[]")
+        asset["is_favorite"] = bool(asset.get("is_favorite", 0))
+        results.append(asset)
+    return results
