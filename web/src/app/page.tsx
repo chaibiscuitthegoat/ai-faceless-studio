@@ -20,7 +20,7 @@ function AssetThumbnail({ asset }: { asset: Asset }) {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
-    if (asset.asset_type !== "image") return;
+    if (!["image", "video", "audio"].includes(asset.asset_type)) return;
     if (!asset.metadata.storage_key && asset.source_url.startsWith("https://")) {
       setSrc(asset.source_url);
       return;
@@ -38,7 +38,9 @@ function AssetThumbnail({ asset }: { asset: Asset }) {
     });
     return () => { active = false; };
   }, [asset.id, asset.asset_type, asset.source_url, asset.metadata.storage_key]);
-  if (src) return <img className="asset-thumbnail" src={src} alt={asset.name} loading="lazy" />;
+  if (src && asset.asset_type === "image") return <img className="asset-thumbnail" src={src} alt={asset.name} loading="lazy" />;
+  if (src && asset.asset_type === "video") return <video className="asset-thumbnail" src={src} controls preload="metadata" aria-label={asset.name}/>;
+  if (src && asset.asset_type === "audio") return <audio className="asset-audio-preview" src={src} controls preload="metadata" aria-label={asset.name}/>;
   return <div className="asset-thumbnail-placeholder">{asset.asset_type.toUpperCase()}</div>;
 }
 const modules = [
@@ -568,6 +570,7 @@ export default function Home() {
             <select className="profile-style" value={bulkProjectId} onChange={e => setBulkProjectId(e.target.value)} aria-label="Bulk project"><option value="">Assign selected to project…</option><option value="__unassigned">Unassigned</option>{projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select>
             <button onClick={() => void updateSelectedAssets({ project_id: bulkProjectId === "__unassigned" ? null : bulkProjectId })} disabled={!selectedAssetIds.length || !bulkProjectId || assetBusy}>Assign</button>
             <button onClick={() => void updateSelectedAssets({ is_favorite: true })} disabled={!selectedAssetIds.length || assetBusy}>Favorite</button>
+            <button onClick={() => void updateSelectedAssets({ is_favorite: false })} disabled={!selectedAssetIds.length || assetBusy}>Unfavorite</button>
             {bulkDeleteConfirm ? <><button onClick={() => void deleteSelectedAssets()} disabled={!selectedAssetIds.length || assetBusy}>Confirm delete {selectedAssetIds.length}</button><button className="text-button" onClick={() => setBulkDeleteConfirm(false)}>Cancel</button></> : <button className="danger-text-button" onClick={() => setBulkDeleteConfirm(true)} disabled={!selectedAssetIds.length || assetBusy}>Delete selected</button>}
           </div>
           {visibleAssets.length ? <div className="asset-library-grid">
