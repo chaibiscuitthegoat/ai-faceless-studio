@@ -14,7 +14,7 @@ from .director import create_plan
 
 from .character_studio import create_character_profile, create_world_profile
 from .image_studio import ImageProviderNotConfigured, generate_image
-from .storage import create_project, initialize, list_projects
+from .storage import create_project, get_project, initialize, list_projects, save_project_reference
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -68,6 +68,27 @@ async def post_project(payload: ProjectCreate):
     name = (payload.name or brief.splitlines()[0]).strip()[:80] or "Untitled project"
     created_at = datetime.now(timezone.utc).isoformat()
     return {"project": create_project(str(uuid4()), name, brief, created_at)}
+
+
+class ProjectReferenceRequest(BaseModel):
+    reference_kind: str = Field(pattern="^(character|world)$")
+    profile: dict
+
+
+@app.get("/api/projects/{project_id}", tags=["projects"])
+async def get_project_detail(project_id: str):
+    project = get_project(project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    return {"project": project}
+
+
+@app.put("/api/projects/{project_id}/references", tags=["projects"])
+async def put_project_reference(project_id: str, payload: ProjectReferenceRequest):
+    project = save_project_reference(project_id, payload.reference_kind, payload.profile)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    return {"project": project}
 
 
 class ImageRequest(BaseModel):
