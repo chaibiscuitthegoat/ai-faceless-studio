@@ -69,7 +69,7 @@ The adapter sends `POST /images/generations` with a prompt and square image size
 
 ## Current limitations
 
-Character and World profile builders currently produce structured planning references, not generated character or environment artwork. Media generation beyond the configured Image Studio adapter, YouTube analytics, clipping, game-engine integrations, user accounts, production deployment, and cloud media storage are not yet implemented. Provider-specific media workflows will be added as separate adapters and tested before being labelled operational.
+Character and World profile builders currently produce structured planning references, not generated character or environment artwork. Media generation beyond the configured Image Studio adapter, YouTube analytics, clipping, game-engine integrations, and production deployment are not yet implemented. Supabase sign-in and owner-scoped project/asset APIs are implemented, but must be configured in the deployment environment before multi-user use.
 
 
 ## Runway Video Studio configuration
@@ -115,18 +115,36 @@ For AWS S3, use your bucket's AWS region and leave `S3_ENDPOINT_URL` blank. For 
 
 The storage adapter does not create a bucket or provision credentials. An account owner must create the bucket and configure server-side secrets in the deployment environment. Do not paste storage credentials into chat, commit them to Git, or expose them to browser code. Provider storage and request charges may apply; get the account owner's approval before enabling paid storage.
 
-Current scope: generated image archival is connected. Runway video archival, general user uploads, authentication, quotas, and automated retention policies remain follow-up work; saving a temporary Runway URL is still only a reference.
+Current scope: generated image archival and explicit Runway video archival are connected. General user uploads, quotas, and automated retention policies remain follow-up work; saving a temporary Runway URL alone is still only a reference.
 
 
 ## Authentication foundation
 
 The API now includes a Supabase Auth JWT verifier in `api/app/auth.py`. It validates asymmetric ES256/RS256 access tokens against the project's JWKS endpoint, issuer, audience, expiry, and subject. Configure `SUPABASE_URL` and (optionally) `SUPABASE_JWT_AUDIENCE` in the API server environment. Never place a Supabase service-role key in browser code.
 
-**Important:** this is the verification foundation only; protected routes and per-user ownership enforcement are the next security step. Do not expose this API publicly as a multi-user service until every project, asset, download, archive, and generation route enforces identity and ownership. Existing SQLite records have no account owner yet and need a deliberate legacy-data migration before account rollout.
+Protected project and asset reads, edits, downloads, and saved-media operations require a verified bearer token and enforce per-user ownership. Generation and video-task routes that can incur provider usage are authenticated. Configure the Supabase values before enabling multi-user deployment. Existing SQLite rows with no owner remain isolated and are never automatically assigned to the first account that signs in.
 
 ## Web sign-in setup
 
 The web app uses Supabase email-link sign-in. Configure `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` in the web deployment environment, and configure the same project URL as `SUPABASE_URL` in the API environment. In Supabase Auth, set the site URL and allowed redirect URLs for the deployed web app and local development. The browser anon key is public; never use a service-role key in the browser.
 
-Saved project and asset API routes now require a verified bearer token and scope reads and writes to the token's `sub`. Existing rows with no owner remain in a legacy/unassigned partition and are not returned to signed-in accounts. They need an explicit owner-approved migration before they can appear in an account. Generation routes that persist or spend provider credits are also authenticated where applicable.
+Saved project and asset API routes now require a verified bearer token and scope reads and writes to the token's `sub`. Existing rows with no owner remain in a legacy/unassigned partition and are not returned to signed-in accounts. Use the explicit migration script below only after confirming which account owns each selected record.
 
+
+## Legacy data ownership migration
+
+Legacy SQLite projects and assets are intentionally hidden from signed-in accounts until an owner explicitly assigns them. The migration tool is **dry-run by default**, accepts exact project and asset IDs, refuses already-owned records and unsafe asset/project combinations, and creates a database backup before applying changes.
+
+Run from the `api/` directory after stopping the API so the database is not being written concurrently:
+
+```bash
+python -m scripts.migrate_legacy_ownership --owner-id SUPABASE_AUTH_USER_UUID --project-id PROJECT_UUID --asset-id ASSET_UUID
+```
+
+Review the printed preview. To apply the exact same selection:
+
+```bash
+python -m scripts.migrate_legacy_ownership --owner-id SUPABASE_AUTH_USER_UUID --project-id PROJECT_UUID --asset-id ASSET_UUID --apply
+```
+
+Repeat `--project-id` and `--asset-id` for each selected record. Omit the option type if no records of that type are being migrated. The script stores a timestamped `.bak` copy beside the SQLite database before updating ownership. Keep that backup securely. Do not run a migration for records unless the account owner has confirmed their ownership; do not use a shared or guessed user ID. For managed production databases, use a reviewed maintenance procedure and a database backup instead of running this local SQLite script.
