@@ -116,3 +116,10 @@ For AWS S3, use your bucket's AWS region and leave `S3_ENDPOINT_URL` blank. For 
 The storage adapter does not create a bucket or provision credentials. An account owner must create the bucket and configure server-side secrets in the deployment environment. Do not paste storage credentials into chat, commit them to Git, or expose them to browser code. Provider storage and request charges may apply; get the account owner's approval before enabling paid storage.
 
 Current scope: generated image archival is connected. Runway video archival, general user uploads, authentication, quotas, and automated retention policies remain follow-up work; saving a temporary Runway URL is still only a reference.
+
+
+## Authentication foundation
+
+The API now includes a Supabase Auth JWT verifier in `api/app/auth.py`. It validates asymmetric ES256/RS256 access tokens against the project's JWKS endpoint, issuer, audience, expiry, and subject. Configure `SUPABASE_URL` and (optionally) `SUPABASE_JWT_AUDIENCE` in the API server environment. Never place a Supabase service-role key in browser code.
+
+**Important:** this is the verification foundation only; protected routes and per-user ownership enforcement are the next security step. Do not expose this API publicly as a multi-user service until every project, asset, download, archive, and generation route enforces identity and ownership. Existing SQLite records have no account owner yet and need a deliberate legacy-data migration before account rollout.
