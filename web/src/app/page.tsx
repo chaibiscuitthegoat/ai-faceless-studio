@@ -168,6 +168,7 @@ export default function Home() {
   const [chatProviderReady, setChatProviderReady] = useState(false);
   const [youtubeStatus, setYoutubeStatus] = useState<any>(null);
   const [youtubeMonitoring, setYoutubeMonitoring] = useState<any>(null);
+  const [youtubeInsights, setYoutubeInsights] = useState<any>(null);
   const [youtubeOverview, setYoutubeOverview] = useState<any>(null);
   const [youtubeBusy, setYoutubeBusy] = useState(false);
   const [youtubeTrendQuery, setYoutubeTrendQuery] = useState("");
@@ -202,11 +203,20 @@ export default function Home() {
       if (!response.ok) throw new Error(data.detail || "Could not check YouTube connection.");
       setYoutubeStatus(data);
       if (data.connected) {
+        void loadYouTubeInsights();
         const monitoringResponse = await apiFetch(API + "/api/youtube/monitoring");
         const monitoringData = await monitoringResponse.json();
         if (monitoringResponse.ok) setYoutubeMonitoring(monitoringData);
       } else setYoutubeMonitoring(null);
     } catch (error) { setNotice(error instanceof Error ? error.message : "Could not check YouTube connection."); }
+  }
+
+  async function loadYouTubeInsights() {
+    try {
+      const response = await apiFetch(API + "/api/youtube/insights?days=30");
+      const data = await response.json();
+      if (response.ok) setYoutubeInsights(data);
+    } catch { /* Insights are supplementary; the main channel dashboard remains available. */ }
   }
 
   async function setYouTubeMonitoringEnabled(enabled: boolean) {
@@ -237,6 +247,7 @@ export default function Home() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Could not load channel analytics.");
       setYoutubeOverview(data);
+      await loadYouTubeInsights();
     } catch (error) { setNotice(error instanceof Error ? error.message : "Could not load YouTube analytics."); }
     finally { setYoutubeBusy(false); }
   }
@@ -964,6 +975,13 @@ export default function Home() {
             <div className="production-board-fields"><div><strong>{youtubeStatus.channel?.title}</strong><p className="subhead">Connected {youtubeStatus.channel?.connected_at || ""}</p></div><button onClick={() => void refreshYouTubeOverview()} disabled={youtubeBusy}>Refresh channel analytics</button><button className="text-button" onClick={() => void disconnectYouTube()} disabled={youtubeBusy}>Disconnect</button></div>
             <div className="video-task-status"><strong>Scheduled channel monitoring</strong><p>Choose whether this app may refresh your channel metrics once per day. You can turn it off at any time.</p><div className="audio-action-row"><button onClick={() => void setYouTubeMonitoringEnabled(!youtubeMonitoring?.enabled)} disabled={youtubeBusy}>{youtubeMonitoring?.enabled ? "Turn daily monitoring off" : "Enable daily monitoring"}</button><span className="subhead">{youtubeMonitoring?.enabled ? "Enabled · owner opted in" : "Off · no scheduled checks"}</span></div><p className="subhead">{youtubeMonitoring?.last_success_at ? "Last successful check: " + new Date(youtubeMonitoring.last_success_at).toLocaleString() : "No scheduled check has completed yet."}{youtubeMonitoring?.last_error ? " · Last error: " + youtubeMonitoring.last_error : ""}</p></div>
             {youtubeOverview && <><div className="direction-grid"><article className="direction-card"><span>SUBSCRIBERS</span><strong>{youtubeOverview.channel.subscribers ?? "Hidden"}</strong></article><article className="direction-card"><span>CHANNEL VIEWS</span><strong>{youtubeOverview.channel.views.toLocaleString()}</strong></article><article className="direction-card"><span>VIDEOS</span><strong>{youtubeOverview.channel.video_count}</strong></article></div><h3>Video performance tracking</h3><p className="subhead">Each refresh records a private snapshot. Changes compare the latest refresh with the previous one; a first check establishes the baseline.</p><div className="module-grid">{(youtubeOverview.tracking || []).map((video:any)=><article className="module-card" key={video.video_id}><h3>{video.title}</h3><p>{video.views.toLocaleString()} views · {video.likes.toLocaleString()} likes</p><strong>{video.view_change === null ? "Baseline saved" : (video.view_change >= 0 ? "+" : "") + video.view_change.toLocaleString() + " views since last check"}</strong><span className="card-link">Last checked {new Date(video.last_checked).toLocaleString()}</span></article>)}</div><h3>Recent uploads</h3><div className="module-grid">{youtubeOverview.videos.map((video:any)=><article className="module-card" key={video.id}>{video.thumbnail && <img className="asset-thumbnail" src={video.thumbnail} alt=""/>}<h3>{video.title}</h3><p>{video.views.toLocaleString()} views · {video.likes.toLocaleString()} likes</p><span className="card-link">{new Date(video.published_at).toLocaleDateString()}</span></article>)}</div><h3>28-day channel analytics</h3><pre className="production-notes-label">{JSON.stringify(youtubeOverview.analytics_28d,null,2)}</pre></>}
+            <div className="video-task-status"><div className="panel-top"><div><span className="eyebrow">PERFORMANCE INTELLIGENCE</span><h3>Historical channel performance</h3><p>Daily totals are calculated from videos captured on each refresh. Missing dates indicate no snapshot was recorded.</p></div><button className="text-button" onClick={() => void loadYouTubeInsights()} disabled={youtubeBusy}>Refresh insights</button></div>
+              <div className="direction-grid"><article className="direction-card"><span>TRACKED VIDEOS</span><strong>{youtubeInsights?.tracked_video_count ?? 0}</strong></article><article className="direction-card"><span>SNAPSHOTS</span><strong>{youtubeInsights?.sample_count ?? 0}</strong></article><article className="direction-card"><span>HISTORY WINDOW</span><strong>{youtubeInsights?.window_days ?? 30} days</strong></article></div>
+              <h4>Daily tracked views</h4>{youtubeInsights?.daily_series?.length ? <div className="module-grid">{youtubeInsights.daily_series.slice(-14).map((point:any)=>{const max=Math.max(1,...youtubeInsights.daily_series.map((item:any)=>item.views));return <article className="module-card" key={point.date}><strong>{new Date(point.date+"T00:00:00").toLocaleDateString()}</strong><p>{point.views.toLocaleString()} views</p><div className="progress-track"><div className="progress-fill" style={{width:(point.views/max*100)+"%"}}/></div><span className="card-link">{point.videos_tracked} videos sampled</span></article>})}</div> : <p className="subhead">No history yet. Refresh channel analytics to create your first snapshots.</p>}
+              <h4>Top videos in the tracked set</h4>{youtubeInsights?.top_videos?.length ? <div className="module-grid">{youtubeInsights.top_videos.slice(0,5).map((video:any)=><article className="module-card" key={video.video_id}><h4>{video.title}</h4><p>{video.views.toLocaleString()} views · {video.likes.toLocaleString()} likes</p><strong>{video.view_change === null ? "Need another snapshot for growth" : (video.view_change>=0?"+":"")+video.view_change.toLocaleString()+" views since previous observation"}</strong></article>)}</div> : <p className="subhead">Top-video rankings appear after channel snapshots are collected.</p>}
+              <h4>Your channel title-style profile</h4><p className="subhead">Patterns detected from your own top-viewed video titles—not copied scripts or guaranteed formulas.</p>{youtubeInsights?.style_profile?.based_on_top_videos ? <><div className="direction-grid"><article className="direction-card"><span>AVERAGE TITLE LENGTH</span><strong>{youtubeInsights.style_profile.average_title_words} words</strong></article><article className="direction-card"><span>TOP VIDEO SAMPLE</span><strong>{youtubeInsights.style_profile.based_on_top_videos}</strong></article></div><p><strong>Common terms:</strong> {(youtubeInsights.style_profile.common_title_terms||[]).map((item:any)=>item.term+" ("+item.count+")").join(" · ") || "Not enough repeated terms yet"}</p><p><strong>Title signals:</strong> {Object.entries(youtubeInsights.style_profile.title_patterns||{}).map(([key,value])=>key.replaceAll("_"," ")+": "+value).join(" · ")}</p><ul>{youtubeInsights.style_profile.sample_titles.map((title:string)=><li key={title}>{title}</li>)}</ul></> : <p className="subhead">The profile will appear after videos have been sampled.</p>}
+              <p className="plan-footnote">{youtubeInsights?.coverage_note || "Historical insights are based on refresh snapshots; this is not a complete lifetime analytics export."}</p>
+            </div>
             <h3>Research YouTube trends</h3><div className="asset-edit-row"><input value={youtubeTrendQuery} onChange={e=>setYoutubeTrendQuery(e.target.value)} placeholder="e.g. beginner animation storytelling"/><button onClick={()=>void searchYouTubeTrends()} disabled={youtubeBusy || youtubeTrendQuery.trim().length<2}>Find trends</button></div><div className="module-grid">{youtubeTrendResults.map(video=><article className="module-card" key={video.id}>{video.thumbnail && <img className="asset-thumbnail" src={video.thumbnail} alt=""/>}<h3>{video.title}</h3><p>{video.channel}</p><span className="card-link">{new Date(video.published_at).toLocaleDateString()}</span></article>)}</div>
             <h3>Generate titles in your channel's style</h3><div className="asset-edit-row"><input value={youtubeTitleTopic} onChange={e=>setYoutubeTitleTopic(e.target.value)} placeholder="What is your next video about?"/><button onClick={()=>void generateYouTubeTitles()} disabled={youtubeBusy || youtubeTitleTopic.trim().length<3}>Suggest titles</button></div>{youtubeTitleIdeas && <pre className="production-notes-label">{youtubeTitleIdeas}</pre>}
           </>}
