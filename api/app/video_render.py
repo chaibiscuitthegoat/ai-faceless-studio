@@ -113,7 +113,7 @@ def render_video(
             filters = []
             mix_labels = []
             if audio:
-                filters.append("[1:a]volume=1.0[narr]")
+                filters.append("[1:a]volume=1.0,apad[narr]")
                 mix_labels.append("[narr]")
             if music:
                 filters.append(f"[{music_index}:a]volume=0.18[music]")
