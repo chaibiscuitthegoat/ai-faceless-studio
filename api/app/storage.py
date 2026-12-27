@@ -382,14 +382,6 @@ def update_assets_bulk(asset_ids: list[str], updates: dict[str, Any], owner_id: 
     values = {key: value for key, value in updates.items() if key in {"project_id", "folder_id", "is_favorite", "tags"}}
     if not ids or not values:
         raise ValueError("Choose assets and at least one update.")
-    if "project_id" in values and values["project_id"]:
-        with connect() as db:
-            if db.execute("SELECT 1 FROM projects WHERE id = ? AND owner_id = ?", (values["project_id"], owner_id)).fetchone() is None:
-                raise ValueError("Project not found.")
-    if "folder_id" in values and values["folder_id"]:
-        with connect() as db:
-            if db.execute("SELECT 1 FROM asset_folders WHERE id = ? AND owner_id = ?", (values["folder_id"], owner_id)).fetchone() is None:
-                raise ValueError("Folder not found.")
     if "tags" in values:
         if not isinstance(values["tags"], list) or len(values["tags"]) > 30:
             raise ValueError("Tags must be a list of at most 30 items.")
@@ -403,6 +395,12 @@ def update_assets_bulk(asset_ids: list[str], updates: dict[str, Any], owner_id: 
         values["is_favorite"] = 1 if values["is_favorite"] else 0
     placeholders = ",".join("?" for _ in ids)
     with connect() as db:
+        if "project_id" in values and values["project_id"]:
+            if db.execute("SELECT 1 FROM projects WHERE id = ? AND owner_id = ?", (values["project_id"], owner_id)).fetchone() is None:
+                raise ValueError("Project not found.")
+        if "folder_id" in values and values["folder_id"]:
+            if db.execute("SELECT 1 FROM asset_folders WHERE id = ? AND owner_id = ?", (values["folder_id"], owner_id)).fetchone() is None:
+                raise ValueError("Folder not found.")
         rows = db.execute(
             f"SELECT id FROM assets WHERE owner_id = ? AND id IN ({placeholders})",
             (owner_id, *ids),
