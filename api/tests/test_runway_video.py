@@ -3,6 +3,8 @@ import httpx
 
 from app import runway_video
 
+_REAL_ASYNC_CLIENT = httpx.AsyncClient
+
 
 class FakeAsyncClient:
     def __init__(self, response):
