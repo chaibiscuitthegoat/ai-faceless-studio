@@ -18,6 +18,7 @@ from .video_archive import download_runway_output
 from .video_render import render_video
 from .audio_provider import audio_provider_status, synthesize_speech, create_srt
 from .sfx_provider import sound_effects_provider_status, generate_sound_effect
+from .music_provider import music_provider_status, generate_instrumental_music
 from .chat_studio import provider_status as chat_provider_status, reply as chat_reply
 from .storage import create_asset, get_auto_job, update_auto_job, create_project, save_production_board
 
@@ -237,7 +238,39 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
         if narration_text.strip() and audio_provider_status()["configured"]:
             audio_bytes, audio_format = await synthesize_speech(narration_text[:5000], voice="alloy", response_format="mp3")
             audio_info = {"format": audio_format, "size_bytes": len(audio_bytes)}
-        final_bytes = await asyncio.to_thread(render_video, clips, ratio, audio_bytes, subtitles_srt or None, sound_effects=sound_effect_tracks)
+        music_bytes = None
+        music_asset = None
+        music_info = None
+        music_status = music_provider_status()
+        if os.getenv("AUTO_STUDIO_MUSIC_ENABLED", "").strip().lower() == "true" and music_status["configured"]:
+            _progress(job_id, owner_id, "running", "generating_music", 77, "Composing an original instrumental score.")
+            scene_duration = sum(max(1, min(60, int(item.get("duration_seconds", 8)))) for item in board_items)
+            music_prompt = (
+                f"Create one cohesive original instrumental background score for a {style} {output_format}. "
+                "No vocals, no lyrics, no recognizable melodies, no imitation of existing artists or songs. "
+                "The arrangement should evolve naturally with the scene progression, use gentle transitions between sections, "
+                "leave clear space for spoken narration and sound effects, and resolve cleanly at the end. "
+                f"Creator brief: {prompt}. Scene progression: " +
+                "; ".join(f"{i}. {item['title']}: {item['description'][:300]}" for i, item in enumerate(board_items, 1))
+            )
+            music_bytes, music_info = await generate_instrumental_music(music_prompt, scene_duration)
+            music_id = str(uuid4())
+            music_key = f"projects/{project_id}/audio/{music_id}.mp3"
+            await asyncio.to_thread(upload_bytes, music_key, music_bytes, "audio/mpeg")
+            music_asset = create_asset({
+                "id": music_id, "project_id": project_id,
+                "name": f"{title} — Original Instrumental Score",
+                "asset_type": "audio", "source_url": f"s3://{os.getenv('S3_BUCKET').strip()}/{music_key}",
+                "provider": "elevenlabs-music", "prompt": music_prompt, "created_at": _now(),
+                "metadata": {"storage_key": music_key, "content_type": "audio/mpeg",
+                             "size_bytes": len(music_bytes), "durable": True, "auto_job_id": job_id,
+                             "duration_seconds": scene_duration, "mix_gain": 0.18, "provider_info": music_info},
+                "owner_id": owner_id
+            })
+        final_bytes = await asyncio.to_thread(
+            render_video, clips, ratio, audio_bytes, subtitles_srt or None,
+            music=music_bytes, sound_effects=sound_effect_tracks
+        )
         subtitle_asset = None
         if subtitles_srt:
             subtitle_id = str(uuid4())
@@ -266,7 +299,7 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
         _progress(job_id, owner_id, "completed", "complete", 100, "Your final MP4 is rendered and saved in My Assets.", {
             "project_id": project_id, "project_title": title,
             "asset_ids": [a["id"] for a, _ in archived], "final_asset": final_asset,
-            "subtitle_asset": subtitle_asset, "sound_design_asset": sound_design_asset, "sound_design_status": sound_design.get("status"), "sound_effect_assets": sound_effect_assets, "sound_effects_generated": len(sound_effect_assets), "audio_generated": bool(audio_info), "audio_info": audio_info,
+            "subtitle_asset": subtitle_asset, "sound_design_asset": sound_design_asset, "sound_design_status": sound_design.get("status"), "sound_effect_assets": sound_effect_assets, "sound_effects_generated": len(sound_effect_assets), "music_asset": music_asset, "music_generated": bool(music_info), "music_info": music_info, "audio_generated": bool(audio_info), "audio_info": audio_info,
             "download_url": download_url, "size_bytes": len(final_bytes)
         })
     except Exception as exc:
