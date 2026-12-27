@@ -232,3 +232,44 @@ def test_s3_adapter_requires_bucket_and_credentials(monkeypatch):
         assert False, "Expected missing storage configuration to be rejected"
     except MediaStorageNotConfigured:
         pass
+
+
+
+def test_asset_metadata_can_be_renamed_and_reassigned(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "asset-update.db")
+    with TestClient(app) as client:
+        first = client.post("/api/projects", json={"brief": "First creative project"}).json()["project"]
+        second = client.post("/api/projects", json={"brief": "Second creative project"}).json()["project"]
+        created = client.post("/api/assets", json={
+            "name": "Draft image", "asset_type": "image",
+            "source_url": "https://cdn.example.test/draft.png",
+            "project_id": first["id"], "provider": "test"
+        })
+        asset_id = created.json()["asset"]["id"]
+
+        renamed = client.patch(f"/api/assets/{asset_id}", json={"name": "Final cover"})
+        assert renamed.status_code == 200
+        assert renamed.json()["asset"]["name"] == "Final cover"
+        assert renamed.json()["asset"]["project_id"] == first["id"]
+
+        reassigned = client.patch(f"/api/assets/{asset_id}", json={"project_id": second["id"]})
+        assert reassigned.status_code == 200
+        assert reassigned.json()["asset"]["project_id"] == second["id"]
+
+        unassigned = client.patch(f"/api/assets/{asset_id}", json={"project_id": None})
+        assert unassigned.status_code == 200
+        assert unassigned.json()["asset"]["project_id"] is None
+
+
+def test_asset_update_rejects_missing_asset_or_project(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "asset-update-missing.db")
+    with TestClient(app) as client:
+        missing_asset = client.patch("/api/assets/missing", json={"name": "Renamed"})
+        assert missing_asset.status_code == 404
+        created = client.post("/api/assets", json={
+            "name": "Draft", "asset_type": "image",
+            "source_url": "https://cdn.example.test/draft.png"
+        })
+        asset_id = created.json()["asset"]["id"]
+        missing_project = client.patch(f"/api/assets/{asset_id}", json={"project_id": "missing"})
+        assert missing_project.status_code == 404
