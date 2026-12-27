@@ -66,7 +66,12 @@ async def api_info():
 
 
 
-@app.get("/api/chat/status", tags=["chat-studio"])\nasync def get_chat_status():\n    return chat_provider_status()\n\n\nclass ChatConversationCreate(BaseModel):
+@app.get("/api/chat/status", tags=["chat-studio"])
+async def get_chat_status():
+    return chat_provider_status()
+
+
+class ChatConversationCreate(BaseModel):
     title: str = Field(default="New conversation", min_length=1, max_length=80)
 
 
