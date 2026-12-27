@@ -341,6 +341,15 @@ reviewing provider billing. At most one selected cue per scene (up to four in
 the current workflow) is generated. Without this opt-in, the cue sheet remains
 production guidance only and no sound-effect generation request is sent.
 
+Auto Studio can also compose an original instrumental score with the ElevenLabs
+Music API (Music v2.5 by default). The score prompt incorporates the creator brief,
+visual style, and scene progression; the generated track is archived as a private
+audio asset and mixed beneath narration and effects. This is also disabled by
+default. The account owner must separately set AUTO_STUDIO_MUSIC_ENABLED=true
+alongside ELEVENLABS_API_KEY after reviewing provider billing. The generated
+score is a single evolving track, not independently composed stems or
+frame-accurate adaptive music.
+
 Current scope: up to four video scenes, sequential provider polling, private
 archival, and hard-cut MP4 assembly. When the AI chat provider is configured,
 Auto Studio drafts an original voiceover script. When the text-to-speech provider
@@ -348,5 +357,5 @@ is also configured, it synthesizes narration and mixes it into the final MP4.
 Auto Studio creates an editable SRT file and embeds a soft subtitle track in the
 MP4; subtitle timing is estimated from text and should be reviewed. If either
 optional provider is unavailable, the video can still complete without generated
-voice audio (and scene-description captions may be used). Automatic AI music generation, transitions, caption burn-in, waveform-aligned
-subtitles, durable queue recovery, and YouTube publishing are not included. Image-set output is not supported.
+voice audio (and scene-description captions may be used). Transitions, caption burn-in, waveform-aligned subtitles, durable queue recovery,
+and YouTube publishing are not included. Image-set output is not supported.
