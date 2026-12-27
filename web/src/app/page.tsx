@@ -60,6 +60,7 @@ export default function Home() {
   const [editingAssetId, setEditingAssetId] = useState<string | null>(null);
   const [assetNameDraft, setAssetNameDraft] = useState("");
   const [assetBusy, setAssetBusy] = useState(false);
+  const [confirmDeleteAssetId, setConfirmDeleteAssetId] = useState<string | null>(null);
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
   const [projectNameDraft, setProjectNameDraft] = useState("");
@@ -157,6 +158,19 @@ export default function Home() {
       setAssets(current => current.map(asset => asset.id === assetId ? data.asset : asset));
       setEditingAssetId(null); setNotice("Asset details updated.");
     } catch (error) { setNotice(error instanceof Error ? error.message : "Could not update this asset."); }
+    finally { setAssetBusy(false); }
+  }
+
+  async function deleteAsset(assetId: string) {
+    setAssetBusy(true); setNotice("");
+    try {
+      const response = await apiFetch(API + "/api/assets/" + assetId, { method: "DELETE" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not delete this asset.");
+      setAssets(current => current.filter(asset => asset.id !== assetId));
+      setConfirmDeleteAssetId(null); setEditingAssetId(null);
+      setNotice(data.stored_file_deleted ? "Asset and private stored file deleted." : "Asset reference deleted.");
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not delete this asset."); }
     finally { setAssetBusy(false); }
   }
 
@@ -405,6 +419,7 @@ export default function Home() {
               <p>{asset.prompt || "No prompt saved."}</p>
               <label className="asset-project-label">Project<select className="profile-style" value={asset.project_id || ""} onChange={e => void updateAssetDetails(asset.id, { project_id: e.target.value || null })} disabled={assetBusy}><option value="">Unassigned</option>{projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
               <a className="card-link" href={asset.metadata.storage_key ? API + "/api/assets/" + asset.id + "/download" : asset.source_url} target="_blank" rel="noreferrer">Open {asset.metadata.storage_key ? "stored file" : "source"} ↗</a>
+              {confirmDeleteAssetId === asset.id ? <div className="asset-edit-row"><span>{asset.metadata.storage_key ? "Permanently delete this asset and its private file?" : "Delete this saved asset reference?"}</span><button onClick={() => void deleteAsset(asset.id)} disabled={assetBusy}>Confirm delete</button><button className="text-button" onClick={() => setConfirmDeleteAssetId(null)}>Keep asset</button></div> : <button className="text-button" onClick={() => setConfirmDeleteAssetId(asset.id)}>Delete asset</button>}
               <span className="card-link">{new Date(asset.created_at).toLocaleString()}</span>
             </article>)}
           </div> : <p className="subhead">{assets.length ? "No assets match these filters." : "No assets saved yet. Generate an image or video and use its Save to My Assets action."}</p>}
