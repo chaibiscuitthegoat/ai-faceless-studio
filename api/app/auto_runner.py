@@ -1,0 +1,135 @@
+"""Asynchronous Auto Studio video production runner.
+
+Generation is explicitly gated by AUTO_STUDIO_GENERATION_ENABLED=true so an
+account owner must enable provider usage on the server before any paid job can run.
+"""
+import asyncio
+import os
+from datetime import datetime, timezone
+from uuid import uuid4
+
+import httpx
+
+from .director import create_plan
+from .media_storage import upload_bytes, create_download_url
+from .runway_video import create_video_task, get_video_task
+from .video_archive import download_runway_output
+from .video_render import render_video
+from .storage import create_asset, get_auto_job, update_auto_job, create_project, save_production_board
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _progress(job_id, owner_id, status, stage, percent, message, extra=None):
+    current = get_auto_job(job_id, owner_id)
+    details = (current or {}).get("details") or {}
+    if extra:
+        details.update(extra)
+    update_auto_job(job_id, owner_id, {
+        "status": status, "stage": stage, "progress": percent,
+        "message": message, "details": details, "updated_at": _now()
+    })
+
+
+async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, output_format: str):
+    project_id = None
+    try:
+        if os.getenv("AUTO_STUDIO_GENERATION_ENABLED", "").strip().lower() != "true":
+            raise RuntimeError("Automatic generation is disabled. The account owner must enable AUTO_STUDIO_GENERATION_ENABLED after reviewing provider costs.")
+        required = ("RUNWAYML_API_SECRET", "S3_BUCKET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "RUNWAY_OUTPUT_HOSTS")
+        missing = [key for key in required if not os.getenv(key, "").strip()]
+        if missing:
+            raise RuntimeError("Auto Studio setup is incomplete. Configure the video provider, private storage, and trusted Runway output hosts on the API server.")
+        if output_format == "image-set":
+            raise RuntimeError("Image-set auto production is not supported by this video workflow yet.")
+        _progress(job_id, owner_id, "running", "planning", 5, "Creating the production plan.")
+        brief = f"Create a {output_format} in {style} style. Include clear scene-level visual directions in the workflow actions. Creator brief: {prompt}"
+        plan, planner = await create_plan(brief)
+        project_id = str(uuid4())
+        title = str(plan.get("project_title") or "Auto Studio production")[:120]
+        create_project(project_id, title, brief, _now(), owner_id)
+        workflow = [item for item in plan.get("workflow", []) if isinstance(item, dict)]
+        scenes = workflow[:4]
+        if not scenes:
+            raise RuntimeError("The AI planner did not return any production scenes.")
+        board_items = []
+        for index, scene in enumerate(scenes, 1):
+            board_items.append({
+                "id": str(uuid4()), "scene_number": index,
+                "title": str(scene.get("step") or f"Scene {index}")[:120],
+                "description": str(scene.get("action") or "")[:2000],
+                "duration_seconds": 8, "transition": "cut", "status": "planned",
+                "asset_ids": [], "narration": ""
+            })
+        save_production_board(project_id, owner_id, f"{title} — Auto Production", "in-production", board_items,
+            f"Style: {style}\nOutput: {output_format}\n\n{plan.get('summary','')}", _now())
+        _progress(job_id, owner_id, "running", "generating_video", 10, f"Generating {len(scenes)} video scenes.", {
+            "project_id": project_id, "project_title": title, "planner": planner,
+            "scene_count": len(scenes), "completed_scenes": 0, "asset_ids": []
+        })
+        archived = []
+        ratio = "720:1280" if output_format in ("youtube-short", "social-reel", "story-video") else "1280:720"
+        for index, scene in enumerate(scenes, 1):
+            visual_prompt = str(scene.get("action") or scene.get("step") or prompt).strip()
+            full_prompt = f"{style} visual style. {visual_prompt}. Based on creator brief: {prompt}. Consistent visual language, coherent motion, no text overlays."
+            task = await create_video_task(full_prompt[:1000], ratio)
+            task_id = task["task_id"]
+            _progress(job_id, owner_id, "running", "generating_video", 10 + int((index - 1) / len(scenes) * 55),
+                f"Scene {index} of {len(scenes)} submitted to video provider.", {"current_task_id": task_id})
+            completed = None
+            for attempt in range(36):
+                await asyncio.sleep(10)
+                completed = await get_video_task(task_id)
+                if completed.get("status") in ("SUCCEEDED", "FAILED", "CANCELLED"):
+                    break
+                _progress(job_id, owner_id, "running", "generating_video",
+                    10 + int((index - 1) / len(scenes) * 55),
+                    f"Waiting for scene {index} of {len(scenes)}.")
+            if not completed or completed.get("status") != "SUCCEEDED" or not completed.get("output_url"):
+                raise RuntimeError(f"Video provider did not complete scene {index}. Check the provider task and retry the production.")
+            video_bytes = await download_runway_output(completed["output_url"])
+            asset_id = str(uuid4())
+            key = f"projects/{project_id}/videos/{asset_id}.mp4"
+            await asyncio.to_thread(upload_bytes, key, video_bytes, "video/mp4")
+            asset = create_asset({
+                "id": asset_id, "project_id": project_id, "name": f"Auto Studio scene {index}",
+                "asset_type": "video", "source_url": f"s3://{os.getenv('S3_BUCKET').strip()}/{key}",
+                "provider": "runway", "prompt": full_prompt, "created_at": _now(),
+                "metadata": {"storage_key": key, "content_type": "video/mp4", "size_bytes": len(video_bytes),
+                             "durable": True, "task_id": task_id, "auto_job_id": job_id},
+                "owner_id": owner_id
+            })
+            archived.append((asset, key))
+            board_items[index - 1]["asset_ids"] = [asset_id]
+            board_items[index - 1]["status"] = "complete"
+            save_production_board(project_id, owner_id, f"{title} — Auto Production", "in-production",
+                board_items, f"Style: {style}\nOutput: {output_format}\n\n{plan.get('summary','')}", _now())
+            _progress(job_id, owner_id, "running", "generating_video",
+                10 + int(index / len(scenes) * 60),
+                f"Scene {index} of {len(scenes)} generated and archived.",
+                {"completed_scenes": index, "asset_ids": [a["id"] for a, _ in archived]})
+        _progress(job_id, owner_id, "running", "rendering", 78, "Assembling the final MP4.")
+        clips = [await asyncio.to_thread(__import__("app.media_storage", fromlist=["download_bytes"]).download_bytes, key) for _, key in archived]
+        final_bytes = await asyncio.to_thread(render_video, clips, ratio, None)
+        final_id = str(uuid4())
+        final_key = f"projects/{project_id}/renders/{final_id}.mp4"
+        await asyncio.to_thread(upload_bytes, final_key, final_bytes, "video/mp4")
+        final_asset = create_asset({
+            "id": final_id, "project_id": project_id, "name": f"{title} — Final MP4",
+            "asset_type": "video", "source_url": f"s3://{os.getenv('S3_BUCKET').strip()}/{final_key}",
+            "provider": "auto-studio-render", "prompt": prompt, "created_at": _now(),
+            "metadata": {"storage_key": final_key, "content_type": "video/mp4", "size_bytes": len(final_bytes),
+                         "durable": True, "rendered": True, "source_asset_ids": [a["id"] for a, _ in archived]},
+            "owner_id": owner_id
+        })
+        download_url = await asyncio.to_thread(create_download_url, final_key)
+        _progress(job_id, owner_id, "completed", "complete", 100, "Your final MP4 is rendered and saved in My Assets.", {
+            "project_id": project_id, "project_title": title,
+            "asset_ids": [a["id"] for a, _ in archived], "final_asset": final_asset,
+            "download_url": download_url, "size_bytes": len(final_bytes)
+        })
+    except Exception as exc:
+        safe_message = str(exc)[:500] or "Auto Studio production failed."
+        _progress(job_id, owner_id, "failed", "failed", 0, safe_message, {"project_id": project_id})
