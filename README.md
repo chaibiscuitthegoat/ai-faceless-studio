@@ -172,3 +172,20 @@ New authenticated API routes:
 Deleting a folder only moves its assets to Unfiled; it never deletes asset records or stored media. Bulk asset deletion uses the existing owner-scoped deletion path, including private-object safety validation. Folder names are unique per account (case-insensitive). Existing assets receive a null folder, no tags, and a non-favorite state through an additive SQLite migration.
 
 Library storage totals are estimates based on recorded media byte sizes. External files and provider URLs are not included unless their size metadata is known. Duplicate detection compares matching stored object keys, content hashes, or source URLs; it only flags possible duplicates and does not automatically remove anything.
+
+
+## Phase 3: Chat Studio
+
+Chat Studio adds authenticated, private conversations to the workspace. Conversation history and messages are stored in the application database and scoped to the signed-in user.
+
+API routes:
+
+- `GET /api/chat/conversations` — list the current user's conversations.
+- `POST /api/chat/conversations` — create a conversation.
+- `GET /api/chat/conversations/{conversation_id}` — retrieve a conversation and its messages.
+- `POST /api/chat/conversations/{conversation_id}/messages` — save a user message and request an assistant reply.
+- `DELETE /api/chat/conversations/{conversation_id}` — delete a conversation and its messages.
+
+Chat uses the configured OpenAI-compatible provider through the server-side `AI_BASE_URL`, `AI_API_KEY`, and `AI_MODEL` settings. The browser never receives the provider key. Without provider configuration, Chat Studio explicitly labels its limited response mode as `starter-chat`; this is not represented as a full AI model response. Provider-backed chat uses a concise creative-copilot system prompt and the latest 20 messages as context. Individual message size is limited to 12,000 characters and assistant output is capped before storage.
+
+Chat history is private to the authenticated owner. The workspace provides a responsive conversation list, message view, starter prompts, and a mobile-friendly composer. Chat currently provides conversational planning and creative assistance; direct one-click handoff to each studio and streaming responses are future enhancements.
