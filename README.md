@@ -2,34 +2,60 @@
 
 **One Studio. Endless Possibilities.**
 
-AI Faceless Studio is a responsive, modular creative workspace for planning and producing faceless content and other digital projects. The product is being built incrementally, with working features prioritized over decorative mockups.
+A responsive, modular creative workspace for planning and producing faceless content and other digital projects.
 
-## Product direction
+## Current working milestone
 
-- AI Director: orchestrate creative workflows and keep the user in control of consequential actions.
-- Creative studios: image, design, audio, animation, storyboards, characters, worlds, and video clipping.
-- YouTube research: analyze public channel/video information through permitted APIs and sources.
-- Game Development Studio: support project planning and development workflows for common engines.
-- Projects and assets: organize generated assets, drafts, exports, and project history.
-- Hybrid AI: support local and hosted providers through replaceable adapters.
+- Responsive Next.js dashboard for desktop and mobile.
+- FastAPI backend with health endpoint.
+- Project creation and project listing endpoints.
+- SQLite persistence for locally saved projects.
+- AI provider integrations and media generation are not connected yet; the interface labels these as future milestones.
 
-## Architecture principles
+## Run locally
 
-1. PC and mobile responsive from the first milestone.
-2. Modular, provider-agnostic integrations; never expose provider secrets in browser code.
-3. Accessible, performant UI with restrained visual effects.
-4. Real loading, error, empty, and success states for every functional workflow.
-5. User approval before publishing, spending credits, deleting data, or other consequential actions.
-6. Use official APIs and authorized sources; do not rely on unauthorized scraping.
+Requirements: Node.js 20+, Python 3.11+.
 
-## Planned foundation
+### 1. Start the API
 
-- `web/`: TypeScript web application and responsive studio interface.
-- `api/`: Python API for health checks and future orchestration services.
+```bash
+cd api
+python -m venv .venv
+# Windows: .venv\\Scripts\\activate
+# macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+uvicorn app.main:app --reload --port 8000
+```
+
+API health: http://localhost:8000/health  
+Interactive API docs: http://localhost:8000/docs
+
+The API creates `studio.db` automatically in the repository root on first startup.
+
+### 2. Start the web app
+
+In a second terminal:
+
+```bash
+cd web
+cp .env.example .env.local
+npm install
+npm run dev
+```
+
+Open http://localhost:3000.
+
+## Architecture direction
+
+- `web/`: Next.js App Router, React, TypeScript, responsive workspace.
+- `api/`: FastAPI endpoints, validation, project persistence, future orchestration.
 - `docs/`: architecture and implementation notes.
+- Planned: provider adapters, background jobs, media storage, authentication, analytics, and studio-specific workflows.
 
-The implementation is delivered in small, verifiable milestones. Features are not described as available until their integrations and behavior have been tested.
+## Security principles
 
-## Status
-
-Repository initialized. The first implementation milestone establishes the web and API foundations before adding studio modules.
+- Provider credentials stay server-side and must never be exposed in browser code.
+- Use official APIs and authorized data sources.
+- Ask for confirmation before publishing, paid generation, or destructive actions.
+- Do not label a provider workflow operational until its backend integration has been configured and tested.
