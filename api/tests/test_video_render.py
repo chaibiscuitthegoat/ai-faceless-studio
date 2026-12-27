@@ -135,3 +135,30 @@ def test_renderer_mixes_generated_music_with_timed_effects_and_bounds_duration(m
     assert "adelay=8000|8000" in command
     assert "amix=inputs=3" in command
     assert "-shortest" in calls[-1]
+
+
+def test_renderer_applies_fade_transition_to_each_scene_without_duration_guessing(monkeypatch):
+    calls = []
+    fake_ffmpeg = SimpleNamespace(get_ffmpeg_exe=lambda: "ffmpeg-test")
+    monkeypatch.setitem(sys.modules, "imageio_ffmpeg", fake_ffmpeg)
+
+    def fake_run(command, check, capture_output, timeout):
+        calls.append(command)
+        with open(command[-1], "wb") as output:
+            output.write(b"rendered")
+
+    monkeypatch.setattr(video_render.subprocess, "run", fake_run)
+    result = video_render.render_video([b"scene-one", b"scene-two"], transition="fade")
+    assert result == b"rendered"
+    normalization_commands = [command for command in calls if "normalized-" in command[-1]]
+    assert len(normalization_commands) == 2
+    assert all("fade=t=in:st=0:d=0.35" in command for command in normalization_commands)
+
+
+def test_renderer_rejects_unknown_scene_transition():
+    try:
+        video_render.render_video([b"clip"], transition="dissolve")
+    except ValueError as exc:
+        assert "Unsupported scene transition" in str(exc)
+    else:
+        raise AssertionError("Expected unsupported transition to be rejected.")
