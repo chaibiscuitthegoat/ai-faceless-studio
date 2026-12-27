@@ -1,8 +1,18 @@
 # Architecture
 
-## Milestone 1 — Foundation
+## AI Director planning
 
-Establish a responsive Next.js + TypeScript web shell and a small FastAPI service. Keep the interface honest about which capabilities are planned versus operational.
+The AI Director exposes a provider-neutral planning endpoint. When configured with an OpenAI-compatible chat-completions endpoint, it asks the model for a structured production blueprint. Without credentials, it uses a clearly identified deterministic starter planner. The fallback is not represented as model-generated AI.
+
+### AI provider environment
+
+Configure these values in `api/.env` (never in frontend environment variables):
+
+- `AI_BASE_URL`: provider API base URL, without the `/chat/completions` suffix.
+- `AI_API_KEY`: secret API key.
+- `AI_MODEL`: model identifier.
+
+The adapter uses the OpenAI-compatible `POST /chat/completions` contract and requests JSON output. Provider credentials remain server-side.
 
 ## Target platform layers
 
@@ -20,7 +30,7 @@ Establish a responsive Next.js + TypeScript web shell and a small FastAPI servic
 - Track job state and surface progress, failure, and retry behavior.
 - Use official APIs and permitted public data sources.
 
-## Next milestones
+## Planned sequence
 
 1. Project persistence and API configuration.
 2. AI Director conversation and workflow planning.
