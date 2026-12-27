@@ -265,3 +265,42 @@ The authenticated `POST /api/projects/{project_id}/render` route assembles alrea
 - Requires configured S3-compatible private storage and the `imageio-ffmpeg` package. The renderer runs on the API server; production deployments should provide adequate CPU, memory, temporary disk, and request timeout capacity.
 - The current renderer concatenates clips with hard cuts and normalizes dimensions/frame rate. It does not yet implement timeline-position editing, animated transitions, caption burn-in, multi-track mixing, background music ducking, or a durable asynchronous render queue.
 - Auto Studio still needs to automate scene generation and connect generated clips/narration to this render endpoint before it can promise prompt-to-finished-output in one click.
+
+
+## YouTube Channel Intelligence (read-only)
+
+The YouTube workspace connects a channel using Google OAuth with the read-only
+`youtube.readonly` and `yt-analytics.readonly` scopes. It can display channel
+statistics, recent uploads, 28-day YouTube Analytics reports, public topic/video
+trend research, and AI title suggestions grounded in the channel's recent title style.
+Title suggestions are original recommendations, not copied titles or performance
+guarantees. No upload, edit, comment, or delete scope is requested.
+
+Configure these values on the API server (never in browser code):
+
+```env
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+GOOGLE_REDIRECT_URI=https://YOUR_API_HOST/api/youtube/oauth/callback
+YOUTUBE_TOKEN_ENCRYPTION_KEY=
+YOUTUBE_OAUTH_STATE_SECRET=
+YOUTUBE_DATA_API_KEY=
+YOUTUBE_APP_RETURN_URL=https://YOUR_WEB_APP
+```
+
+Generate a Fernet key for `YOUTUBE_TOKEN_ENCRYPTION_KEY` using
+`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
+and a long random secret for `YOUTUBE_OAUTH_STATE_SECRET`. In Google Cloud Console,
+enable YouTube Data API v3 and YouTube Analytics API, configure the OAuth consent
+screen, and register the exact redirect URI. Google may require app verification
+or test-user configuration. The OAuth callback is bound to the signed-in app user
+using a short-lived signed state value; refresh tokens are encrypted at rest.
+Do not commit credentials or share them in chat. Public trend search also requires
+a YouTube Data API key and consumes that project's quota.
+
+Endpoints: `GET /api/youtube/status`, `GET /api/youtube/connect`,
+`GET /api/youtube/oauth/callback`, `GET /api/youtube/overview`,
+`POST /api/youtube/trends`, `POST /api/youtube/title-ideas`, and
+`DELETE /api/youtube/connection`. All user data endpoints are owner-scoped.
+The current integration is read-only; scheduled background monitoring and automatic
+alerts are not yet implemented.
