@@ -182,3 +182,53 @@ def test_generated_image_is_archived_to_private_object_storage(tmp_path, monkeyp
         download = client.get(f"/api/assets/{payload['asset_id']}/download", follow_redirects=False)
         assert download.status_code == 307
         assert download.headers["location"] == "https://storage.example.test/signed-image"
+
+
+def test_s3_adapter_uploads_private_object_and_signs_download(monkeypatch):
+    from app import media_storage
+
+    calls = {}
+    class FakeS3Client:
+        def put_object(self, **kwargs):
+            calls["put"] = kwargs
+        def generate_presigned_url(self, operation, Params, ExpiresIn):
+            calls["signed"] = {"operation": operation, "params": Params, "expires": ExpiresIn}
+            return "https://private.example.test/signed"
+
+    monkeypatch.setenv("S3_BUCKET", "studio-private")
+    monkeypatch.setenv("S3_ACCESS_KEY_ID", "test-access")
+    monkeypatch.setenv("S3_SECRET_ACCESS_KEY", "test-secret")
+    monkeypatch.setenv("S3_REGION", "auto")
+    monkeypatch.setenv("S3_ENDPOINT_URL", "https://objects.example.test")
+    monkeypatch.setattr(media_storage, "_client", lambda: FakeS3Client())
+
+    assert media_storage.storage_status()["configured"] is True
+    assert media_storage.upload_bytes("projects/p1/image.png", b"png-data", "image/png") == "projects/p1/image.png"
+    url = media_storage.create_download_url("projects/p1/image.png")
+
+    assert calls["put"]["Bucket"] == "studio-private"
+    assert calls["put"]["Key"] == "projects/p1/image.png"
+    assert calls["put"]["ContentType"] == "image/png"
+    assert calls["put"]["ServerSideEncryption"] == "AES256"
+    assert calls["signed"]["operation"] == "get_object"
+    assert calls["signed"]["expires"] == 300
+    assert url == "https://private.example.test/signed"
+
+
+def test_s3_adapter_requires_bucket_and_credentials(monkeypatch):
+    from app.media_storage import MediaStorageNotConfigured, create_download_url, upload_bytes
+
+    monkeypatch.delenv("S3_BUCKET", raising=False)
+    monkeypatch.delenv("S3_ACCESS_KEY_ID", raising=False)
+    monkeypatch.delenv("S3_SECRET_ACCESS_KEY", raising=False)
+
+    try:
+        upload_bytes("x.png", b"x", "image/png")
+        assert False, "Expected missing storage configuration to be rejected"
+    except MediaStorageNotConfigured:
+        pass
+    try:
+        create_download_url("x.png")
+        assert False, "Expected missing storage configuration to be rejected"
+    except MediaStorageNotConfigured:
+        pass
