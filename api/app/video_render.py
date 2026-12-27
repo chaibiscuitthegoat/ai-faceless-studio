@@ -21,6 +21,7 @@ def render_video(
     ratio: str = "1280:720",
     audio: bytes | None = None,
     subtitles_srt: str | None = None,
+    music: bytes | None = None,
 ) -> bytes:
     """Normalize owned source clips and assemble a downloadable MP4."""
     if not clips or len(clips) > MAX_RENDER_CLIPS:
@@ -31,6 +32,8 @@ def render_video(
         raise ValueError("Combined video inputs exceed the 1 GB render limit.")
     if audio is not None and len(audio) > MAX_AUDIO_BYTES:
         raise ValueError("Narration audio exceeds the 200 MB render limit.")
+    if music is not None and len(music) > MAX_AUDIO_BYTES:
+        raise ValueError("Background music exceeds the 200 MB render limit.")
 
     try:
         import imageio_ffmpeg
@@ -71,21 +74,33 @@ def render_video(
 
         final = root / "final.mp4"
         command = [ffmpeg, "-y", "-v", "error", "-i", str(joined)]
+        input_index = 1
         if audio:
             audio_path = root / "narration.audio"
             audio_path.write_bytes(audio)
             command.extend(["-i", str(audio_path)])
+            input_index += 1
+        music_index = None
+        if music:
+            music_path = root / "background-music.audio"
+            music_path.write_bytes(music)
+            command.extend(["-stream_loop", "-1", "-i", str(music_path)])
+            music_index = input_index
+            input_index += 1
         if subtitles_srt:
             subtitle_path = root / "subtitles.srt"
             subtitle_path.write_text(subtitles_srt, encoding="utf-8")
             command.extend(["-i", str(subtitle_path)])
+            subtitle_index = input_index
         command.extend(["-map", "0:v:0", "-c:v", "copy"])
-        input_index = 1
-        if audio:
-            command.extend(["-map", f"{input_index}:a:0", "-c:a", "aac", "-b:a", "192k", "-af", "apad"])
-            input_index += 1
+        if audio and music:
+            command.extend(["-filter_complex", f"[1:a]volume=1.0[narr];[{music_index}:a]volume=0.18[music];[narr][music]amix=inputs=2:duration=first:dropout_transition=2,apad[aout]", "-map", "[aout]", "-c:a", "aac", "-b:a", "192k"])
+        elif audio:
+            command.extend(["-map", "1:a:0", "-c:a", "aac", "-b:a", "192k", "-af", "apad"])
+        elif music:
+            command.extend(["-filter_complex", f"[{music_index}:a]volume=0.18,apad[aout]", "-map", "[aout]", "-c:a", "aac", "-b:a", "192k"])
         if subtitles_srt:
-            command.extend(["-map", f"{input_index}:0", "-c:s", "mov_text"])
+            command.extend(["-map", f"{subtitle_index}:0", "-c:s", "mov_text"])
         command.extend(["-movflags", "+faststart", str(final)])
         try:
             subprocess.run(command, check=True, capture_output=True, timeout=900)
