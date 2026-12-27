@@ -331,6 +331,13 @@ video duration and mixes it at a restrained level beneath narration. The music
 track must be an owner-owned audio asset archived under the project's private
 audio storage prefix. This is a user-selected soundtrack, not AI music generation.
 
+Auto Studio also creates a per-scene sound-design cue sheet (foley, ambience,
+transition, and impact suggestions) and saves it as a private JSON document in
+My Assets. This is production direction only: it does not generate or mix
+sound-effect audio automatically yet. The cue sheet uses the configured AI chat
+provider when available; otherwise it contains clearly labeled generic ambience
+placeholders.
+
 Current scope: up to four video scenes, sequential provider polling, private
 archival, and hard-cut MP4 assembly. When the AI chat provider is configured,
 Auto Studio drafts an original voiceover script. When the text-to-speech provider
