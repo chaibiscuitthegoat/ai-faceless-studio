@@ -494,5 +494,6 @@ def update_chat_title(conversation_id: str, owner_id: str, title: str) -> None:
 
 def delete_chat_conversation(conversation_id: str, owner_id: str) -> bool:
     with connect() as db:
+        db.execute("DELETE FROM chat_messages WHERE conversation_id = ? AND owner_id = ?", (conversation_id, owner_id))
         cursor = db.execute("DELETE FROM chat_conversations WHERE id = ? AND owner_id = ?", (conversation_id, owner_id))
         return cursor.rowcount > 0
