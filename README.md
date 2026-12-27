@@ -263,7 +263,7 @@ The authenticated `POST /api/projects/{project_id}/render` route assembles alrea
 - The endpoint rejects foreign-owner assets, assets from other projects, and external/temporary provider URLs.
 - Limits: 1–20 clips, 1 GB combined video input, 200 MB narration input, and a 15-minute FFmpeg timeout per render stage.
 - Requires configured S3-compatible private storage and the `imageio-ffmpeg` package. The renderer runs on the API server; production deployments should provide adequate CPU, memory, temporary disk, and request timeout capacity.
-- The current renderer concatenates clips with hard cuts and normalizes dimensions/frame rate. It does not yet implement timeline-position editing, animated transitions, caption burn-in, multi-track mixing, background music ducking, or a durable asynchronous render queue.
+- The renderer normalizes dimensions/frame rate and supports a simple fade-up-from-black transition at each scene boundary, alongside hard cuts. Auto Studio currently uses the fade transition by default. It does not yet implement cross-dissolves, motion transitions, timeline-position editing, caption burn-in, advanced multi-track mixing, background music ducking, or a durable asynchronous render queue.
 - Auto Studio still needs to automate scene generation and connect generated clips/narration to this render endpoint before it can promise prompt-to-finished-output in one click.
 
 
