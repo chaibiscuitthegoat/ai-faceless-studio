@@ -93,6 +93,7 @@ def test_auto_job_endpoint_replays_same_idempotency_key_without_queuing_duplicat
     monkeypatch.setattr(storage, "DB_PATH", tmp_path / "auto-idempotency-api.db")
     storage.initialize()
     monkeypatch.setenv("AUTO_STUDIO_GENERATION_ENABLED", "true")
+    monkeypatch.setenv("RUNWAY_OUTPUT_HOSTS", "cdn.example.com")
     monkeypatch.setattr("app.main.storage_status", lambda: {"configured": True})
     monkeypatch.setattr("app.main.video_provider_status", lambda: {"runway": {"configured": True}})
     monkeypatch.setattr("app.main.youtube.status", lambda owner_id: {"connected": False})
