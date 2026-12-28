@@ -172,3 +172,61 @@ def test_scene_aligned_srt_skips_missing_scene_timing():
         {"scenes": []},
     )
     assert srt == ""
+
+
+
+def test_word_aligned_srt_uses_provider_word_timestamps():
+    srt = audio_provider.create_word_aligned_srt([
+        {"word": "Hello", "start": 0.12, "end": 0.42},
+        {"word": "there.", "start": 0.45, "end": 0.88},
+        {"word": "Welcome", "start": 1.1, "end": 1.55},
+        {"word": "back.", "start": 1.56, "end": 1.9},
+    ], max_words=2)
+    assert "00:00:00,120 --> 00:00:00,880" in srt
+    assert "Hello there." in srt
+    assert "00:00:01,100 --> 00:00:01,900" in srt
+    assert "Welcome back." in srt
+    assert srt.endswith("\\n")
+
+
+def test_word_aligned_srt_skips_invalid_and_non_monotonic_words():
+    srt = audio_provider.create_word_aligned_srt([
+        {"word": "First", "start": 0.0, "end": 0.4},
+        {"word": "Bad", "start": 0.2, "end": 0.5},
+        {"word": "Second", "start": 0.5, "end": 0.9},
+    ])
+    assert "First Second" in srt
+    assert "Bad" not in srt
+
+
+def test_alignment_provider_posts_audio_for_word_timestamps(monkeypatch):
+    captured = {}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return {"words": [{"word": " Hello", "start": 0.1, "end": 0.4}]}
+
+    class FakeClient:
+        def __init__(self, timeout):
+            captured["timeout"] = timeout
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return None
+        async def post(self, url, headers, data, files):
+            captured.update({"url": url, "headers": headers, "data": data, "files": files})
+            return FakeResponse()
+
+    monkeypatch.setenv("AUDIO_API_BASE_URL", "https://audio.example.test/v1")
+    monkeypatch.setenv("AUDIO_API_KEY", "alignment-secret")
+    monkeypatch.setenv("AUDIO_TTS_MODEL", "tts-model")
+    monkeypatch.setenv("AUDIO_ALIGNMENT_MODEL", "whisper-align")
+    monkeypatch.setattr(audio_provider.httpx, "AsyncClient", FakeClient)
+    words = asyncio.run(audio_provider.align_speech(b"audio-bytes"))
+    assert words == [{"word": "Hello", "start": 0.1, "end": 0.4}]
+    assert captured["url"] == "https://audio.example.test/v1/audio/transcriptions"
+    assert captured["data"]["response_format"] == "verbose_json"
+    assert captured["data"]["timestamp_granularities[]"] == "word"
+    assert captured["files"]["file"][1] == b"audio-bytes"
