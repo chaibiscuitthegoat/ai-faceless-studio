@@ -83,3 +83,24 @@ def test_review_parser_does_not_create_retry_for_aligned_or_uncertain_scenes():
 def test_multi_timestamp_extraction_rejects_invalid_video():
     with pytest.raises(visual_review.VisualReviewError):
         visual_review.extract_scene_frames(b"not a video")
+
+
+def test_multi_timestamp_extraction_uses_actual_duration(monkeypatch):
+    from types import SimpleNamespace
+    import imageio_ffmpeg
+
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        if len(calls) == 1:
+            return SimpleNamespace(stderr=b"Duration: 00:00:10.00", stdout=b"")
+        return SimpleNamespace(stdout=b"\\xff\\xd8" + b"x" * 300)
+
+    monkeypatch.setattr(imageio_ffmpeg, "get_ffmpeg_exe", lambda: "ffmpeg")
+    monkeypatch.setattr(visual_review.subprocess, "run", fake_run)
+    frames = visual_review.extract_scene_frames(b"x" * 2048)
+    assert len(frames) == 3
+    assert len(calls) == 4
+    timestamps = [float(calls[index][calls[index].index("-ss") + 1]) for index in (1, 2, 3)]
+    assert timestamps == [1.5, 5.0, 8.5]
