@@ -80,3 +80,24 @@ def test_scene_retry_is_owner_scoped(monkeypatch, tmp_path):
         response = client.post("/api/auto/jobs/retry-job/scene-retry",
                                json={"scene_number": 1, "approved": True})
     assert response.status_code == 404
+
+
+def test_scene_retry_asset_validation_is_project_scoped(monkeypatch):
+    monkeypatch.setenv("S3_BUCKET", "private-media")
+    asset = {
+        "project_id": "project-1", "asset_type": "video", "provider": "runway",
+        "source_url": "s3://private-media/projects/project-1/videos/asset-1.mp4",
+        "metadata": {"storage_key": "projects/project-1/videos/asset-1.mp4"},
+    }
+    assert auto_runner._is_archived_project_video_asset(asset, "project-1") is True
+    assert auto_runner._is_archived_project_video_asset(asset, "project-2") is False
+
+
+def test_scene_retry_asset_validation_rejects_wrong_bucket_or_asset_type(monkeypatch):
+    monkeypatch.setenv("S3_BUCKET", "private-media")
+    asset = {
+        "project_id": "project-1", "asset_type": "image", "provider": "runway",
+        "source_url": "s3://other-bucket/projects/project-1/videos/asset-1.mp4",
+        "metadata": {"storage_key": "projects/project-1/videos/asset-1.mp4"},
+    }
+    assert auto_runner._is_archived_project_video_asset(asset, "project-1") is False
