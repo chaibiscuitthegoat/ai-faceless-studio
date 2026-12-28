@@ -4,6 +4,7 @@ Generation is explicitly gated by AUTO_STUDIO_GENERATION_ENABLED=true so an
 account owner must enable provider usage on the server before any paid job can run.
 """
 import asyncio
+import hashlib
 import json
 import math
 import os
@@ -330,6 +331,10 @@ async def reconcile_archived_provider_tasks(job_id: str, owner_id: str) -> dict:
         final_asset = get_asset(final_id, owner_id)
         if final_asset is None:
             final_bytes = await asyncio.to_thread(download_bytes, final_key)
+            expected_hash = str(pending_final.get("sha256") or "")
+            actual_hash = hashlib.sha256(final_bytes).hexdigest()
+            if expected_hash and actual_hash != expected_hash:
+                raise ValueError("Stored final export checksum does not match its render checkpoint.")
             expected_scenes = len(pending_final.get("source_asset_ids") or [])
             quality_report = await asyncio.to_thread(validate_rendered_mp4, final_bytes, expected_scenes)
             final_asset = create_asset({
@@ -341,7 +346,8 @@ async def reconcile_archived_provider_tasks(job_id: str, owner_id: str) -> dict:
                 "prompt": str(pending_final.get("prompt") or "")[:5000],
                 "created_at": _now(),
                 "metadata": {"storage_key": final_key, "content_type": "video/mp4",
-                             "size_bytes": len(final_bytes), "durable": True, "rendered": True,
+                             "size_bytes": len(final_bytes), "sha256": hashlib.sha256(final_bytes).hexdigest(),
+                         "durable": True, "rendered": True,
                              "source_asset_ids": pending_final.get("source_asset_ids") or [],
                              "auto_job_id": job_id, "recovered_final_export": True,
                              "quality_report": quality_report},
@@ -808,6 +814,7 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
             "title": f"{title} — Final MP4", "prompt": prompt,
             "size_bytes": len(final_bytes), "source_asset_ids": [a["id"] for a, _ in archived],
             "quality_report": quality_report, "final_sync_report": final_sync_report,
+            "sha256": hashlib.sha256(final_bytes).hexdigest(),
         }
         update_auto_job(job_id, owner_id, {"details": checkpoint, "stage": "archiving_final_export",
                                            "message": "Final MP4 rendered; saving durable export.", "updated_at": _now()})
