@@ -434,3 +434,8 @@ Auto Studio analyses measured scene durations alongside narration-density estima
 - Visual-review flags take priority and require human review.
 - The plan is saved in Auto Studio job details. It does not modify the rendered timeline or regenerate media; explicit approval and a later renderer integration are required before any proposed edit is applied.
 - Timing and narration estimates are advisory. Word-level subtitle alignment and measured audio duration remain the stronger synchronization signals.
+
+
+### Applying adaptive scene holds during Auto Studio rendering
+
+The adaptive planner can now pass approved-by-owner, render-only final-frame holds into the FFmpeg renderer. Set `AUTO_STUDIO_ADAPTIVE_EDITS_ENABLED=true` in the API server environment to enable this behavior; it is off by default. The renderer pads only the selected scene's final frame before crossfading, then recalculates the timeline so scene starts and sound-effect offsets stay aligned. Scene-estimated subtitles and generated music duration use the updated timeline; measured narration duration can still extend the final visual tail if needed. Scenes flagged for visual review are never automatically held. This setting does not trigger any additional paid provider generation.
