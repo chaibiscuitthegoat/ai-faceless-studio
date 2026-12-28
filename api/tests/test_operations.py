@@ -87,3 +87,40 @@ def test_operations_summary_emits_worker_backlog_and_expired_lease_alerts(tmp_pa
     assert "worker_offline" in codes
     assert "expired_job_lease" in codes
     assert summary["stale_running_jobs"] == 1
+
+
+def test_stale_job_recovery_creates_owner_scoped_incident_and_review_is_idempotent(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "incidents.db"))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    storage.initialize()
+    storage.create_auto_job(_job("safe-job", "owner-a", "running"))
+    storage.create_auto_job(_job("paid-job", "owner-a", "running"))
+    storage.create_auto_job(_job("other-owner-job", "owner-b", "running"))
+    with storage.connect() as db:
+        db.execute("UPDATE auto_studio_jobs SET stage='planning',lease_expires_at=? WHERE id='safe-job'", ("2000-01-01T00:00:00+00:00",))
+        db.execute("UPDATE auto_studio_jobs SET stage='generating_video',lease_expires_at=? WHERE id='paid-job'", ("2000-01-01T00:00:00+00:00",))
+        db.execute("UPDATE auto_studio_jobs SET stage='generating_video',lease_expires_at=? WHERE id='other-owner-job'", ("2000-01-01T00:00:00+00:00",))
+
+    result = storage.recover_stale_auto_jobs()
+    incidents = storage.list_owner_auto_incidents("owner-a")
+
+    assert result == {"requeued_before_generation": 1, "interrupted_after_generation_started": 2}
+    assert {item["recommendation"] for item in incidents} == {"safe_to_resume", "review_before_retry"}
+    assert len(storage.list_owner_auto_incidents("owner-b")) == 1
+    incident = next(item for item in incidents if item["job_id"] == "safe-job")
+    reviewed = storage.review_auto_incident(incident["id"], "owner-a", "Checked queue state.")
+    assert reviewed["status"] == "reviewed"
+    assert storage.review_auto_incident(incident["id"], "owner-a")["status"] == "reviewed"
+    assert storage.review_auto_incident(incident["id"], "owner-b")["owner_id"] == "owner-a"
+
+
+def test_stale_recovery_incident_creation_is_idempotent(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "incident-idempotent.db"))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    storage.initialize()
+    storage.create_auto_job(_job("once-job", "owner-a", "running"))
+    with storage.connect() as db:
+        db.execute("UPDATE auto_studio_jobs SET stage='rendering',lease_expires_at=? WHERE id='once-job'", ("2000-01-01T00:00:00+00:00",))
+    storage.recover_stale_auto_jobs()
+    storage.recover_stale_auto_jobs()
+    assert len(storage.list_owner_auto_incidents("owner-a")) == 1
