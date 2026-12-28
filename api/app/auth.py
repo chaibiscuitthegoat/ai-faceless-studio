@@ -1,8 +1,4 @@
-"""Supabase JWT verification for API routes.
-
-This module is intentionally not wired into routes until ownership checks are
-added to every project, asset, and media operation in the same release.
-"""
+"""Supabase JWT verification dependencies for protected API routes."""
 import os
 from functools import lru_cache
 from typing import Any
