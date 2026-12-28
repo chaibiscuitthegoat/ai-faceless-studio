@@ -1098,7 +1098,7 @@ export default function Home() {
     (asset.name + " " + asset.prompt + " " + asset.provider + " " + (asset.tags || []).join(" ")).toLowerCase().includes(assetSearch.toLowerCase())
   ).sort((a, b) => assetSort === "oldest" ? a.created_at.localeCompare(b.created_at) : assetSort === "name" ? a.name.localeCompare(b.name) : assetSort === "largest" ? Number(b.metadata.size_bytes || 0) - Number(a.metadata.size_bytes || 0) : b.created_at.localeCompare(a.created_at));
   return <main className="app-shell">
-    <aside className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}>
+    <aside id="studio-sidebar" className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}>
       <div className="brand"><div className="brand-mark"><Sparkles size={19}/></div><div><strong>AI FACELESS</strong><span>STUDIO</span></div><button className="icon-button close-menu" onClick={() => setMenuOpen(false)} aria-label="Close menu"><X size={18}/></button></div>
       <div className="workspace-label">WORKSPACE</div>
       <nav>{nav.map(item => <button key={item.label} className={`nav-item ${active === item.label ? "selected" : ""}`} onClick={() => {setActive(item.label);setMenuOpen(false);}}><item.icon size={18}/>{item.label}</button>)}</nav>
@@ -1106,7 +1106,7 @@ export default function Home() {
     </aside>
     {menuOpen && <button className="scrim" aria-label="Close navigation" onClick={() => setMenuOpen(false)}/>}
     <section className="main-area">
-      <header className="topbar"><button className="icon-button mobile-menu" onClick={() => setMenuOpen(true)} aria-label="Open menu"><Menu/></button><div className="breadcrumb">Workspace <span>/</span> {active}</div><div className="top-actions"><div className="search-pill"><Search size={16}/><span>Search your studio</span><kbd>⌘ K</kbd></div><div className="avatar small-avatar">AF</div></div></header>
+      <header className="topbar"><button className="icon-button mobile-menu" onClick={() => setMenuOpen(true)} aria-label="Open navigation" aria-controls="studio-sidebar" aria-expanded={menuOpen}><Menu/></button><div className="breadcrumb">Workspace <span>/</span> {active}</div><div className="top-actions"><div className="search-pill"><Search size={16}/><span>Search your studio</span><kbd>⌘ K</kbd></div><div className="avatar small-avatar">AF</div></div></header>
       <div className="content">
         <section className="auth-panel">
           <div><span className="eyebrow">ACCOUNT SECURITY</span><h2>{userId ? "Your private workspace is active" : "Sign in to your studio"}</h2><p>{userId ? "Your saved projects and assets are linked to your account." : "Use a secure email sign-in link to access your saved projects and assets."}</p></div>
