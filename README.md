@@ -323,6 +323,12 @@ profile. This is a snapshot-based view, not a complete lifetime export from
 YouTube Analytics; alerts/notifications remain follow-up work.
 
 
+## AI Channel Brain
+
+The authenticated `GET /api/youtube/brain` endpoint builds a private, owner-scoped creative context from the connected channel's own YouTube snapshot history. It summarizes observed title patterns, recurring terms, tracked-video examples, and cautious recommendations. The context is automatically supplied to authenticated AI Director planning, YouTube title suggestions, and Auto Studio planning when the channel is connected and snapshots are available. If the channel is disconnected or history is not yet available, these workflows continue without channel context.
+
+The Channel Brain does not claim causal performance insights: view changes are comparisons between observations, not proof that a topic or title caused growth. It uses the creator's own metadata as high-level inspiration and instructs generation to remain original rather than copying titles or scripts. Public trend search remains a separate discovery signal. The dashboard shows when channel context is ready and when a refresh is needed.
+
 ## Auto Studio asynchronous production runner
 
 The authenticated `POST /api/auto/jobs` endpoint starts an asynchronous production
