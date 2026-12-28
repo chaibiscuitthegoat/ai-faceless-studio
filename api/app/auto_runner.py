@@ -355,7 +355,8 @@ async def reconcile_archived_provider_tasks(job_id: str, owner_id: str) -> dict:
             })
         download_url = await asyncio.to_thread(create_download_url, final_key)
         details.pop("final_export_pending", None)
-        details.update({"final_asset": final_asset, "download_url": download_url,
+        details.update({"final_asset": final_asset, "final_asset_id": final_asset.get("id"),
+                        "download_url": download_url,
                         "size_bytes": final_asset.get("metadata", {}).get("size_bytes"),
                         "quality_report": final_asset.get("metadata", {}).get("quality_report")
                             or pending_final.get("quality_report"),
@@ -850,6 +851,7 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
         completed_details.update({
             "project_id": project_id, "project_title": title,
             "asset_ids": [a["id"] for a, _ in archived], "final_asset": final_asset,
+            "final_asset_id": final_asset.get("id"),
             "subtitle_asset": subtitle_asset, "sound_design_asset": sound_design_asset,
             "sound_design_status": sound_design.get("status"), "sound_effect_assets": sound_effect_assets,
             "sound_effects_generated": len(sound_effect_assets), "music_asset": music_asset,
