@@ -204,3 +204,31 @@ def test_stale_auto_job_recovery_handles_missing_leases_conservatively(tmp_path,
     assert report == {"requeued_before_generation": 1, "interrupted_after_generation_started": 1}
     assert storage.get_auto_job("job-no-lease-safe", "alice")["status"] == "queued"
     assert storage.get_auto_job("job-no-lease-paid", "alice")["status"] == "interrupted"
+
+
+def test_auto_job_idempotency_is_scoped_to_owner_and_returns_original_job(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "idempotency.db")
+    storage.initialize()
+    first = storage.create_auto_job({
+        "id": "job-first", "owner_id": "alice", "prompt": "Original prompt",
+        "style": "cinematic", "output_format": "youtube-short",
+        "created_at": "2026-12-28T10:00:00+00:00", "updated_at": "2026-12-28T10:00:00+00:00",
+        "idempotency_key": "request-12345678",
+    })
+    replay = storage.create_auto_job({
+        "id": "job-second", "owner_id": "alice", "prompt": "Different retry payload",
+        "style": "anime", "output_format": "youtube-video",
+        "created_at": "2026-12-28T10:00:01+00:00", "updated_at": "2026-12-28T10:00:01+00:00",
+        "idempotency_key": "request-12345678",
+    })
+    other_owner = storage.create_auto_job({
+        "id": "job-bob", "owner_id": "bob", "prompt": "Bob's independent job",
+        "style": "cinematic", "output_format": "youtube-short",
+        "created_at": "2026-12-28T10:00:02+00:00", "updated_at": "2026-12-28T10:00:02+00:00",
+        "idempotency_key": "request-12345678",
+    })
+    assert first["id"] == replay["id"] == "job-first"
+    assert replay["prompt"] == "Original prompt"
+    assert other_owner["id"] == "job-bob"
+    assert len(storage.list_auto_jobs("alice")) == 1
+    assert len(storage.list_auto_jobs("bob")) == 1
