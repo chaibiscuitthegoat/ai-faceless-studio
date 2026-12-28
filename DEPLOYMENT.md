@@ -143,3 +143,15 @@ After DNS and HTTPS are working and the API reports ready, run the public smoke 
     BASE_URL=https://your-real-hostname.example bash scripts/smoke-production.sh
 
 The script checks the web root, API liveness, API readiness, and the public /api route. It requires an HTTPS origin only and does not disable certificate verification. A failed readiness check is a deployment blocker to investigate, not a reason to bypass TLS or ignore the status. The script does not authenticate, test paid providers, create media, or publish to YouTube.
+
+
+### Reverse-proxy browser security headers
+
+Caddy adds baseline response headers on the public HTTPS site:
+
+- HSTS with a one-year max-age (without includeSubDomains).
+- MIME sniffing protection and a strict-origin referrer policy.
+- Frame denial and a limited Content Security Policy covering frame ancestors, plugins/objects and base URI.
+- Removes the upstream Server response header where supported.
+
+This is a baseline, not a complete application security assessment or a comprehensive CSP. The policy intentionally does not set default-src or script-src because the Next.js app may rely on framework-generated assets and scripts; review browser console/network behavior and add a tested application-specific CSP before tightening those directives. HSTS should only be enabled after the hostname is permanently served over HTTPS. Do not enable includeSubDomains or preload unless every affected subdomain is HTTPS-ready and the domain owner has reviewed the implications.
