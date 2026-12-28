@@ -111,7 +111,7 @@ def test_stale_job_recovery_creates_owner_scoped_incident_and_review_is_idempote
     reviewed = storage.review_auto_incident(incident["id"], "owner-a", "Checked queue state.")
     assert reviewed["status"] == "reviewed"
     assert storage.review_auto_incident(incident["id"], "owner-a")["status"] == "reviewed"
-    assert storage.review_auto_incident(incident["id"], "owner-b")["owner_id"] == "owner-a"
+    assert storage.review_auto_incident(incident["id"], "owner-b") is None
 
 
 def test_stale_recovery_incident_creation_is_idempotent(tmp_path, monkeypatch):
