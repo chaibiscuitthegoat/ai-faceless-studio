@@ -24,10 +24,15 @@ async def _renew_lease(job_id: str, owner_id: str, worker_id: str, lease_seconds
             return
 
 
-async def worker_loop(stop: asyncio.Event, worker_id: str | None = None) -> None:
-    worker_id = worker_id or str(uuid4())
+def worker_settings() -> tuple[int, int]:
     poll_seconds = max(1, min(30, int(os.getenv("AUTO_STUDIO_WORKER_POLL_SECONDS", "2"))))
     lease_seconds = max(120, min(7200, int(os.getenv("AUTO_STUDIO_WORKER_LEASE_SECONDS", "7200"))))
+    return poll_seconds, lease_seconds
+
+
+async def worker_loop(stop: asyncio.Event, worker_id: str | None = None) -> None:
+    worker_id = worker_id or str(uuid4())
+    poll_seconds, lease_seconds = worker_settings()
     logger.info("Auto Studio worker %s started", worker_id)
     while not stop.is_set():
         job = claim_next_auto_job(worker_id, lease_seconds=lease_seconds)
