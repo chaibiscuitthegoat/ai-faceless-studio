@@ -72,6 +72,9 @@ def test_auto_jobs_are_private_to_creating_account(tmp_path, monkeypatch):
         assert alice.get("/api/auto/jobs").json()["jobs"][0]["id"] == job["id"]
         assert alice.get(f"/api/auto/jobs/{job['id']}").status_code == 200
 
+    monkeypatch.setenv("AUTO_STUDIO_GENERATION_ENABLED", "true")
+    monkeypatch.setattr("app.main.storage_status", lambda: {"configured": True})
+    monkeypatch.setattr("app.main.video_provider_status", lambda: {"runway": {"configured": True}})
     app.dependency_overrides[require_user] = lambda: {"sub": "auto-bob"}
     with TestClient(app) as bob:
         assert bob.get("/api/auto/jobs").json()["jobs"] == []
@@ -80,5 +83,5 @@ def test_auto_jobs_are_private_to_creating_account(tmp_path, monkeypatch):
         assert bob.post(
             f"/api/auto/jobs/{job['id']}/scene-retry",
             json={"scene_number": 1, "approved": True},
-        ).status_code == 503 or bob.get(f"/api/auto/jobs/{job['id']}").status_code == 404
+        ).status_code == 404
 
