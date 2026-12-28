@@ -1431,6 +1431,59 @@ async def youtube_content_performance(days: int = 28, limit: int = 20, user: dic
         raise HTTPException(status_code=502, detail="YouTube per-video analytics are unavailable. Confirm the channel's Analytics permissions and try again.") from exc
 
 
+class YouTubePublishPackageRequest(BaseModel):
+    video_asset_id: str = Field(min_length=1, max_length=80)
+    title: str = Field(min_length=1, max_length=100)
+    description: str = Field(default="", max_length=5000)
+    tags: list[str] = Field(default_factory=list, max_length=30)
+    privacy_status: str = Field(default="private", pattern="^(private|unlisted|public)$")
+    thumbnail_asset_id: str | None = Field(default=None, max_length=80)
+
+
+@app.post("/api/youtube/publish-package", tags=["youtube"])
+async def youtube_publish_package(payload: YouTubePublishPackageRequest,
+                                  user: dict = Depends(require_user)):
+    owner_id = user["sub"]
+    video = get_asset(payload.video_asset_id, owner_id)
+    if video is None or video.get("asset_type") != "video":
+        raise HTTPException(status_code=404, detail="Owned final video asset not found.")
+    metadata = video.get("metadata") or {}
+    project_id = video.get("project_id")
+    key = metadata.get("storage_key")
+    expected_prefix = f"projects/{project_id}/renders/" if project_id else ""
+    expected_source = f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}" if key else ""
+    if (not project_id or not isinstance(key, str) or not key.startswith(expected_prefix)
+            or "/" in key[len(expected_prefix):] or not key.endswith(".mp4")
+            or video.get("source_url") != expected_source or not expected_source.startswith("s3://")):
+        raise HTTPException(status_code=409, detail="Only a privately archived final MP4 can be packaged for YouTube.")
+    thumbnail = None
+    if payload.thumbnail_asset_id:
+        thumbnail = get_asset(payload.thumbnail_asset_id, owner_id)
+        if thumbnail is None or thumbnail.get("asset_type") != "image" or thumbnail.get("project_id") != project_id:
+            raise HTTPException(status_code=404, detail="Owned project thumbnail image not found.")
+    clean_tags = []
+    for tag in payload.tags:
+        value = " ".join(str(tag).split())[:30]
+        if value and value not in clean_tags:
+            clean_tags.append(value)
+    connection = youtube.status(owner_id)
+    download_url = create_download_url(key)
+    return {
+        "package": {
+            "title": payload.title.strip(), "description": payload.description.strip(),
+            "tags": clean_tags, "privacy_status": payload.privacy_status,
+            "video_asset_id": video["id"], "project_id": project_id,
+            "video_download_url": download_url,
+            "thumbnail_asset_id": thumbnail["id"] if thumbnail else None,
+        },
+        "channel_connected": bool(connection.get("connected")),
+        "upload_enabled": False,
+        "blocked_reason": "The current YouTube OAuth connection is read-only. Channel-owner approval and a separately authorized upload scope are required before any upload can be enabled.",
+        "published": False,
+        "message": "Publish package prepared only. No video, thumbnail, or channel metadata was uploaded or changed."
+    }
+
+
 class YouTubeStrategyRequest(BaseModel):
     topic: str = Field(default="", max_length=100)
     region: str = Field(default="IN", pattern="^[A-Z]{2}$")
