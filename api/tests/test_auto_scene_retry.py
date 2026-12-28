@@ -99,6 +99,47 @@ def test_scene_retry_is_owner_scoped(monkeypatch, tmp_path):
     assert response.status_code == 404
 
 
+
+def test_scene_retry_reconciliation_archives_existing_provider_task_without_resubmitting(monkeypatch, tmp_path):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "retry-reconcile.db")
+    storage.initialize()
+    job = _completed_job()
+    details = job["details"]
+    details["scene_retries"] = {"1": {
+        "status": "provider_task_pending", "provider_task_id": "task-existing",
+        "provider": "runway", "prompt": "Correct the floating library visibility."
+    }}
+    storage.update_auto_job("retry-job", "test-user", {"details": details})
+    monkeypatch.setenv("S3_BUCKET", "private-media")
+    monkeypatch.setattr(auto_runner, "get_production_board", lambda project_id, owner_id: {
+        "title": "Board", "status": "active", "items": [
+            {"scene_number": 1, "asset_ids": ["asset-1"], "status": "review"}
+        ], "notes": ""
+    })
+    saved = {}
+    monkeypatch.setattr(auto_runner, "save_production_board",
+                        lambda project_id, owner_id, title, status, items, notes, updated_at: saved.update(items=items))
+    async def fake_get(task_id, provider):
+        assert task_id == "task-existing"
+        return {"status": "SUCCEEDED", "output_url": "https://provider.example/output.mp4"}
+    async def fake_download(url):
+        assert url.endswith("output.mp4")
+        return b"recovered-video-bytes"
+    monkeypatch.setattr(auto_runner, "get_video_task", fake_get)
+    monkeypatch.setattr(auto_runner, "download_runway_output", fake_download)
+    monkeypatch.setattr(auto_runner, "upload_bytes", lambda *args: None)
+    created = {}
+    monkeypatch.setattr(auto_runner, "create_asset", lambda payload: created.update(payload) or payload)
+    monkeypatch.setattr(auto_runner, "get_asset", lambda asset_id, owner_id: None)
+    result = pytest.run(asyncio.run(auto_runner.reconcile_archived_provider_tasks("retry-job", "test-user")))
+    assert result["scene_retries_recovered"] == 1
+    assert result["scene_retries_pending"] == 0
+    assert saved["items"][0]["asset_ids"] == [created["id"]]
+    updated = storage.get_auto_job("retry-job", "test-user")
+    retry = updated["details"]["scene_retries"]["1"]
+    assert retry["status"] == "completed"
+    assert retry["final_video_rebuild_required"] is True
+
 def test_scene_retry_asset_validation_is_project_scoped(monkeypatch):
     monkeypatch.setenv("S3_BUCKET", "private-media")
     asset = {
