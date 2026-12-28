@@ -90,6 +90,22 @@ def probe_audio_duration(audio: bytes, suffix: str = "mp3") -> float:
         return duration
 
 
+
+def probe_rendered_video_duration(data: bytes) -> float:
+    """Measure the final MP4 duration using the bundled FFmpeg metadata probe."""
+    if not isinstance(data, bytes) or len(data) < 1024 or b"ftyp" not in data[:32]:
+        raise VideoRenderError("The rendered MP4 cannot be duration-probed.")
+    try:
+        import imageio_ffmpeg
+        ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception as exc:
+        raise VideoRenderError("FFmpeg is unavailable for final duration verification.") from exc
+    with tempfile.TemporaryDirectory(prefix="faceless-duration-") as directory:
+        source = Path(directory) / "rendered.mp4"
+        source.write_bytes(data)
+        return _probe_file_duration(ffmpeg, source)
+
+
 def build_scene_timing(durations: Sequence[float], transition: str = "crossfade", transition_seconds: float = 0.45) -> dict:
     """Return actual timeline starts after accounting for crossfade overlap."""
     if not durations or any(not math.isfinite(float(value)) or float(value) < 0.1 for value in durations):
