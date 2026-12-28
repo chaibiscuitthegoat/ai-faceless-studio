@@ -476,6 +476,11 @@ async def reconcile_archived_provider_tasks(job_id: str, owner_id: str) -> dict:
         if isinstance(state, dict) and state.get("status") == "provider_task_pending"
         and state.get("provider_task_id")
     ]
+    completed_scene_records = [
+        (scene_number, state) for scene_number, state in scene_retries.items()
+        if isinstance(state, dict) and state.get("status") == "completed"
+        and state.get("final_video_rebuild_required")
+    ]
     uncertain_scene_records = [
         (scene_number, state) for scene_number, state in scene_retries.items()
         if isinstance(state, dict) and state.get("status") == "provider_submission_started"
@@ -483,16 +488,16 @@ async def reconcile_archived_provider_tasks(job_id: str, owner_id: str) -> dict:
     ]
     scene_recovered = 0
     scene_pending = len(uncertain_scene_records)
-    if uncertain_scene_records and not pending_scene_records:
+    if uncertain_scene_records and not pending_scene_records and not completed_scene_records:
         return {"recovered": 0, "pending": 0, "scene_retries_recovered": 0,
                 "scene_retries_pending": len(uncertain_scene_records),
                 "status": "manual_review_required",
                 "message": "Provider submission may have occurred, but no task ID was checkpointed. Do not resubmit automatically."}
-    if pending_scene_records:
-        if not project_id:
+    if pending_scene_records or completed_scene_records:
+        if pending_scene_records and not project_id:
             raise ValueError("Scene retry recovery is missing its project checkpoint.")
-        board = get_production_board(project_id, owner_id)
-        if board is None:
+        board = get_production_board(project_id, owner_id) if pending_scene_records else None
+        if pending_scene_records and board is None:
             raise ValueError("Production board is unavailable; scene retry was not changed.")
         for scene_key, state in pending_scene_records:
             task_id = str(state["provider_task_id"])
@@ -544,17 +549,22 @@ async def reconcile_archived_provider_tasks(job_id: str, owner_id: str) -> dict:
                           "completed_at": _now(), "final_video_rebuild_required": True,
                           "recovered_from_provider_task": True})
             scene_recovered += 1
-        save_production_board(project_id, owner_id, board["title"], board.get("status", "active"),
-                              board.get("items") or [], board.get("notes") or "", _now())
+        if pending_scene_records:
+            save_production_board(project_id, owner_id, board["title"], board.get("status", "active"),
+                                  board.get("items") or [], board.get("notes") or "", _now())
         details["scene_retries"] = scene_retries
         update_auto_job(job_id, owner_id, {"details": details, "updated_at": _now(),
             "message": "Recovered an already-submitted scene retry. Final MP4 rebuild remains pending; no new generation was started.",
-            "stage": "scene_retry_recovered"})
+            "stage": "scene_retry_recovered" if pending_scene_records else "scene_retry_export_pending"})
         rebuilt_exports = []
-        for scene_key, state in pending_scene_records:
-            if state.get("status") == "completed" and state.get("final_video_rebuild_required"):
+        rebuild_records = {str(key): value for key, value in completed_scene_records}
+        rebuild_records.update({str(key): value for key, value in pending_scene_records
+                                if value.get("status") == "completed" and value.get("final_video_rebuild_required")})
+        for scene_key in rebuild_records:
+            state = rebuild_records[scene_key]
+            if state.get("final_video_rebuild_required"):
                 rebuilt_exports.append(await rebuild_final_after_scene_retry(job_id, owner_id, int(scene_key)))
-        if scene_recovered or scene_pending:
+        if scene_recovered or scene_pending or rebuilt_exports:
             return {"recovered": 0, "pending": 0, "scene_retries_recovered": scene_recovered,
                     "scene_retries_pending": scene_pending, "final_exports": rebuilt_exports,
                     "status": "manual_review_required" if uncertain_scene_records else "scene_retry_reconciled"}
