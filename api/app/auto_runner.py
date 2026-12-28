@@ -319,9 +319,51 @@ async def reconcile_archived_provider_tasks(job_id: str, owner_id: str) -> dict:
         raise ValueError("Auto Studio job not found.")
     details = job.get("details") or {}
     project_id = details.get("project_id")
+    recovered_final = False
+    pending_final = details.get("final_export_pending")
+    if isinstance(pending_final, dict):
+        final_id = str(pending_final.get("asset_id") or "")
+        final_key = str(pending_final.get("storage_key") or "")
+        if (not final_id or not final_key.startswith(f"projects/{project_id}/renders/")
+                or pending_final.get("project_id") != project_id):
+            raise ValueError("Pending final export metadata failed validation.")
+        final_asset = get_asset(final_id, owner_id)
+        if final_asset is None:
+            final_bytes = await asyncio.to_thread(download_bytes, final_key)
+            expected_scenes = len(pending_final.get("source_asset_ids") or [])
+            quality_report = await asyncio.to_thread(validate_rendered_mp4, final_bytes, expected_scenes)
+            final_asset = create_asset({
+                "id": final_id, "project_id": project_id,
+                "name": str(pending_final.get("title") or "Recovered Auto Studio Final MP4")[:180],
+                "asset_type": "video",
+                "source_url": f"s3://{os.getenv('S3_BUCKET', '').strip()}/{final_key}",
+                "provider": "auto-studio-render",
+                "prompt": str(pending_final.get("prompt") or "")[:5000],
+                "created_at": _now(),
+                "metadata": {"storage_key": final_key, "content_type": "video/mp4",
+                             "size_bytes": len(final_bytes), "durable": True, "rendered": True,
+                             "source_asset_ids": pending_final.get("source_asset_ids") or [],
+                             "auto_job_id": job_id, "recovered_final_export": True,
+                             "quality_report": quality_report},
+                "owner_id": owner_id,
+            })
+        download_url = await asyncio.to_thread(create_download_url, final_key)
+        details.pop("final_export_pending", None)
+        details.update({"final_asset": final_asset, "download_url": download_url,
+                        "size_bytes": final_asset.get("metadata", {}).get("size_bytes"),
+                        "quality_report": final_asset.get("metadata", {}).get("quality_report")
+                            or pending_final.get("quality_report"),
+                        "final_sync_report": pending_final.get("final_sync_report"),
+                        "recovered_final_export": True})
+        update_auto_job(job_id, owner_id, {"status": "completed", "stage": "complete",
+                                           "progress": 100,
+                                           "message": "Recovered the already-rendered final MP4 from private storage.",
+                                           "details": details, "updated_at": _now()})
+        recovered_final = True
     tasks = list(details.get("provider_tasks") or [])
     if not project_id or not tasks:
-        return {"recovered": 0, "pending": 0, "status": "no_recoverable_tasks"}
+        return {"recovered": 0, "pending": 0,
+                "status": "recovered_final_export" if recovered_final else "no_recoverable_tasks"}
     board = get_production_board(project_id, owner_id)
     if board is None:
         raise ValueError("Production board is unavailable; provider tasks were not changed.")
@@ -797,14 +839,6 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
             "size_bytes": len(final_bytes), "quality_report": quality_report,
         })
         _progress(job_id, owner_id, "completed", "complete", 100, "Your final MP4 is rendered and saved in My Assets.", completed_details)
-        return
-        _progress(job_id, owner_id, "completed", "complete", 100, "Your final MP4 is rendered and saved in My Assets.", {
-            "project_id": project_id, "project_title": title,
-            "asset_ids": [a["id"] for a, _ in archived], "final_asset": final_asset,
-            "subtitle_asset": subtitle_asset, "sound_design_asset": sound_design_asset, "sound_design_status": sound_design.get("status"), "sound_effect_assets": sound_effect_assets, "sound_effects_generated": len(sound_effect_assets), "music_asset": music_asset, "music_generated": bool(music_info), "music_info": music_info, "audio_generated": bool(audio_info), "audio_info": audio_info, "subtitle_timing_mode": subtitle_timing_mode, "alignment_info": alignment_info, "narration_sync": narration_sync, "narration_pacing": pacing_plan, "adaptive_edit_plan": adaptive_edit_plan, "final_sync_report": final_sync_report, "automatic_export_repair": export_repair,
-            "download_url": download_url, "size_bytes": len(final_bytes),
-            "quality_report": quality_report
-        })
     except AutoJobCancelled:
         update_auto_job(job_id, owner_id, {"status": "cancelled", "stage": "cancelled", "message": "Production cancelled at a safe checkpoint.", "updated_at": _now()})
     except Exception as exc:
