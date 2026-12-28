@@ -36,6 +36,7 @@ jobs:
         run: pip-audit -r api/requirements.txt
 
   npm-audit:
+    if: ${{ hashFiles('web/package-lock.json') != '' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
