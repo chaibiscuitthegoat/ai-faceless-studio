@@ -69,6 +69,23 @@ def test_scene_retry_rejects_unflagged_scene(monkeypatch, tmp_path):
     assert response.status_code == 404
 
 
+def test_scene_retry_blocks_reapproval_after_uncertain_provider_failure(monkeypatch, tmp_path):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "retry-uncertain.db")
+    storage.initialize()
+    job = _completed_job()
+    details = job["details"]
+    details["scene_retries"] = {"1": {"status": "interrupted_review_required", "safe_to_retry": False}}
+    storage.update_auto_job("retry-job", "test-user", {"details": details})
+    monkeypatch.setenv("AUTO_STUDIO_GENERATION_ENABLED", "true")
+    monkeypatch.setattr(main, "storage_status", lambda: {"configured": True})
+    monkeypatch.setattr(main, "video_provider_status", lambda: {"runway": {"configured": True}})
+    with TestClient(app) as client:
+        response = client.post("/api/auto/jobs/retry-job/scene-retry",
+                               json={"scene_number": 1, "approved": True})
+    assert response.status_code == 409
+    assert storage.get_auto_job("retry-job", "test-user")["details"]["scene_retries"]["1"]["status"] == "interrupted_review_required"
+
+
 def test_scene_retry_is_owner_scoped(monkeypatch, tmp_path):
     monkeypatch.setattr(storage, "DB_PATH", tmp_path / "retry-owner.db")
     storage.initialize()
