@@ -429,3 +429,16 @@ def test_final_export_recovery_rejects_existing_asset_with_mismatched_storage_ke
     assert job["status"] == "failed"
     assert "final_export_pending" in job["details"]
 
+def test_embedded_api_worker_uses_shared_lease_safe_worker_loop(monkeypatch):
+    from app import main
+
+    calls = []
+
+    async def fake_worker_loop(stop, worker_id):
+        calls.append((stop.is_set(), worker_id))
+
+    monkeypatch.setattr(worker, "worker_loop", fake_worker_loop)
+    asyncio.run(main._auto_job_worker("embedded-worker-test"))
+
+    assert calls == [(False, "embedded-worker-test")]
+
