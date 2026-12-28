@@ -156,11 +156,12 @@ def initialize() -> None:
             lease_expires_at TEXT
         )""")
         columns = {row["name"] for row in db.execute("PRAGMA table_info(auto_studio_jobs)").fetchall()}
-        for name, declaration in (("attempt_count", "INTEGER NOT NULL DEFAULT 0"), ("worker_id", "TEXT"), ("lease_expires_at", "TEXT")):
+        for name, declaration in (("attempt_count", "INTEGER NOT NULL DEFAULT 0"), ("worker_id", "TEXT"), ("lease_expires_at", "TEXT"), ("idempotency_key", "TEXT")):
             if name not in columns:
                 db.execute(f"ALTER TABLE auto_studio_jobs ADD COLUMN {name} {declaration}")
         db.execute("CREATE INDEX IF NOT EXISTS idx_auto_jobs_owner_created ON auto_studio_jobs(owner_id, created_at DESC)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_auto_jobs_queue ON auto_studio_jobs(status, lease_expires_at)")
+        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_auto_jobs_owner_idempotency ON auto_studio_jobs(owner_id, idempotency_key)")
         db.execute("""
             CREATE TABLE IF NOT EXISTS chat_conversations (
                 id TEXT PRIMARY KEY,
@@ -679,10 +680,27 @@ def save_production_board(project_id: str, owner_id: str, title: str, status: st
 
 
 def create_auto_job(job: dict[str, Any]) -> dict[str, Any]:
+    """Create a queued job once per owner-provided idempotency key."""
     import json
+    key = job.get("idempotency_key") or None
     with connect() as db:
-        db.execute("INSERT INTO auto_studio_jobs (id,owner_id,prompt,style,output_format,status,stage,progress,message,details,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-          (job['id'],job['owner_id'],job['prompt'],job['style'],job['output_format'],job.get('status','queued'),job.get('stage','queued'),job.get('progress',0),job.get('message','Waiting to start.'),json.dumps(job.get('details') or {}),job['created_at'],job['updated_at']))
+        db.execute(
+            """INSERT INTO auto_studio_jobs
+               (id,owner_id,prompt,style,output_format,status,stage,progress,message,details,created_at,updated_at,idempotency_key)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+               ON CONFLICT(owner_id,idempotency_key) DO NOTHING""",
+            (job['id'],job['owner_id'],job['prompt'],job['style'],job['output_format'],
+             job.get('status','queued'),job.get('stage','queued'),job.get('progress',0),
+             job.get('message','Waiting to start.'),json.dumps(job.get('details') or {}),
+             job['created_at'],job['updated_at'],key),
+        )
+        if key:
+            row = db.execute(
+                "SELECT id FROM auto_studio_jobs WHERE owner_id=? AND idempotency_key=?",
+                (job["owner_id"], key),
+            ).fetchone()
+            if row is not None:
+                return get_auto_job(row["id"], job["owner_id"])
     return get_auto_job(job['id'],job['owner_id'])
 
 def get_auto_job(job_id: str, owner_id: str) -> dict[str, Any] | None:
