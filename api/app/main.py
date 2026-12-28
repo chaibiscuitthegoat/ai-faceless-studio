@@ -28,7 +28,7 @@ from .character_studio import create_character_profile, create_world_profile
 from .audio_studio import create_audio_plan
 from .audio_provider import AudioProviderNotConfigured, audio_provider_status, create_srt, synthesize_speech
 from .animation_studio import create_animation_plan
-from .runway_video import VideoProviderNotConfigured, create_video_task, get_video_task, video_provider_status
+from .video_provider_router import VideoProviderNotConfigured, create_video_task, get_video_task, video_provider_status
 from .image_studio import ImageProviderNotConfigured, generate_image
 from .media_storage import MediaStorageNotConfigured, create_download_url, delete_object, download_bytes, storage_status, upload_bytes
 from .storage import create_chat_conversation, list_chat_conversations, get_chat_conversation, list_chat_messages, add_chat_message, update_chat_title, delete_chat_conversation, asset_library_stats, create_asset, create_asset_folder, create_project, delete_asset, delete_asset_folder, delete_project, get_asset, get_project, initialize, list_asset_folders, list_assets, list_projects, save_project_reference, update_asset, update_asset_folder, update_assets_bulk, update_project, get_production_board, save_production_board, create_auto_job, get_auto_job, list_auto_jobs, update_auto_job, claim_next_auto_job, request_auto_job_cancel, recover_stale_auto_jobs, get_owner_operations_summary, record_worker_heartbeat, list_owner_auto_incidents, review_auto_incident, get_owner_auto_analytics
@@ -666,25 +666,25 @@ async def video_generate(payload: VideoGenerateRequest, user: dict = Depends(req
     try:
         return await create_video_task(payload.prompt, payload.ratio)
     except VideoProviderNotConfigured as exc:
-        raise HTTPException(status_code=503, detail="Runway API is not configured. Add RUNWAYML_API_SECRET to the API server environment; ChatGPT app authorization is separate.") from exc
+        raise HTTPException(status_code=503, detail="The selected video provider is not configured on the API server.") from exc
     except httpx.HTTPStatusError as exc:
-        raise HTTPException(status_code=502, detail=f"Runway rejected the video request (HTTP {exc.response.status_code}). Check model access, credits, and prompt requirements.") from exc
+        raise HTTPException(status_code=502, detail=f"The selected video provider rejected the request (HTTP {exc.response.status_code}). Check model access, usage limits, and prompt requirements.") from exc
     except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail="Could not reach the Runway video API. Check server connectivity and try again.") from exc
+        raise HTTPException(status_code=502, detail="Could not reach the selected video provider. Check server connectivity and try again.") from exc
     except (ValueError, KeyError, TypeError) as exc:
-        raise HTTPException(status_code=502, detail="Runway returned an unsupported task response.") from exc
+        raise HTTPException(status_code=502, detail="The selected video provider returned an unsupported task response.") from exc
 
 
 @app.get("/api/video/tasks/{task_id}", tags=["video-studio"])
-async def video_task_status(task_id: str, user: dict = Depends(require_user)):
+async def video_task_status(task_id: str, provider: str | None = None, user: dict = Depends(require_user)):
     try:
-        return await get_video_task(task_id)
+        return await get_video_task(task_id, provider)
     except VideoProviderNotConfigured as exc:
-        raise HTTPException(status_code=503, detail="Runway API is not configured.") from exc
+        raise HTTPException(status_code=503, detail="The selected video provider is not configured.") from exc
     except httpx.HTTPStatusError as exc:
-        raise HTTPException(status_code=502, detail=f"Could not retrieve the Runway task (HTTP {exc.response.status_code}).") from exc
+        raise HTTPException(status_code=502, detail=f"Could not retrieve the video task (HTTP {exc.response.status_code}).") from exc
     except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail="Could not reach the Runway task service.") from exc
+        raise HTTPException(status_code=502, detail="Could not reach the selected video provider task service.") from exc
 
 
 class ProductionRefineRequest(BaseModel):
