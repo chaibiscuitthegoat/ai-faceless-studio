@@ -5,6 +5,7 @@ account owner must enable provider usage on the server before any paid job can r
 """
 import asyncio
 import json
+import math
 import os
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -66,6 +67,83 @@ def build_narration_pacing(scenes: list[dict], scene_timing: dict,
                         "note": "Planning estimate only; measured narration duration and optional word alignment take precedence."},
         "scenes": rows,
     }
+
+
+def build_adaptive_edit_plan(scenes: list[dict], scene_timing: dict,
+                             narration_pacing: dict, visual_review: dict | None = None,
+                             max_scene_extension: float = 1.25,
+                             max_total_duration: float = 600.0) -> dict:
+    """Propose bounded scene timing changes; never mutates the actual render timeline."""
+    if (not math.isfinite(float(max_scene_extension)) or not 0 <= max_scene_extension <= 10
+            or not math.isfinite(float(max_total_duration)) or not 1 <= max_total_duration <= 600):
+        raise ValueError("Unsupported adaptive edit limits.")
+    timings = scene_timing.get("scenes", [])
+    pacing_rows = narration_pacing.get("scenes", [])
+    review_rows = (visual_review or {}).get("scenes", [])
+    if len(timings) != len(scenes):
+        raise ValueError("Adaptive editing requires one measured timing row per scene.")
+    if pacing_rows and len(pacing_rows) != len(scenes):
+        raise ValueError("Narration pacing must contain one row per scene.")
+    review_by_number = {row.get("scene_number"): row for row in review_rows if isinstance(row, dict)}
+    proposals, proposed_durations = [], []
+    for index, _scene in enumerate(scenes):
+        measured = float(timings[index].get("duration_seconds", 0))
+        if not math.isfinite(measured) or not 0.1 <= measured <= 600:
+            raise ValueError("Measured scene durations must be between 0.1 and 600 seconds.")
+        pacing = pacing_rows[index] if pacing_rows else {}
+        review = review_by_number.get(index + 1, {})
+        flags = []
+        if pacing.get("status") == "dense":
+            flags.append("narration_density")
+        if review.get("status") == "needs_attention":
+            flags.append("visual_review")
+        proposed, action = measured, "keep"
+        rationale = ["Measured duration is retained; no timing change is justified."]
+        if "narration_density" in flags:
+            estimated = float(pacing.get("estimated_speech_seconds", 0))
+            if not math.isfinite(estimated) or estimated < 0:
+                estimated = 0
+            extension = min(max_scene_extension, max(0.0, estimated + 0.35 - measured))
+            if extension > 0:
+                proposed, action = measured + extension, "consider_short_hold"
+                rationale = ["Narration estimate is dense for this measured clip.",
+                              "A bounded final-frame hold may create room; shortening narration is the alternative."]
+            else:
+                action = "shorten_narration"
+                rationale = ["Narration estimate exceeds available scene time and the extension cap."]
+        if "visual_review" in flags:
+            action = "human_review"
+            rationale.append("Visual review flagged this scene; inspect findings before accepting timing changes.")
+        proposed_durations.append(proposed)
+        proposals.append({
+            "scene_number": index + 1, "measured_duration_seconds": round(measured, 3),
+            "proposed_duration_seconds": round(proposed, 3),
+            "adjustment_seconds": round(proposed - measured, 3), "action": action,
+            "flags": flags, "rationale": rationale,
+            "visual_findings": list(review.get("findings") or [])[:4],
+            "requires_approval": proposed != measured or bool(flags),
+        })
+    proposed_timing = build_scene_timing(
+        proposed_durations, "crossfade" if scene_timing.get("transition_seconds", 0) else "cut",
+        float(scene_timing.get("transition_seconds", 0.45) or 0.45))
+    if proposed_timing["total_duration_seconds"] > max_total_duration:
+        for row in proposals:
+            row["proposed_duration_seconds"] = row["measured_duration_seconds"]
+            row["adjustment_seconds"] = 0.0
+            if row["action"] == "consider_short_hold":
+                row["action"] = "shorten_narration"
+                row["rationale"].append("Total duration cap would be exceeded; no hold is proposed.")
+        proposed_timing = scene_timing
+    return {
+        "status": "review_recommended" if any(row["flags"] or row["adjustment_seconds"] for row in proposals) else "no_changes",
+        "mode": "advisory_proposal_only", "actual_timeline_changed": False,
+        "limits": {"max_scene_extension_seconds": max_scene_extension,
+                   "max_total_duration_seconds": max_total_duration},
+        "measured_timeline": scene_timing, "proposed_timeline": proposed_timing,
+        "scenes": proposals,
+        "approval_required": any(row["requires_approval"] for row in proposals),
+    }
+
 
 
 async def _build_sound_design_cues(prompt: str, scenes: list[dict]) -> dict:
@@ -311,6 +389,10 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
         pacing_plan = build_narration_pacing(
             [{"narration": item["narration"]} for item in scene_notes], scene_timing
         )
+        adaptive_edit_plan = build_adaptive_edit_plan(
+            [{"scene_number": item["scene_number"]} for item in scene_notes],
+            scene_timing, pacing_plan, visual_review
+        )
         narration_text = ""
         if chat_provider_status()["configured"]:
             script_request = (
@@ -430,7 +512,7 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
         _progress(job_id, owner_id, "completed", "complete", 100, "Your final MP4 is rendered and saved in My Assets.", {
             "project_id": project_id, "project_title": title,
             "asset_ids": [a["id"] for a, _ in archived], "final_asset": final_asset,
-            "subtitle_asset": subtitle_asset, "sound_design_asset": sound_design_asset, "sound_design_status": sound_design.get("status"), "sound_effect_assets": sound_effect_assets, "sound_effects_generated": len(sound_effect_assets), "music_asset": music_asset, "music_generated": bool(music_info), "music_info": music_info, "audio_generated": bool(audio_info), "audio_info": audio_info, "subtitle_timing_mode": subtitle_timing_mode, "alignment_info": alignment_info, "narration_sync": narration_sync, "narration_pacing": pacing_plan,
+            "subtitle_asset": subtitle_asset, "sound_design_asset": sound_design_asset, "sound_design_status": sound_design.get("status"), "sound_effect_assets": sound_effect_assets, "sound_effects_generated": len(sound_effect_assets), "music_asset": music_asset, "music_generated": bool(music_info), "music_info": music_info, "audio_generated": bool(audio_info), "audio_info": audio_info, "subtitle_timing_mode": subtitle_timing_mode, "alignment_info": alignment_info, "narration_sync": narration_sync, "narration_pacing": pacing_plan, "adaptive_edit_plan": adaptive_edit_plan,
             "download_url": download_url, "size_bytes": len(final_bytes),
             "quality_report": quality_report
         })
