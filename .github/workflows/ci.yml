@@ -32,3 +32,14 @@ jobs:
           node-version: "20"
       - run: npm install
       - run: npm run build
+
+  deployment-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Docker Compose configuration
+        env:
+          POSTGRES_PASSWORD: ci-only-placeholder-password
+        run: |
+          touch api/.env
+          docker compose config --quiet
