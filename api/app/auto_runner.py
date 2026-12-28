@@ -16,7 +16,7 @@ from . import youtube_brain
 from .media_storage import upload_bytes, create_download_url, download_bytes
 from .runway_video import create_video_task, get_video_task
 from .video_archive import download_runway_output
-from .video_render import render_video, validate_rendered_mp4, extract_audio_track
+from .video_render import render_video, validate_rendered_mp4, extract_audio_track, probe_video_durations, build_scene_timing
 from .visual_review import review_scenes, visual_review_status
 from .audio_provider import audio_provider_status, synthesize_speech, create_srt
 from .sfx_provider import sound_effects_provider_status, generate_sound_effect
@@ -131,7 +131,7 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
                 "id": str(uuid4()), "scene_number": index,
                 "title": str(scene.get("step") or f"Scene {index}")[:120],
                 "description": str(scene.get("action") or "")[:2000],
-                "duration_seconds": 8, "transition": "fade", "status": "planned",
+                "duration_seconds": 8, "transition": "crossfade", "status": "planned",
                 "asset_ids": [], "narration": ""
             })
         save_production_board(project_id, owner_id, f"{title} — Auto Production", "in-production", board_items,
@@ -188,6 +188,18 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
                 10 + int(index / len(scenes) * 60),
                 f"Scene {index} of {len(scenes)} generated and archived.",
                 {"completed_scenes": index, "asset_ids": [a["id"] for a, _ in archived]})
+        clips = [await asyncio.to_thread(download_bytes, key) for _, key in archived]
+        clip_durations = await asyncio.to_thread(probe_video_durations, clips)
+        scene_timing = build_scene_timing(clip_durations, "crossfade")
+        for board_item, timing in zip(board_items, scene_timing["scenes"]):
+            board_item["duration_seconds"] = timing["duration_seconds"]
+            board_item["timeline_start_seconds"] = timing["start_seconds"]
+            board_item["transition"] = "crossfade"
+        save_production_board(project_id, owner_id, f"{title} — Auto Production", "in-production",
+            board_items, f"Style: {style}\\nOutput: {output_format}\\n\\n{plan.get('summary','')}", _now())
+        _progress(job_id, owner_id, "running", "pacing", 72,
+            "Measured scene durations and aligned the edit timeline.",
+            {"scene_timing": scene_timing})
         _progress(job_id, owner_id, "running", "sound_design", 74, "Planning scene-by-scene sound effects.")
         sound_design = await _build_sound_design_cues(prompt, scenes)
         sound_design_id = str(uuid4())
@@ -233,10 +245,9 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
                 })
                 sound_effect_assets.append(effect_asset)
                 sound_effect_tracks.append({
-                    "audio": effect_bytes, "start_seconds": scene_index * 8,
+                    "audio": effect_bytes, "start_seconds": scene_timing["scenes"][scene_index]["start_seconds"],
                     "gain": 0.28,
                 })
-        clips = [await asyncio.to_thread(download_bytes, key) for _, key in archived]
         review_status = visual_review_status()
         visual_review = {"status": "not_run", "reason": "Visual review is disabled or its separate vision model is not configured.", "regeneration_triggered": False}
         if review_status["available"]:
@@ -287,7 +298,7 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
         music_status = music_provider_status()
         if os.getenv("AUTO_STUDIO_MUSIC_ENABLED", "").strip().lower() == "true" and music_status["configured"]:
             _progress(job_id, owner_id, "running", "generating_music", 77, "Composing an original instrumental score.")
-            scene_duration = sum(max(1, min(60, int(item.get("duration_seconds", 8)))) for item in board_items)
+            scene_duration = max(3, min(600, int(round(scene_timing["total_duration_seconds"]))))
             music_prompt = (
                 f"Create one cohesive original instrumental background score for a {style} {output_format}. "
                 "No vocals, no lyrics, no recognizable melodies, no imitation of existing artists or songs. "
@@ -312,7 +323,7 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
             })
         final_bytes = await asyncio.to_thread(
             render_video, clips, ratio, audio_bytes, subtitles_srt or None,
-            music=music_bytes, sound_effects=sound_effect_tracks, transition="fade"
+            music=music_bytes, sound_effects=sound_effect_tracks, transition="crossfade", clip_durations=clip_durations
         )
         _progress(job_id, owner_id, "running", "quality_check", 92, "Running final MP4 integrity and full-decode checks.")
         quality_report = await asyncio.to_thread(validate_rendered_mp4, final_bytes, len(scenes))
