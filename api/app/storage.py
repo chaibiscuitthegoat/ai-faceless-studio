@@ -180,7 +180,7 @@ def initialize() -> None:
             channel_title TEXT NOT NULL,
             thumbnail_url TEXT,
             connected_at TEXT NOT NULL
-        )
+        )""")
         db.execute("""CREATE TABLE IF NOT EXISTS worker_heartbeats (
             worker_id TEXT PRIMARY KEY,
             status TEXT NOT NULL,
@@ -189,7 +189,6 @@ def initialize() -> None:
             lease_expires_at TEXT
         )""")
         db.execute("CREATE INDEX IF NOT EXISTS idx_worker_heartbeats_seen ON worker_heartbeats(last_seen_at DESC)")
-""")
 
 
 def create_project(project_id: str, name: str, brief: str, created_at: str, owner_id: str | None = None) -> dict[str, Any]:
