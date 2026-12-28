@@ -1,0 +1,1327 @@
+import os
+import json
+import asyncio
+import base64
+import binascii
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+
+from dotenv import load_dotenv
+import httpx
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException
+from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field, HttpUrl
+
+from .auth import require_user
+from . import youtube_integration as youtube
+from . import youtube_monitoring
+from . import youtube_insights
+from . import youtube_brain
+from . import youtube_content
+from .director import create_plan
+from .chat_studio import provider_status as chat_provider_status, reply as chat_reply
+
+from .character_studio import create_character_profile, create_world_profile
+from .audio_studio import create_audio_plan
+from .audio_provider import AudioProviderNotConfigured, audio_provider_status, create_srt, synthesize_speech
+from .animation_studio import create_animation_plan
+from .runway_video import VideoProviderNotConfigured, create_video_task, get_video_task, video_provider_status
+from .image_studio import ImageProviderNotConfigured, generate_image
+from .media_storage import MediaStorageNotConfigured, create_download_url, delete_object, download_bytes, storage_status, upload_bytes
+from .storage import create_chat_conversation, list_chat_conversations, get_chat_conversation, list_chat_messages, add_chat_message, update_chat_title, delete_chat_conversation, asset_library_stats, create_asset, create_asset_folder, create_project, delete_asset, delete_asset_folder, delete_project, get_asset, get_project, initialize, list_asset_folders, list_assets, list_projects, save_project_reference, update_asset, update_asset_folder, update_assets_bulk, update_project, get_production_board, save_production_board, create_auto_job, get_auto_job, list_auto_jobs, update_auto_job, claim_next_auto_job, request_auto_job_cancel, recover_stale_auto_jobs, get_owner_operations_summary, record_worker_heartbeat, list_owner_auto_incidents, review_auto_incident, get_owner_auto_analytics
+
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+
+
+async def _auto_worker_heartbeat(worker_id: str, state: dict):
+    while True:
+        await asyncio.sleep(30)
+        record_worker_heartbeat(worker_id, state["status"], state["job_id"])
+
+
+async def _auto_job_worker(worker_id: str):
+    from .auto_runner import run_auto_job
+    state = {"status": "idle", "job_id": None}
+    record_worker_heartbeat(worker_id, "idle")
+    heartbeat_task = asyncio.create_task(_auto_worker_heartbeat(worker_id, state))
+    try:
+        while True:
+            state["status"] = "idle"
+            state["job_id"] = None
+            record_worker_heartbeat(worker_id, "idle")
+            job = claim_next_auto_job(worker_id, lease_seconds=7200)
+            if job is None:
+                await asyncio.sleep(2)
+                continue
+            state["status"] = "running"
+            state["job_id"] = job["id"]
+            record_worker_heartbeat(worker_id, "running", job["id"], job.get("lease_expires_at"))
+            try:
+                await run_auto_job(job["id"], job["owner_id"], job["prompt"], job["style"], job["output_format"])
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # Runner persists a safe failure state; never blindly replay paid generation.
+                pass
+    finally:
+        heartbeat_task.cancel()
+        try:
+            await heartbeat_task
+        except asyncio.CancelledError:
+            pass
+        record_worker_heartbeat(worker_id, "stopping")
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    initialize()
+    embedded_worker_enabled = os.getenv("AUTO_STUDIO_EMBEDDED_WORKER", "true").strip().lower() == "true"
+    worker = None
+    if embedded_worker_enabled:
+        recover_stale_auto_jobs()
+        worker = asyncio.create_task(_auto_job_worker(str(uuid4())))
+    try:
+        yield
+    finally:
+        if worker is not None:
+            worker.cancel()
+            try:
+                await worker
+            except asyncio.CancelledError:
+                pass
+
+
+app = FastAPI(title="AI Faceless Studio API", version="0.3.0", lifespan=lifespan)
+origins = [
+    origin.strip()
+    for origin in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",")
+    if origin.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origins,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["*"],
+)
+
+
+class ProjectCreate(BaseModel):
+    brief: str = Field(min_length=3, max_length=2000)
+    name: str | None = Field(default=None, max_length=80)
+
+
+@app.get("/health", tags=["system"])
+async def health():
+    return {"status": "ok", "service": "ai-faceless-studio-api", "version": "0.3.0"}
+
+
+@app.get("/api", tags=["system"])
+async def api_info():
+    return {"name": "AI Faceless Studio", "message": "Project API is ready."}
+
+
+
+@app.get("/api/chat/status", tags=["chat-studio"])
+async def get_chat_status():
+    return chat_provider_status()
+
+
+class ChatConversationCreate(BaseModel):
+    title: str = Field(default="New conversation", min_length=1, max_length=80)
+
+
+class ChatMessageCreate(BaseModel):
+    content: str = Field(min_length=1, max_length=12000)
+
+
+@app.get("/api/chat/conversations", tags=["chat-studio"])
+async def get_chat_conversations(user: dict = Depends(require_user)):
+    return {"conversations": list_chat_conversations(user["sub"])}
+
+
+@app.post("/api/chat/conversations", status_code=201, tags=["chat-studio"])
+async def post_chat_conversation(payload: ChatConversationCreate, user: dict = Depends(require_user)):
+    now = datetime.now(timezone.utc).isoformat()
+    conversation = create_chat_conversation(str(uuid4()), user["sub"], payload.title.strip() or "New conversation", now)
+    return {"conversation": conversation, "messages": []}
+
+
+@app.get("/api/chat/conversations/{conversation_id}", tags=["chat-studio"])
+async def get_chat_conversation_detail(conversation_id: str, user: dict = Depends(require_user)):
+    conversation = get_chat_conversation(conversation_id, user["sub"])
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    return {"conversation": conversation, "messages": list_chat_messages(conversation_id, user["sub"])}
+
+
+@app.post("/api/chat/conversations/{conversation_id}/messages", tags=["chat-studio"])
+async def post_chat_message(conversation_id: str, payload: ChatMessageCreate, user: dict = Depends(require_user)):
+    conversation = get_chat_conversation(conversation_id, user["sub"])
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    content = payload.content.strip()
+    if not content:
+        raise HTTPException(status_code=422, detail="Message cannot be empty.")
+    now = datetime.now(timezone.utc).isoformat()
+    add_chat_message(str(uuid4()), conversation_id, user["sub"], "user", content, None, now)
+    history = [{"role": item["role"], "content": item["content"]} for item in list_chat_messages(conversation_id, user["sub"], 20)]
+    try:
+        answer, provider = await chat_reply(history)
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=502, detail="The configured AI provider rejected the chat request.") from exc
+    except (httpx.HTTPError, ValueError, KeyError, IndexError) as exc:
+        raise HTTPException(status_code=502, detail="The AI provider could not complete this reply. Your message has been saved; you can retry.") from exc
+    assistant_message = add_chat_message(str(uuid4()), conversation_id, user["sub"], "assistant", answer, provider, datetime.now(timezone.utc).isoformat())
+    if conversation["title"] == "New conversation":
+        update_chat_title(conversation_id, user["sub"], content[:70])
+    return {"message": assistant_message, "provider": provider}
+
+
+@app.delete("/api/chat/conversations/{conversation_id}", tags=["chat-studio"])
+async def remove_chat_conversation(conversation_id: str, user: dict = Depends(require_user)):
+    if not delete_chat_conversation(conversation_id, user["sub"]):
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    return {"deleted": True, "conversation_id": conversation_id}
+
+
+@app.get("/api/projects", tags=["projects"])
+async def get_projects(user: dict = Depends(require_user)):
+    return {"projects": list_projects(user["sub"])}
+
+class AssetCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    asset_type: str = Field(pattern="^(image|video|audio|document|other)$")
+    source_url: HttpUrl
+    project_id: str | None = Field(default=None, max_length=80)
+    folder_id: str | None = Field(default=None, max_length=80)
+    provider: str = Field(default="external", min_length=1, max_length=40)
+    prompt: str = Field(default="", max_length=4000)
+    metadata: dict = Field(default_factory=dict)
+
+
+@app.get("/api/assets", tags=["assets"])
+async def get_assets(project_id: str | None = None, user: dict = Depends(require_user)):
+    return {"assets": list_assets(project_id, user["sub"])}
+
+
+@app.get("/api/asset-folders", tags=["assets"])
+async def get_asset_folders(user: dict = Depends(require_user)):
+    return {"folders": list_asset_folders(user["sub"])}
+
+
+class AssetFolderCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+
+
+class AssetFolderUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+
+
+@app.post("/api/asset-folders", status_code=201, tags=["assets"])
+async def post_asset_folder(payload: AssetFolderCreate, user: dict = Depends(require_user)):
+    try:
+        folder = create_asset_folder(str(uuid4()), user["sub"], payload.name, datetime.now(timezone.utc).isoformat())
+    except Exception as exc:
+        if "UNIQUE constraint" in str(exc) or "already exists" in str(exc):
+            raise HTTPException(status_code=409, detail="A folder with that name already exists.") from exc
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"folder": folder}
+
+
+@app.patch("/api/asset-folders/{folder_id}", tags=["assets"])
+async def patch_asset_folder(folder_id: str, payload: AssetFolderUpdate, user: dict = Depends(require_user)):
+    try:
+        folder = update_asset_folder(folder_id, user["sub"], payload.name)
+    except Exception as exc:
+        if "UNIQUE constraint" in str(exc):
+            raise HTTPException(status_code=409, detail="A folder with that name already exists.") from exc
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if folder is None:
+        raise HTTPException(status_code=404, detail="Folder not found.")
+    return {"folder": folder}
+
+
+@app.delete("/api/asset-folders/{folder_id}", tags=["assets"])
+async def remove_asset_folder(folder_id: str, user: dict = Depends(require_user)):
+    if not delete_asset_folder(folder_id, user["sub"]):
+        raise HTTPException(status_code=404, detail="Folder not found.")
+    return {"deleted": True, "folder_id": folder_id, "assets_preserved": True}
+
+
+@app.get("/api/assets/stats", tags=["assets"])
+async def get_asset_stats(user: dict = Depends(require_user)):
+    return asset_library_stats(user["sub"])
+
+
+class BulkAssetUpdate(BaseModel):
+    asset_ids: list[str] = Field(min_length=1, max_length=100)
+    project_id: str | None = Field(default=None, max_length=80)
+    folder_id: str | None = Field(default=None, max_length=80)
+    is_favorite: bool | None = None
+    tags: list[str] | None = Field(default=None, max_length=30)
+
+
+@app.patch("/api/assets/bulk-update", tags=["assets"])
+async def patch_assets_bulk(payload: BulkAssetUpdate, user: dict = Depends(require_user)):
+    updates = payload.model_dump(exclude_unset=True, exclude={"asset_ids"})
+    if not updates:
+        raise HTTPException(status_code=422, detail="Choose at least one bulk update.")
+    try:
+        updated = update_assets_bulk(payload.asset_ids, updates, user["sub"])
+    except ValueError as exc:
+        message = str(exc)
+        status = 404 if "not found" in message.lower() else 422
+        raise HTTPException(status_code=status, detail=message) from exc
+    return {"assets": updated, "updated_count": len(updated)}
+
+
+class AssetUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    project_id: str | None = Field(default=None, max_length=80)
+    folder_id: str | None = Field(default=None, max_length=80)
+    tags: list[str] | None = Field(default=None, max_length=30)
+    is_favorite: bool | None = None
+
+
+@app.patch('/api/assets/{asset_id}', tags=['assets'])
+async def patch_asset(asset_id: str, payload: AssetUpdate, user: dict = Depends(require_user)):
+    updates = payload.model_dump(exclude_unset=True)
+    try:
+        asset = update_asset(asset_id, updates, user["sub"])
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail='Project or folder not found.') from exc
+    if asset is None:
+        raise HTTPException(status_code=404, detail='Asset not found.')
+    return {'asset': asset}
+
+
+@app.delete("/api/assets/{asset_id}", tags=["assets"])
+async def remove_asset(asset_id: str, user: dict = Depends(require_user)):
+    asset = get_asset(asset_id, user["sub"])
+    if asset is None:
+        raise HTTPException(status_code=404, detail="Asset not found.")
+
+    key = validated_private_storage_key(asset)
+    if key:
+        try:
+            await asyncio.to_thread(delete_object, key)
+        except MediaStorageNotConfigured as exc:
+            raise HTTPException(status_code=503, detail="Private media storage is not configured; asset was not deleted.") from exc
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail="Could not remove the stored file; asset record was preserved.") from exc
+
+    deleted = delete_asset(asset_id, user["sub"])
+    if deleted is None:
+        raise HTTPException(status_code=404, detail="Asset not found.")
+    return {"deleted": True, "asset_id": asset_id, "stored_file_deleted": bool(key)}
+
+
+@app.get("/api/storage/status", tags=["assets"])
+async def get_storage_status():
+    return storage_status()
+
+
+@app.get("/api/assets/{asset_id}/preview", tags=["assets"])
+async def preview_asset(asset_id: str, user: dict = Depends(require_user)):
+    asset = get_asset(asset_id, user["sub"])
+    if asset is None:
+        raise HTTPException(status_code=404, detail="Asset not found.")
+    key = validated_private_storage_key(asset)
+    if key:
+        try:
+            url = await asyncio.to_thread(create_download_url, key, 300)
+            return {"url": url, "expires_in": 300}
+        except MediaStorageNotConfigured as exc:
+            raise HTTPException(status_code=503, detail="Media storage is not configured.") from exc
+    source_url = asset.get("source_url", "")
+    if source_url.startswith("https://"):
+        return {"url": source_url, "expires_in": None}
+    raise HTTPException(status_code=404, detail="No preview is available for this asset.")
+
+
+def validated_private_storage_key(asset: dict) -> str | None:
+    metadata = asset.get("metadata") or {}
+    key = metadata.get("storage_key")
+    if not key:
+        return None
+    parts = str(key).split("/")
+    filename = parts[-1] if parts else ""
+    valid = (
+        len(parts) == 4
+        and parts[0] == "projects"
+        and parts[1] not in {"", ".", ".."}
+        and parts[2] in {"images", "videos"}
+        and filename.startswith(str(asset.get("id", "")) + ".")
+        and filename.rsplit(".", 1)[-1] in {"png", "jpg", "webp", "mp4"}
+        and asset.get("source_url") == f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}"
+    )
+    if not valid:
+        raise HTTPException(status_code=409, detail="Stored file key failed safety validation.")
+    return str(key)
+
+
+@app.get("/api/assets/{asset_id}/download", tags=["assets"])
+async def download_asset(asset_id: str, user: dict = Depends(require_user)):
+    asset = get_asset(asset_id, user["sub"])
+    if asset is None:
+        raise HTTPException(status_code=404, detail="Asset not found.")
+    key = validated_private_storage_key(asset)
+    if key:
+        try:
+            url = await asyncio.to_thread(create_download_url, key)
+            return RedirectResponse(url, status_code=307)
+        except MediaStorageNotConfigured as exc:
+            raise HTTPException(status_code=503, detail="Media storage is not configured.") from exc
+    source_url = asset.get("source_url", "")
+    if source_url.startswith(("https://", "http://")):
+        return RedirectResponse(source_url, status_code=307)
+    raise HTTPException(status_code=404, detail="This asset has no downloadable source.")
+
+
+@app.post("/api/assets", status_code=201, tags=["assets"])
+async def post_asset(payload: AssetCreate, user: dict = Depends(require_user)):
+    asset = {
+        "id": str(uuid4()),
+        "project_id": payload.project_id,
+        "folder_id": payload.folder_id,
+        "name": payload.name.strip(),
+        "asset_type": payload.asset_type,
+        "source_url": str(payload.source_url),
+        "provider": payload.provider.strip(),
+        "prompt": payload.prompt.strip(),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "metadata": payload.metadata,
+        "owner_id": user["sub"],
+    }
+    try:
+        return {"asset": create_asset(asset)}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Project not found.") from exc
+
+
+
+
+@app.post("/api/projects", status_code=201, tags=["projects"])
+async def post_project(payload: ProjectCreate, user: dict = Depends(require_user)):
+    brief = payload.brief.strip()
+    if len(brief) < 3:
+        raise HTTPException(status_code=422, detail="Please enter a longer project brief.")
+    name = (payload.name or brief.splitlines()[0]).strip()[:80] or "Untitled project"
+    created_at = datetime.now(timezone.utc).isoformat()
+    return {"project": create_project(str(uuid4()), name, brief, created_at, user["sub"])}
+
+
+class ProjectUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    brief: str | None = Field(default=None, min_length=3, max_length=2000)
+
+
+@app.patch("/api/projects/{project_id}", tags=["projects"])
+async def patch_project(project_id: str, payload: ProjectUpdate, user: dict = Depends(require_user)):
+    try:
+        project = update_project(project_id, payload.model_dump(exclude_unset=True), user["sub"])
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    return {"project": project}
+
+
+@app.delete("/api/projects/{project_id}", tags=["projects"])
+async def remove_project(project_id: str, user: dict = Depends(require_user)):
+    if not delete_project(project_id, user["sub"]):
+        raise HTTPException(status_code=404, detail="Project not found.")
+    return {"deleted": True, "project_id": project_id, "assets_preserved": True}
+
+
+class ProjectReferenceRequest(BaseModel):
+    reference_kind: str = Field(pattern="^(character|world)$")
+    profile: dict
+
+
+@app.get("/api/projects/{project_id}", tags=["projects"])
+async def get_project_detail(project_id: str, user: dict = Depends(require_user)):
+    project = get_project(project_id, user["sub"])
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    return {"project": project}
+
+
+@app.put("/api/projects/{project_id}/references", tags=["projects"])
+async def put_project_reference(project_id: str, payload: ProjectReferenceRequest, user: dict = Depends(require_user)):
+    project = save_project_reference(project_id, payload.reference_kind, payload.profile, user["sub"])
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    return {"project": project}
+
+
+class ImageRequest(BaseModel):
+    prompt: str = Field(min_length=5, max_length=2000)
+    size: str = Field(default="1024x1024", pattern="^(1024x1024|1024x1536|1536x1024)$")
+    style: str = Field(default="cinematic", pattern="^(cinematic|editorial|illustration|photorealistic|3d|minimal)$")
+    project_id: str | None = Field(default=None, max_length=80)
+    character_reference: dict | None = None
+    world_reference: dict | None = None
+
+
+@app.get("/api/image/status", tags=["image-studio"])
+async def get_image_status():
+    configured = all(os.getenv(name, "").strip() for name in ("IMAGE_API_BASE_URL", "IMAGE_API_KEY", "IMAGE_MODEL"))
+    return {"configured": configured, "provider": "OpenAI-compatible" if configured else None, "model": os.getenv("IMAGE_MODEL", "").strip() if configured else None}
+
+
+@app.post("/api/image/generate", tags=["image-studio"])
+async def image_generate(payload: ImageRequest, user: dict = Depends(require_user)):
+    try:
+        if payload.project_id and get_project(payload.project_id, user["sub"]) is None:
+            raise HTTPException(status_code=404, detail="Project not found.")
+        from .character_studio import format_reference_context
+        reference_context = format_reference_context(payload.character_reference, payload.world_reference)
+        style_guidance = {
+            "cinematic": "Cinematic lighting, intentional composition, rich atmosphere, professional visual storytelling.",
+            "editorial": "Editorial art direction, refined composition, typography-safe negative space, polished magazine aesthetic.",
+            "illustration": "Original detailed illustration, expressive shapes, cohesive palette, deliberate visual hierarchy.",
+            "photorealistic": "Photorealistic materials, natural lighting, realistic depth and fine detail.",
+            "3d": "High-quality 3D render, physically based materials, controlled studio lighting, refined geometry.",
+            "minimal": "Minimalist composition, restrained palette, clean geometry, generous negative space.",
+        }
+        prompt = payload.prompt.strip() + f"\n\nArt direction: {style_guidance[payload.style]}"
+        if reference_context:
+            prompt += f"\n\nContinuity references:\n{reference_context}"
+        image_url, provider = await generate_image(prompt, payload.size)
+        if image_url.startswith("data:image/") and storage_status()["configured"]:
+            try:
+                header, encoded = image_url.split(",", 1)
+                content_type = header.split(";", 1)[0].replace("data:", "", 1)
+                image_bytes = base64.b64decode(encoded, validate=True)
+            except (ValueError, binascii.Error) as exc:
+                raise HTTPException(status_code=502, detail="The image provider returned invalid image data.") from exc
+            if len(image_bytes) > 20 * 1024 * 1024:
+                raise HTTPException(status_code=413, detail="Generated image exceeds the 20 MB storage limit.")
+            asset_id = str(uuid4())
+            extension = "jpg" if content_type == "image/jpeg" else "webp" if content_type == "image/webp" else "png"
+            key = f"projects/{payload.project_id or 'unassigned'}/images/{asset_id}.{extension}"
+            await asyncio.to_thread(upload_bytes, key, image_bytes, content_type)
+            asset = create_asset({
+                "id": asset_id, "project_id": payload.project_id,
+                "name": payload.prompt.strip()[:80] or "Generated image",
+                "asset_type": "image", "source_url": f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}",
+                "provider": provider, "prompt": payload.prompt.strip(),
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "metadata": {"storage_key": key, "content_type": content_type, "size_bytes": len(image_bytes), "durable": True, "style": payload.style, "size": payload.size},
+                "owner_id": user["sub"],
+            })
+            download_url = await asyncio.to_thread(create_download_url, key)
+            return {"image_url": download_url, "provider": provider, "asset_id": asset["id"], "asset": asset, "stored": True}
+        if image_url.startswith("https://"):
+            asset = create_asset({
+                "id": str(uuid4()), "project_id": payload.project_id,
+                "name": payload.prompt.strip()[:80] or "Generated image",
+                "asset_type": "image", "source_url": image_url,
+                "provider": provider, "prompt": payload.prompt.strip(),
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "metadata": {"durable": False, "style": payload.style, "size": payload.size, "provider_url": True},
+                "owner_id": user["sub"],
+            })
+            return {"image_url": image_url, "provider": provider, "asset_id": asset["id"], "asset": asset, "stored": False}
+        return {"image_url": image_url, "provider": provider, "stored": False}
+    except ImageProviderNotConfigured as exc:
+        raise HTTPException(status_code=503, detail="Image generation is not configured yet. Add IMAGE_API_BASE_URL, IMAGE_API_KEY, and IMAGE_MODEL to the API server environment.") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="The image provider could not complete the request. Check provider configuration and try again.") from exc
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=502, detail="The image provider returned an unsupported response.") from exc
+
+class StoryboardRequest(BaseModel):
+    brief: str = Field(min_length=5, max_length=4000)
+    scene_count: int = Field(default=6, ge=3, le=12)
+    project_id: str | None = Field(default=None, max_length=80)
+    character_reference: dict | None = None
+    world_reference: dict | None = None
+
+
+class StoryboardSceneImageRequest(BaseModel):
+    scene_number: int = Field(ge=1, le=12)
+    title: str = Field(min_length=1, max_length=160)
+    visual: str = Field(min_length=5, max_length=1800)
+    project_id: str | None = Field(default=None, max_length=80)
+    style: str = Field(default="cinematic", pattern="^(cinematic|editorial|illustration|photorealistic|3d|minimal)$")
+    size: str = Field(default="1024x1024", pattern="^(1024x1024|1024x1536|1536x1024)$")
+    character_reference: dict | None = None
+    world_reference: dict | None = None
+
+
+@app.post("/api/storyboard/generate", tags=["storyboard-studio"])
+async def storyboard_generate(payload: StoryboardRequest, user: dict = Depends(require_user)):
+    try:
+        project = get_project(payload.project_id, user["sub"]) if payload.project_id else None
+        if payload.project_id and project is None:
+            raise HTTPException(status_code=404, detail="Project not found.")
+        from .character_studio import format_reference_context
+        character = payload.character_reference or (project or {}).get("character_reference")
+        world = payload.world_reference or (project or {}).get("world_reference")
+        reference_context = format_reference_context(character, world)
+        planning_brief = payload.brief.strip() + (f"\n\nContinuity references:\n{reference_context}" if reference_context else "")
+        plan, provider = await create_plan(planning_brief)
+        workflow = plan.get("workflow") or []
+        directions = plan.get("creative_directions") or []
+        scenes = []
+        for index in range(payload.scene_count):
+            source = workflow[index % len(workflow)] if workflow else {}
+            direction = directions[index % len(directions)] if directions else "Cinematic visual storytelling"
+            scenes.append({
+                "scene_number": index + 1,
+                "title": source.get("step", f"Scene {index + 1}"),
+                "visual": f"{direction}. Show this story beat: {source.get('action', payload.brief.strip())}" + (f" Maintain continuity with these references: {reference_context}" if reference_context else ""),
+                "narration": source.get("action", payload.brief.strip()),
+                "shot": ["Wide establishing shot", "Medium narrative shot", "Close-up detail", "Over-the-shoulder shot"][index % 4],
+                "studio": source.get("studio", "Storyboard Studio"),
+            })
+        return {"title": plan.get("project_title", "Untitled storyboard"), "summary": plan.get("summary", ""), "scenes": scenes, "provider": provider, "project_id": payload.project_id, "continuity": {"character": bool(character), "world": bool(world)}}
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="The configured AI provider could not create the storyboard.") from exc
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=502, detail="The AI provider returned an invalid storyboard plan.") from exc
+
+
+@app.post("/api/storyboard/scene-image", tags=["storyboard-studio"])
+async def storyboard_scene_image(payload: StoryboardSceneImageRequest, user: dict = Depends(require_user)):
+    try:
+        project = get_project(payload.project_id, user["sub"]) if payload.project_id else None
+        if payload.project_id and project is None:
+            raise HTTPException(status_code=404, detail="Project not found.")
+        from .character_studio import format_reference_context
+        character = payload.character_reference or (project or {}).get("character_reference")
+        world = payload.world_reference or (project or {}).get("world_reference")
+        reference_context = format_reference_context(character, world)
+        style_guidance = {
+            "cinematic": "cinematic storyboard frame, coherent lens language, purposeful lighting and composition",
+            "editorial": "editorial storyboard frame, clear hierarchy and controlled negative space",
+            "illustration": "illustrated storyboard frame with expressive shapes and cohesive palette",
+            "photorealistic": "photorealistic storyboard frame with natural materials and believable lighting",
+            "3d": "stylized 3D storyboard frame with consistent materials and camera perspective",
+            "minimal": "minimal storyboard frame with restrained palette and readable silhouettes",
+        }
+        prompt = f"Create a single storyboard frame for scene {payload.scene_number}: {payload.title}. {payload.visual}. {style_guidance[payload.style]}. This is one frame in a larger sequence; preserve character identity, costume, proportions, environment geography, landmark placement, lighting direction and palette across scenes. No captions, text, labels, panels, contact sheets or watermarks."
+        if reference_context:
+            prompt += f"\\n\\nApproved continuity references:\\n{reference_context}"
+        image_url, provider = await generate_image(prompt, payload.size)
+        asset = None
+        stored = False
+        if image_url.startswith("data:image/") and storage_status()["configured"]:
+            try:
+                header, encoded = image_url.split(",", 1)
+                content_type = header.split(";", 1)[0].replace("data:", "", 1)
+                image_bytes = base64.b64decode(encoded, validate=True)
+            except (ValueError, binascii.Error) as exc:
+                raise HTTPException(status_code=502, detail="The image provider returned invalid image data.") from exc
+            if len(image_bytes) > 20 * 1024 * 1024:
+                raise HTTPException(status_code=413, detail="Generated storyboard frame exceeds the 20 MB storage limit.")
+            asset_id = str(uuid4())
+            extension = "jpg" if content_type == "image/jpeg" else "webp" if content_type == "image/webp" else "png"
+            key = f"projects/{payload.project_id or 'unassigned'}/images/{asset_id}.{extension}"
+            await asyncio.to_thread(upload_bytes, key, image_bytes, content_type)
+            asset = create_asset({
+                "id": asset_id, "project_id": payload.project_id, "name": f"Scene {payload.scene_number} · {payload.title[:55]}",
+                "asset_type": "image", "source_url": f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}",
+                "provider": provider, "prompt": prompt, "created_at": datetime.now(timezone.utc).isoformat(),
+                "metadata": {"storage_key": key, "content_type": content_type, "size_bytes": len(image_bytes), "durable": True, "scene_number": payload.scene_number, "style": payload.style, "size": payload.size, "role": "storyboard-frame"},
+                "owner_id": user["sub"],
+            })
+            image_url = await asyncio.to_thread(create_download_url, key)
+            stored = True
+        elif image_url.startswith("https://"):
+            asset = create_asset({
+                "id": str(uuid4()), "project_id": payload.project_id, "name": f"Scene {payload.scene_number} · {payload.title[:55]}",
+                "asset_type": "image", "source_url": image_url, "provider": provider, "prompt": prompt,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "metadata": {"durable": False, "scene_number": payload.scene_number, "style": payload.style, "size": payload.size, "role": "storyboard-frame", "provider_url": True},
+                "owner_id": user["sub"],
+            })
+        return {"scene_number": payload.scene_number, "image_url": image_url, "provider": provider, "asset": asset, "stored": stored}
+    except ImageProviderNotConfigured as exc:
+        raise HTTPException(status_code=503, detail="Image generation is not configured. Add IMAGE_API_BASE_URL, IMAGE_API_KEY and IMAGE_MODEL on the API server.") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="The image provider could not create this storyboard frame.") from exc
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=502, detail="The storyboard image provider returned an unsupported response.") from exc
+
+
+class VideoGenerateRequest(BaseModel):
+    prompt: str = Field(min_length=5, max_length=1000)
+    ratio: str = Field(default="1280:720", pattern="^(1280:720|720:1280)$")
+
+
+@app.get("/api/video/providers", tags=["video-studio"])
+async def video_providers():
+    return video_provider_status()
+
+
+@app.post("/api/video/generate", tags=["video-studio"])
+async def video_generate(payload: VideoGenerateRequest, user: dict = Depends(require_user)):
+    try:
+        return await create_video_task(payload.prompt, payload.ratio)
+    except VideoProviderNotConfigured as exc:
+        raise HTTPException(status_code=503, detail="Runway API is not configured. Add RUNWAYML_API_SECRET to the API server environment; ChatGPT app authorization is separate.") from exc
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=502, detail=f"Runway rejected the video request (HTTP {exc.response.status_code}). Check model access, credits, and prompt requirements.") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="Could not reach the Runway video API. Check server connectivity and try again.") from exc
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=502, detail="Runway returned an unsupported task response.") from exc
+
+
+@app.get("/api/video/tasks/{task_id}", tags=["video-studio"])
+async def video_task_status(task_id: str, user: dict = Depends(require_user)):
+    try:
+        return await get_video_task(task_id)
+    except VideoProviderNotConfigured as exc:
+        raise HTTPException(status_code=503, detail="Runway API is not configured.") from exc
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=502, detail=f"Could not retrieve the Runway task (HTTP {exc.response.status_code}).") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="Could not reach the Runway task service.") from exc
+
+
+class VideoRenderRequest(BaseModel):
+    asset_ids: list[str] = Field(min_length=1, max_length=20)
+    audio_asset_id: str | None = Field(default=None, max_length=80)
+    music_asset_id: str | None = Field(default=None, max_length=80)
+    ratio: str = Field(default="1280:720", pattern="^(1280:720|720:1280)$")
+
+
+@app.post("/api/projects/{project_id}/render", tags=["video-studio"])
+async def render_project_video(project_id: str, payload: VideoRenderRequest, user: dict = Depends(require_user)):
+    owner_id = user["sub"]
+    if get_project(project_id, owner_id) is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    if not storage_status()["configured"]:
+        raise HTTPException(status_code=503, detail="Private media storage must be configured before rendering.")
+    if len(set(payload.asset_ids)) != len(payload.asset_ids):
+        raise HTTPException(status_code=422, detail="Duplicate video assets are not allowed.")
+
+    selected = []
+    for asset_id in payload.asset_ids:
+        asset = get_asset(asset_id, owner_id)
+        if asset is None or asset.get("project_id") != project_id or asset.get("asset_type") != "video":
+            raise HTTPException(status_code=404, detail="One or more project video assets were not found.")
+        key = (asset.get("metadata") or {}).get("storage_key")
+        expected_prefix = f"projects/{project_id}/videos/"
+        expected_source = f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}" if key else ""
+        if not isinstance(key, str) or not key.startswith(expected_prefix) or "/" in key[len(expected_prefix):] or not key.endswith(".mp4") or asset.get("source_url") != expected_source or not expected_source.startswith("s3://"):
+            raise HTTPException(status_code=409, detail="Every video input must be archived in this project's private storage.")
+        selected.append((asset, key))
+
+    audio_key = None
+    if payload.audio_asset_id:
+        audio_asset = get_asset(payload.audio_asset_id, owner_id)
+        if audio_asset is None or audio_asset.get("project_id") != project_id or audio_asset.get("asset_type") != "audio":
+            raise HTTPException(status_code=404, detail="Project narration asset was not found.")
+        audio_key = (audio_asset.get("metadata") or {}).get("storage_key")
+        expected_prefix = f"projects/{project_id}/audio/"
+        expected_source = f"s3://{os.getenv('S3_BUCKET', '').strip()}/{audio_key}" if audio_key else ""
+        if not isinstance(audio_key, str) or not audio_key.startswith(expected_prefix) or "/" in audio_key[len(expected_prefix):] or not expected_source.startswith("s3://") or audio_asset.get("source_url") != expected_source:
+            raise HTTPException(status_code=409, detail="Narration must be archived in this project's private storage.")
+
+    music_key = None
+    if payload.music_asset_id:
+        music_asset = get_asset(payload.music_asset_id, owner_id)
+        if music_asset is None or music_asset.get("project_id") != project_id or music_asset.get("asset_type") != "audio":
+            raise HTTPException(status_code=404, detail="Project background-music asset was not found.")
+        music_key = (music_asset.get("metadata") or {}).get("storage_key")
+        expected_prefix = f"projects/{project_id}/audio/"
+        expected_source = f"s3://{os.getenv('S3_BUCKET', '').strip()}/{music_key}" if music_key else ""
+        if not isinstance(music_key, str) or not music_key.startswith(expected_prefix) or "/" in music_key[len(expected_prefix):] or not expected_source.startswith("s3://") or music_asset.get("source_url") != expected_source:
+            raise HTTPException(status_code=409, detail="Background music must be archived in this project's private storage.")
+
+    try:
+        clips = [await asyncio.to_thread(download_bytes, key) for _, key in selected]
+        narration = await asyncio.to_thread(download_bytes, audio_key, 200 * 1024 * 1024) if audio_key else None
+        music = await asyncio.to_thread(download_bytes, music_key, 200 * 1024 * 1024) if music_key else None
+        from .video_render import VideoRenderError, render_video
+        rendered = await asyncio.to_thread(render_video, clips, payload.ratio, narration, None, music)
+        asset_id = str(uuid4())
+        key = f"projects/{project_id}/renders/{asset_id}.mp4"
+        await asyncio.to_thread(upload_bytes, key, rendered, "video/mp4")
+        now = datetime.now(timezone.utc).isoformat()
+        asset = create_asset({
+            "id": asset_id, "project_id": project_id,
+            "name": f"Final render · {now[:10]}",
+            "asset_type": "video",
+            "source_url": f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}",
+            "provider": "studio-renderer", "prompt": "",
+            "created_at": now,
+            "metadata": {"storage_key": key, "content_type": "video/mp4", "size_bytes": len(rendered), "durable": True, "rendered": True, "source_asset_ids": payload.asset_ids, "audio_asset_id": payload.audio_asset_id, "music_asset_id": payload.music_asset_id, "ratio": payload.ratio},
+            "owner_id": owner_id,
+        })
+        download_url = await asyncio.to_thread(create_download_url, key)
+        return {"status": "completed", "asset": asset, "download_url": download_url, "size_bytes": len(rendered), "format": "mp4"}
+    except MediaStorageNotConfigured as exc:
+        raise HTTPException(status_code=503, detail="Private media storage is not configured correctly.") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        from .video_render import VideoRenderError
+        if isinstance(exc, VideoRenderError):
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        if isinstance(exc, httpx.HTTPError):
+            raise HTTPException(status_code=502, detail="Could not retrieve source media for rendering.") from exc
+        raise
+
+
+class VideoArchiveRequest(BaseModel):
+    project_id: str | None = Field(default=None, max_length=80)
+
+
+@app.post("/api/video/tasks/{task_id}/archive", tags=["video-studio"])
+async def archive_video_task(task_id: str, payload: VideoArchiveRequest, user: dict = Depends(require_user)):
+    try:
+        task = await get_video_task(task_id)
+        if task.get("status") != "SUCCEEDED" or not task.get("output_url"):
+            raise HTTPException(status_code=409, detail="Only completed Runway videos can be archived.")
+        if not storage_status()["configured"]:
+            raise HTTPException(status_code=503, detail="Private media storage is not configured.")
+        if payload.project_id and get_project(payload.project_id, user["sub"]) is None:
+            raise HTTPException(status_code=404, detail="Project not found.")
+        from .video_archive import download_runway_output
+        video_bytes = await download_runway_output(task["output_url"])
+        asset_id = str(uuid4())
+        key = f"projects/{payload.project_id or 'unassigned'}/videos/{asset_id}.mp4"
+        await asyncio.to_thread(upload_bytes, key, video_bytes, "video/mp4")
+        asset = create_asset({
+            "id": asset_id, "project_id": payload.project_id,
+            "name": f"Runway video {task_id[:12]}", "asset_type": "video",
+            "source_url": f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}",
+            "provider": "runway", "prompt": "",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "metadata": {"storage_key": key, "content_type": "video/mp4", "size_bytes": len(video_bytes), "durable": True, "task_id": task_id},
+            "owner_id": user["sub"],
+        })
+        download_url = await asyncio.to_thread(create_download_url, key)
+        return {"asset": asset, "download_url": download_url, "stored": True}
+    except VideoProviderNotConfigured as exc:
+        raise HTTPException(status_code=503, detail="Runway API is not configured.") from exc
+    except MediaStorageNotConfigured as exc:
+        raise HTTPException(status_code=503, detail="Private media storage is not configured.") from exc
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=502, detail=f"Could not retrieve the Runway video (HTTP {exc.response.status_code}).") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="Could not download the completed Runway video.") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+class AutoCreateRequest(BaseModel):
+    prompt: str = Field(min_length=10, max_length=4000)
+    style: str = Field(default="cinematic", pattern="^(cinematic|documentary|anime|illustration|photorealistic|3d|minimal|editorial)$")
+    output_format: str = Field(default="youtube-video", pattern="^(youtube-video|youtube-short|social-reel|story-video|image-set)$")
+
+
+@app.post("/api/auto/jobs", status_code=202, tags=["auto-studio"])
+async def start_auto_job(payload: AutoCreateRequest, user: dict = Depends(require_user)):
+    """Start an owner-scoped asynchronous end-to-end video production job."""
+    if os.getenv("AUTO_STUDIO_GENERATION_ENABLED", "").strip().lower() != "true":
+        raise HTTPException(status_code=503, detail="Automatic generation is disabled until the account owner explicitly enables provider usage on the API server.")
+    if payload.output_format == "image-set":
+        raise HTTPException(status_code=422, detail="Image-set auto production is not supported by the video runner yet.")
+    if not storage_status()["configured"]:
+        raise HTTPException(status_code=503, detail="Private media storage must be configured before Auto Studio can archive generated scenes.")
+    if not video_provider_status()["runway"]["configured"]:
+        raise HTTPException(status_code=503, detail="Runway API is not configured.")
+    if not os.getenv("RUNWAY_OUTPUT_HOSTS", "").strip():
+        raise HTTPException(status_code=503, detail="Configure the exact trusted Runway output hosts before starting Auto Studio.")
+    job_id = str(uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    job = create_auto_job({"id":job_id,"owner_id":user["sub"],"prompt":payload.prompt.strip(),"style":payload.style,"output_format":payload.output_format,"status":"queued","stage":"queued","progress":0,"message":"Production is queued.","created_at":now,"updated_at":now,"details":{}})
+    return {"job":job,"message":"Auto Studio production started."}
+
+@app.get("/api/auto/jobs", tags=["auto-studio"])
+async def get_auto_jobs(user: dict = Depends(require_user)):
+    return {"jobs":list_auto_jobs(user["sub"],20)}
+
+@app.get("/api/operations/overview", tags=["operations"])
+async def get_operations_overview(user: dict = Depends(require_user)):
+    """Return only this owner's queue metrics plus aggregate worker liveness."""
+    return get_owner_operations_summary(user["sub"])
+
+@app.get("/api/operations/incidents", tags=["operations"])
+async def get_operations_incidents(user: dict = Depends(require_user)):
+    return {"incidents": list_owner_auto_incidents(user["sub"], 50)}
+
+@app.get("/api/operations/analytics", tags=["operations"])
+async def get_operations_analytics(user: dict = Depends(require_user)):
+    return get_owner_auto_analytics(user["sub"], 100)
+
+
+class IncidentReview(BaseModel):
+    note: str = Field(default="", max_length=1000)
+
+
+@app.post("/api/operations/incidents/{incident_id}/review", tags=["operations"])
+async def mark_operations_incident_reviewed(incident_id: str, payload: IncidentReview,
+                                            user: dict = Depends(require_user)):
+    incident = review_auto_incident(incident_id, user["sub"], payload.note)
+    if incident is None:
+        raise HTTPException(status_code=404, detail="Incident not found.")
+    return {"incident": incident, "message": "Incident marked as reviewed."}
+
+
+
+@app.post("/api/auto/jobs/{job_id}/cancel", tags=["auto-studio"])
+async def cancel_auto_job(job_id: str, user: dict = Depends(require_user)):
+    job = request_auto_job_cancel(job_id, user["sub"])
+    if job is None:
+        raise HTTPException(status_code=404, detail="Auto Studio job not found.")
+    return {"job": job, "message": "Cancellation requested."}
+
+@app.get("/api/auto/jobs/{job_id}", tags=["auto-studio"])
+async def get_auto_job_status(job_id: str, user: dict = Depends(require_user)):
+    job = get_auto_job(job_id,user["sub"])
+    if job is None: raise HTTPException(status_code=404,detail="Auto Studio job not found.")
+    return {"job":job}
+
+
+class AutoSceneRetryApproval(BaseModel):
+    scene_number: int = Field(ge=1, le=8)
+    approved: bool
+
+
+@app.post("/api/auto/jobs/{job_id}/scene-retry", status_code=202, tags=["auto-studio"])
+async def approve_auto_scene_retry(job_id: str, payload: AutoSceneRetryApproval,
+                                   background_tasks: BackgroundTasks,
+                                   user: dict = Depends(require_user)):
+    """Explicitly approve one visual-review retry; never retries scenes automatically."""
+    if not payload.approved:
+        raise HTTPException(status_code=422, detail="Explicit approval is required before a scene retry can be submitted.")
+    if os.getenv("AUTO_STUDIO_GENERATION_ENABLED", "").strip().lower() != "true":
+        raise HTTPException(status_code=503, detail="Scene regeneration is disabled until the account owner enables provider usage.")
+    if not storage_status()["configured"] or not video_provider_status()["runway"]["configured"]:
+        raise HTTPException(status_code=503, detail="Runway and private media storage must both be configured.")
+    job = get_auto_job(job_id, user["sub"])
+    if job is None:
+        raise HTTPException(status_code=404, detail="Auto Studio job not found.")
+    if job.get("status") != "completed":
+        raise HTTPException(status_code=409, detail="A scene retry is available only after the original production is complete.")
+    details = job.get("details") or {}
+    review = details.get("visual_review") or {}
+    if review.get("status") != "completed":
+        raise HTTPException(status_code=409, detail="This production has no completed visual review to approve.")
+    retry_plan = review.get("targeted_retry_plan") or []
+    target = next((row for row in retry_plan if row.get("scene_number") == payload.scene_number), None)
+    if not target:
+        raise HTTPException(status_code=404, detail="That scene is not flagged in this visual review.")
+    retries = details.get("scene_retries") or {}
+    previous = retries.get(str(payload.scene_number)) or {}
+    if previous.get("status") in {"queued", "running", "completed"}:
+        raise HTTPException(status_code=409, detail="This scene already has an approved retry request.")
+    retries[str(payload.scene_number)] = {"status": "queued", "approved_at": datetime.now(timezone.utc).isoformat()}
+    details["scene_retries"] = retries
+    update_auto_job(job_id, user["sub"], {"details": details, "updated_at": datetime.now(timezone.utc).isoformat(),
+        "message": f"Approved retry for scene {payload.scene_number} is queued.", "stage": "scene_retry_queued"})
+    from .auto_runner import run_approved_scene_retry
+    background_tasks.add_task(run_approved_scene_retry, job_id, user["sub"], payload.scene_number)
+    return {"accepted": True, "scene_number": payload.scene_number,
+            "message": "Only the approved scene has been submitted for regeneration."}
+
+
+@app.post("/api/auto/create", tags=["auto-studio"])
+async def auto_create(payload: AutoCreateRequest, user: dict = Depends(require_user)):
+    """Turn one prompt into an owned project and a production-ready board.
+
+    This creates the production blueprint only; it never mislabels a plan as rendered media.
+    """
+    brief = (
+        f"Create a {payload.output_format} in a {payload.style} visual style. "
+        f"Creator brief: {payload.prompt.strip()}"
+    )
+    try:
+        plan, provider = await create_plan(brief)
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail="The AI planner could not create this production plan.") from exc
+
+    now = datetime.now(timezone.utc).isoformat()
+    project_id = str(uuid4())
+    title = str(plan.get("project_title") or "Untitled production")[:120].strip() or "Untitled production"
+    project = create_project(project_id, title, brief, now, user["sub"])
+    workflow = plan.get("workflow") if isinstance(plan.get("workflow"), list) else []
+    items = []
+    for index, step in enumerate(workflow[:40], start=1):
+        if not isinstance(step, dict):
+            continue
+        step_title = str(step.get("step") or f"Scene {index}")[:120]
+        action = str(step.get("action") or "")[:2000]
+        studio = str(step.get("studio") or "AI Director")[:80]
+        items.append({
+            "id": str(uuid4()),
+            "scene_number": index,
+            "title": step_title,
+            "description": f"{studio}: {action}".strip(),
+            "duration_seconds": 10,
+            "transition": "cut",
+            "status": "planned",
+            "asset_ids": [],
+            "narration": "",
+        })
+    board = save_production_board(
+        project_id, user["sub"], f"{title} — Auto Production",
+        "planning", items,
+        f"Style: {payload.style}\nOutput: {payload.output_format}\n\n{plan.get('summary', '')}",
+        now,
+    )
+    return {
+        "project": project,
+        "board": board,
+        "creative_plan": plan,
+        "planner": provider,
+        "status": "blueprint_ready",
+        "media_generated": False,
+        "message": "Your production blueprint is ready. Media generation and final rendering are separate steps and have not run yet.",
+    }
+
+
+class ProductionTimelineItem(BaseModel):
+    id: str = Field(min_length=1, max_length=80)
+    scene_number: int = Field(ge=1, le=100)
+    title: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=2000)
+    duration_seconds: int = Field(default=10, ge=1, le=3600)
+    transition: str = Field(default="cut", pattern="^(cut|fade|dissolve|wipe|match-cut|other)$")
+    status: str = Field(default="planned", pattern="^(planned|in-progress|review|complete)$")
+    asset_ids: list[str] = Field(default_factory=list, max_length=20)
+    narration: str = Field(default="", max_length=3000)
+
+
+class ProductionBoardUpdate(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    status: str = Field(default="planning", pattern="^(planning|in-production|review|complete|on-hold)$")
+    items: list[ProductionTimelineItem] = Field(default_factory=list, max_length=100)
+    notes: str = Field(default="", max_length=8000)
+
+
+@app.get("/api/projects/{project_id}/production", tags=["production-pipeline"])
+async def get_project_production(project_id: str, user: dict = Depends(require_user)):
+    if get_project(project_id, user["sub"]) is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    board = get_production_board(project_id, user["sub"])
+    return {"board": board}
+
+
+@app.put("/api/projects/{project_id}/production", tags=["production-pipeline"])
+async def put_project_production(project_id: str, payload: ProductionBoardUpdate, user: dict = Depends(require_user)):
+    items = [item.model_dump() for item in payload.items]
+    seen = set()
+    for item in items:
+        if item["id"] in seen:
+            raise HTTPException(status_code=422, detail="Timeline item IDs must be unique.")
+        seen.add(item["id"])
+    try:
+        board = save_production_board(
+            project_id, user["sub"], payload.title.strip(), payload.status,
+            items, payload.notes.strip(), datetime.now(timezone.utc).isoformat(),
+        )
+    except ValueError as exc:
+        message = str(exc)
+        raise HTTPException(status_code=404 if message == "Project not found." else 422, detail=message) from exc
+    return {"board": board}
+
+
+class AnimationPlanRequest(BaseModel):
+    brief: str = Field(min_length=5, max_length=4000)
+    scenes: list[dict] = Field(default_factory=list, max_length=24)
+
+
+@app.post("/api/animation/plan", tags=["animation-studio"])
+async def animation_plan(payload: AnimationPlanRequest):
+    return create_animation_plan(payload.brief.strip(), payload.scenes)
+
+
+class AudioPlanRequest(BaseModel):
+    brief: str = Field(min_length=5, max_length=4000)
+    scenes: list[dict] = Field(default_factory=list, max_length=24)
+
+
+class AudioSynthesisRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=5000)
+    voice: str = Field(default="alloy", pattern="^(alloy|ash|coral|echo|fable|onyx|nova|sage|shimmer)$")
+    response_format: str = Field(default="mp3", pattern="^(mp3|wav|opus|aac|flac)$")
+    project_id: str | None = Field(default=None, max_length=80)
+
+
+class SubtitleRequest(BaseModel):
+    scenes: list[dict] = Field(min_length=1, max_length=100)
+
+
+@app.get("/api/audio/status", tags=["audio-studio"])
+async def get_audio_status():
+    return audio_provider_status()
+
+
+@app.post("/api/audio/synthesize", tags=["audio-studio"])
+async def audio_synthesize(payload: AudioSynthesisRequest, user: dict = Depends(require_user)):
+    if payload.project_id and get_project(payload.project_id, user["sub"]) is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    try:
+        audio_bytes, audio_format = await synthesize_speech(payload.text, payload.voice, payload.response_format)
+        stored = False
+        if storage_status()["configured"]:
+            asset_id = str(uuid4())
+            content_types = {"mp3": "audio/mpeg", "wav": "audio/wav", "opus": "audio/ogg", "aac": "audio/aac", "flac": "audio/flac"}
+            extension = "ogg" if audio_format == "opus" else audio_format
+            content_type = content_types[audio_format]
+            key = f"projects/{payload.project_id or 'unassigned'}/audio/{asset_id}.{extension}"
+            await asyncio.to_thread(upload_bytes, key, audio_bytes, content_type)
+            asset = create_asset({
+                "id": asset_id, "project_id": payload.project_id,
+                "name": f"Narration · {payload.text[:56]}",
+                "asset_type": "audio", "source_url": f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}",
+                "provider": "openai-compatible-tts", "prompt": payload.text,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "metadata": {"storage_key": key, "content_type": content_type, "size_bytes": len(audio_bytes), "durable": True, "voice": payload.voice, "format": audio_format},
+                "owner_id": user["sub"],
+            })
+            stored = True
+        else:
+            asset_id = ""
+            content_type = {"mp3": "audio/mpeg", "wav": "audio/wav", "opus": "audio/ogg", "aac": "audio/aac", "flac": "audio/flac"}[audio_format]
+        headers = {"X-Audio-Provider": "openai-compatible-tts", "X-Audio-Stored": "true" if stored else "false"}
+        if stored:
+            headers["X-Asset-Id"] = asset_id
+        return StreamingResponse(iter([audio_bytes]), media_type=content_type, headers=headers)
+    except AudioProviderNotConfigured as exc:
+        raise HTTPException(status_code=503, detail="Text-to-speech is not configured. Add AUDIO_API_BASE_URL, AUDIO_API_KEY and AUDIO_TTS_MODEL on the API server.") from exc
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=502, detail=f"The audio provider rejected the synthesis request (HTTP {exc.response.status_code}).") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="Could not reach the configured audio provider.") from exc
+    except MediaStorageNotConfigured as exc:
+        raise HTTPException(status_code=503, detail="Private media storage is not configured correctly.") from exc
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=502, detail="The audio provider returned an unsupported response.") from exc
+
+
+@app.post("/api/audio/subtitles", tags=["audio-studio"])
+async def audio_subtitles(payload: SubtitleRequest, user: dict = Depends(require_user)):
+    return {"srt": create_srt(payload.scenes), "timing_mode": "estimated-from-text", "note": "Subtitle timing is an editable estimate. Use forced alignment against the final narration audio for word-level accuracy."}
+
+
+@app.post("/api/audio/plan", tags=["audio-studio"])
+async def audio_plan(payload: AudioPlanRequest):
+    return create_audio_plan(payload.brief.strip(), payload.scenes)
+
+
+class StudioProfileRequest(BaseModel):
+    brief: str = Field(min_length=5, max_length=2000)
+    style: str = Field(default="Cinematic", min_length=2, max_length=40)
+
+
+@app.post("/api/character/profile", tags=["character-studio"])
+async def character_profile(payload: StudioProfileRequest):
+    return {"profile": create_character_profile(payload.brief.strip(), payload.style), "provider": "profile-builder"}
+
+
+@app.post("/api/world/profile", tags=["world-studio"])
+async def world_profile(payload: StudioProfileRequest):
+    return {"profile": create_world_profile(payload.brief.strip(), payload.style), "provider": "profile-builder"}
+
+
+class PlanRequest(BaseModel):
+    brief: str = Field(min_length=3, max_length=4000)
+
+
+@app.post("/api/director/plan", tags=["ai-director"])
+async def director_plan(payload: PlanRequest, user: dict = Depends(require_user)):
+    try:
+        brain = youtube_brain.build_context(user["sub"])
+        context = youtube_brain.prompt_context(brain)
+        plan, provider = await create_plan(payload.brief.strip(), context)
+        return {"plan": plan, "provider": provider, "channel_brain_used": bool(context and provider != "starter-planner")}
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="The configured AI provider could not complete the plan. Check provider settings and try again.") from exc
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=502, detail="The AI provider returned an invalid plan. Please try again.") from exc
+
+
+# YouTube channel intelligence — read-only OAuth scopes.
+@app.get("/api/youtube/status", tags=["youtube"])
+async def youtube_status(user: dict = Depends(require_user)):
+    return youtube.status(user["sub"])
+
+
+@app.get("/api/youtube/connect", tags=["youtube"])
+async def youtube_connect(user: dict = Depends(require_user)):
+    try:
+        return {"authorization_url": youtube.authorization_url(user["sub"]), "access": "read-only"}
+    except youtube.YouTubeNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.get("/api/youtube/oauth/callback", tags=["youtube"])
+async def youtube_oauth_callback(code: str | None = None, state: str | None = None, error: str | None = None):
+    from urllib.parse import quote
+    frontend = os.getenv("YOUTUBE_APP_RETURN_URL", "http://localhost:3000")
+    if error or not code or not state:
+        return RedirectResponse(frontend + "?youtube=authorization_failed")
+    try:
+        await youtube.oauth_callback(code, state)
+        return RedirectResponse(frontend + "?youtube=connected")
+    except (youtube.YouTubeNotConfigured, ValueError, httpx.HTTPError) as exc:
+        return RedirectResponse(frontend + "?youtube=connection_error&reason=" + quote(str(exc)[:180]))
+
+
+@app.delete("/api/youtube/connection", tags=["youtube"])
+async def youtube_disconnect(user: dict = Depends(require_user)):
+    youtube.disconnect(user["sub"])
+    return {"disconnected": True}
+
+
+@app.get("/api/youtube/tracking", tags=["youtube"])
+async def youtube_video_tracking(user: dict = Depends(require_user)):
+    return {"videos": youtube.tracking(user["sub"])}
+
+
+@app.get("/api/youtube/brain", tags=["youtube"])
+async def get_youtube_brain(user: dict = Depends(require_user)):
+    return youtube_brain.build_context(user["sub"])
+
+
+@app.get("/api/youtube/insights", tags=["youtube"])
+async def youtube_performance_insights(days: int = 30, user: dict = Depends(require_user)):
+    if days < 7 or days > 90:
+        raise HTTPException(status_code=422, detail="days must be between 7 and 90.")
+    return youtube_insights.insights(user["sub"], days)
+
+
+@app.get("/api/youtube/overview", tags=["youtube"])
+async def youtube_overview(user: dict = Depends(require_user)):
+    try:
+        return await youtube.overview(user["sub"])
+    except LookupError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except youtube.YouTubeNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="YouTube could not return channel data. Reconnect if authorization has changed.") from exc
+
+
+class YouTubeMonitoringUpdate(BaseModel):
+    enabled: bool
+
+
+@app.get("/api/youtube/monitoring", tags=["youtube"])
+async def get_youtube_monitoring(user: dict = Depends(require_user)):
+    return youtube_monitoring.settings(user["sub"])
+
+
+@app.put("/api/youtube/monitoring", tags=["youtube"])
+async def update_youtube_monitoring(payload: YouTubeMonitoringUpdate, user: dict = Depends(require_user)):
+    try:
+        return youtube_monitoring.set_enabled(user["sub"], payload.enabled)
+    except LookupError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/internal/youtube-monitor/run", tags=["internal"])
+async def run_youtube_monitor(authorization: str | None = Header(default=None, alias="Authorization")):
+    # Called only by a deployment scheduler. The secret is never exposed to browsers.
+    secret = authorization.removeprefix("Bearer ").strip() if authorization else None
+    try:
+        return await youtube_monitoring.run_daily(secret)
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail="Scheduled monitor authorization failed.") from exc
+
+
+class YouTubeTrendRequest(BaseModel):
+    query: str = Field(min_length=2, max_length=100)
+    region: str = Field(default="US", pattern="^[A-Z]{2}$")
+
+
+@app.post("/api/youtube/trends", tags=["youtube"])
+async def youtube_trend_research(payload: YouTubeTrendRequest, user: dict = Depends(require_user)):
+    try:
+        return await youtube.trends(payload.query.strip(), payload.region)
+    except youtube.YouTubeNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="YouTube trend search is temporarily unavailable.") from exc
+
+
+class YouTubeTitleRequest(BaseModel):
+    topic: str = Field(min_length=3, max_length=300)
+    audience: str = Field(default="general audience", max_length=120)
+
+
+@app.post("/api/youtube/title-ideas", tags=["youtube"])
+async def youtube_title_ideas(payload: YouTubeTitleRequest, user: dict = Depends(require_user)):
+    connection = youtube.status(user["sub"])
+    if not connection["connected"]:
+        raise HTTPException(status_code=409, detail="Connect a YouTube channel first to use its style context.")
+    try:
+        overview = await youtube.overview(user["sub"])
+        recent = overview.get("videos", [])[:12]
+        brain = youtube_brain.build_context(user["sub"])
+        profile_context = youtube_brain.prompt_context(brain)
+        prompt = (
+            "Act as a responsible YouTube channel strategist. Suggest 10 original, accurate, non-misleading titles. "
+            "Use the channel's own title patterns as style guidance, but do not copy titles. Avoid fake urgency, "
+            "unsupported claims, keyword stuffing, or guaranteed performance claims. Return numbered titles and "
+            "one short rationale each.\nTOPIC: " + payload.topic +
+            "\nAUDIENCE: " + payload.audience +
+            "\nCHANNEL: " + overview["channel"]["title"] +
+            "\nRECENT CHANNEL TITLES: " + json.dumps([v["title"] for v in recent], ensure_ascii=False) +
+            profile_context
+        )
+        answer, provider = await chat_reply([{"role":"user","content":prompt}])
+        return {"ideas":answer,"provider":provider,"channel":overview["channel"]["title"],"based_on_recent_videos":len(recent),"channel_brain_used":bool(profile_context and provider != "starter-chat")}
+    except youtube.YouTubeNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="Could not load channel context or generate title ideas.") from exc
+
+
+@app.get("/api/youtube/content-performance", tags=["youtube"])
+async def youtube_content_performance(days: int = 28, limit: int = 20, user: dict = Depends(require_user)):
+    if days < 7 or days > 90:
+        raise HTTPException(status_code=422, detail="days must be between 7 and 90.")
+    if limit < 1 or limit > 50:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 50.")
+    try:
+        return await youtube_content.content_performance(user["sub"], days, limit)
+    except LookupError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except youtube.YouTubeNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="YouTube per-video analytics are unavailable. Confirm the channel's Analytics permissions and try again.") from exc
+
+
+class YouTubeTrendBriefRequest(BaseModel):
+    query: str = Field(min_length=2, max_length=100)
+    region: str = Field(default="IN", pattern="^[A-Z]{2}$")
+
+
+@app.post("/api/youtube/trend-brief", tags=["youtube"])
+async def youtube_trend_brief(payload: YouTubeTrendBriefRequest, user: dict = Depends(require_user)):
+    try:
+        research = await youtube.trends(payload.query.strip(), payload.region)
+        evidence = research.get("videos", [])[:12]
+        prompt = (
+            "Create a concise YouTube opportunity brief from this public search sample. "
+            "Identify recurring subject angles and explain what is actually evidenced versus uncertain. "
+            "Then propose 5 original video concepts with distinct hooks and one-sentence premises. "
+            "Do not copy titles, scripts, thumbnails, or creators' distinctive expression. "
+            "Do not claim guaranteed performance or treat views-per-day as causal proof. "
+            "Mention sample limitations. Return clear headings.\n"
+            "SEARCH QUERY: " + payload.query.strip() + "\n"
+            "PUBLIC SAMPLE: " + json.dumps(evidence, ensure_ascii=False)
+        )
+        answer, provider = await chat_reply([{"role":"user","content":prompt}])
+        return {"research":research,"brief":answer,"provider":provider,
+                "concept_count":5,"originality":"concepts are newly written; source titles are evidence only"}
+    except youtube.YouTubeNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="YouTube trend research is temporarily unavailable.") from exc
