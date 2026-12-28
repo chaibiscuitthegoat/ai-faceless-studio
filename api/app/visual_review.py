@@ -62,7 +62,7 @@ def extract_scene_frames(video_bytes: bytes) -> list[bytes]:
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
                 raise VisualReviewError("Could not extract a visual sample from a generated scene.") from exc
             frame = result.stdout
-            if not frame.startswith(b"\\xff\\xd8") or len(frame) < 256:
+            if not frame.startswith(b"\xff\xd8") or len(frame) < 256:
                 raise VisualReviewError("The generated scene did not produce a valid JPEG sample.")
             frames.append(frame)
     return frames
@@ -87,7 +87,7 @@ def extract_scene_frame(video_bytes: bytes, timestamp_seconds: float = 1.0) -> b
             result = subprocess.run(command, check=True, capture_output=True, timeout=60)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             raise VisualReviewError("Could not extract a visual sample from a generated scene.") from exc
-    if not result.stdout.startswith(b"\\xff\\xd8") or len(result.stdout) < 256:
+    if not result.stdout.startswith(b"\xff\xd8") or len(result.stdout) < 256:
         raise VisualReviewError("The generated scene did not produce a valid JPEG sample.")
     return result.stdout
 
