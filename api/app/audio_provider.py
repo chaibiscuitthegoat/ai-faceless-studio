@@ -113,11 +113,12 @@ def create_word_aligned_srt(words: list[dict[str, Any]], max_words: int = 7,
         last_end = end
     if group:
         entries.append(group)
-    return "\n\n".join(
-        f"{index}\n{stamp(group[0]['start'])} --> {stamp(group[-1]['end'])}\n"
+    newline = chr(10)
+    return (newline + newline).join(
+        f"{index}{newline}{stamp(group[0]['start'])} --> {stamp(group[-1]['end'])}{newline}"
         + " ".join(row["word"] for row in group)
         for index, group in enumerate(entries, 1)
-    ) + ("\n" if entries else "")
+    ) + (newline if entries else "")
 
 
 
