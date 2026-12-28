@@ -70,6 +70,8 @@ async def build_feedback_context(owner_id: str):
         "Retention observations are channel-specific descriptive signals for the last "
         + str(performance.get("window_days", 28)) + " days. Compare similar formats and view counts; "
         "do not infer causation or guarantee outcomes."
+        if videos else
+        "No retention report available for this channel and date window; do not invent retention patterns."
     )
     return context
 
