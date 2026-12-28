@@ -189,6 +189,15 @@ def initialize() -> None:
             lease_expires_at TEXT
         )""")
         db.execute("CREATE INDEX IF NOT EXISTS idx_worker_heartbeats_seen ON worker_heartbeats(last_seen_at DESC)")
+        db.execute("""CREATE TABLE IF NOT EXISTS auto_job_incidents (
+            id TEXT PRIMARY KEY, job_id TEXT NOT NULL, owner_id TEXT NOT NULL,
+            incident_type TEXT NOT NULL, severity TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'open', recommendation TEXT NOT NULL,
+            summary TEXT NOT NULL, details TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL, resolved_at TEXT, resolution_note TEXT,
+            UNIQUE(job_id, incident_type)
+        )""")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_auto_incidents_owner_created ON auto_job_incidents(owner_id, created_at DESC)")
 
 
 def create_project(project_id: str, name: str, brief: str, created_at: str, owner_id: str | None = None) -> dict[str, Any]:
@@ -730,15 +739,57 @@ def recover_stale_auto_jobs() -> dict[str, int]:
     recovered = interrupted = 0
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        rows = db.execute("SELECT id,stage FROM auto_studio_jobs WHERE status='running' AND lease_expires_at IS NOT NULL AND lease_expires_at < ?", (now,)).fetchall()
+        rows = db.execute("SELECT id,owner_id,stage FROM auto_studio_jobs WHERE status='running' AND lease_expires_at IS NOT NULL AND lease_expires_at < ?", (now,)).fetchall()
         for row in rows:
-            if row["stage"] in ("starting", "planning", "queued"):
+            safe = row["stage"] in ("starting", "planning", "queued")
+            if safe:
                 db.execute("UPDATE auto_studio_jobs SET status='queued',stage='queued',message='Recovered after worker interruption; safe to resume before media generation.',worker_id=NULL,lease_expires_at=NULL,updated_at=? WHERE id=?", (now, row["id"]))
+                incident_type = "recovered_before_generation"
+                recommendation = "safe_to_resume"
+                summary = "A worker stopped before media generation began. The job was safely returned to the queue."
                 recovered += 1
             else:
                 db.execute("UPDATE auto_studio_jobs SET status='interrupted',stage='interrupted',message='Worker stopped after production began. Review before retrying to avoid duplicate provider charges.',worker_id=NULL,lease_expires_at=NULL,updated_at=? WHERE id=?", (now, row["id"]))
+                incident_type = "interrupted_after_generation_started"
+                recommendation = "review_before_retry"
+                summary = "A worker stopped after production may have started. Review provider task and saved assets before considering another run."
                 interrupted += 1
+            db.execute(
+                """INSERT INTO auto_job_incidents
+                   (id,job_id,owner_id,incident_type,severity,status,recommendation,summary,details,created_at)
+                   VALUES(?,?,?,?,?,'open',?,?,?,?)
+                   ON CONFLICT(job_id,incident_type) DO NOTHING""",
+                (f"{row['id']}:{incident_type}", row["id"], row["owner_id"], incident_type,
+                 "info" if safe else "critical", recommendation, summary,
+                 json.dumps({"stage_at_interruption": row["stage"]}), now),
+            )
     return {"requeued_before_generation": recovered, "interrupted_after_generation_started": interrupted}
+
+
+def list_owner_auto_incidents(owner_id: str, limit: int = 50) -> list[dict[str, Any]]:
+    import json
+    with connect() as db:
+        rows = db.execute(
+            "SELECT * FROM auto_job_incidents WHERE owner_id=? ORDER BY created_at DESC LIMIT ?",
+            (owner_id, max(1, min(100, limit))),
+        ).fetchall()
+    result = []
+    for row in rows:
+        item = dict(row)
+        item["details"] = json.loads(item.get("details") or "{}")
+        result.append(item)
+    return result
+
+
+def review_auto_incident(incident_id: str, owner_id: str, note: str = "") -> dict[str, Any] | None:
+    now = datetime.now(timezone.utc).isoformat()
+    with connect() as db:
+        changed = db.execute(
+            "UPDATE auto_job_incidents SET status='reviewed',resolved_at=?,resolution_note=? WHERE id=? AND owner_id=? AND status='open'",
+            (now, note[:1000], incident_id, owner_id),
+        ).rowcount
+        row = db.execute("SELECT * FROM auto_job_incidents WHERE id=? AND owner_id=?", (incident_id, owner_id)).fetchone()
+    return dict(row) if row is not None else None
 
 
 def record_worker_heartbeat(worker_id: str, status: str = "idle", current_job_id: str | None = None, lease_expires_at: str | None = None) -> None:
