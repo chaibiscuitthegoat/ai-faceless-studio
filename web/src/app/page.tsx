@@ -69,6 +69,7 @@ export default function Home() {
   const [autoJobId, setAutoJobId] = useState<string | null>(null);
   const [operationsOverview, setOperationsOverview] = useState<any>(null);
   const [operationsIncidents, setOperationsIncidents] = useState<any[]>([]);
+  const [operationsAnalytics, setOperationsAnalytics] = useState<any>(null);
   const [sceneRetryBusy, setSceneRetryBusy] = useState<number | null>(null);
   const [idea, setIdea] = useState("");
   const [notice, setNotice] = useState("");
@@ -342,6 +343,9 @@ export default function Home() {
         const incidentResponse = await apiFetch(API + "/api/operations/incidents");
         const incidentData = await incidentResponse.json();
         if (incidentResponse.ok && !cancelled) setOperationsIncidents(incidentData.incidents || []);
+        const analyticsResponse = await apiFetch(API + "/api/operations/analytics");
+        const analyticsData = await analyticsResponse.json();
+        if (analyticsResponse.ok && !cancelled) setOperationsAnalytics(analyticsData);
       } catch { /* Operations metrics are supplementary to production controls. */ }
     };
     void refresh();
@@ -1057,7 +1061,19 @@ export default function Home() {
           <p className="plan-footnote">Analytics and recent uploads require channel authorization. Public trend research requires a YouTube Data API key. Trend results are discovery signals, not proof that a topic will perform well. Daily monitoring runs only after the deployment owner configures a scheduler and its server-side secret. This feature does not publish or edit videos.</p>
         </section>}
         {active === "Auto Studio" && <section className="idea-panel production-panel auto-studio-panel">
-          <div className="operations-overview">
+          
+            <div className="operations-analytics">
+              <div className="panel-top"><div><span className="eyebrow">PRODUCTION INTELLIGENCE</span><h3>Recent performance</h3><p>Based on your latest {operationsAnalytics?.sample_size ?? "—"} productions. These are operational metrics, not predictions of video performance.</p></div></div>
+              <div className="production-board-fields">
+                <div><span className="eyebrow">FAILURE RATE</span><h3>{operationsAnalytics?.failure_rate_percent == null ? "—" : operationsAnalytics.failure_rate_percent + "%"}</h3></div>
+                <div><span className="eyebrow">AVG. JOB TIME</span><h3>{operationsAnalytics?.average_terminal_duration_seconds == null ? "—" : Math.round(operationsAnalytics.average_terminal_duration_seconds / 60) + " min"}</h3></div>
+                <div><span className="eyebrow">COMPLETED</span><h3>{operationsAnalytics?.completed ?? "—"}</h3></div>
+                <div><span className="eyebrow">FAILED</span><h3>{operationsAnalytics?.failed ?? "—"}</h3></div>
+              </div>
+              {!!operationsAnalytics?.by_style && <div className="analytics-breakdown"><strong>By visual style</strong>{Object.entries(operationsAnalytics.by_style).map(([style, value]: [string, any]) => <div key={style}><span>{style}</span><span>{value.completed} complete · {value.failed} failed · {value.total} total</span></div>)}</div>}
+              {!!operationsAnalytics?.by_format && <div className="analytics-breakdown"><strong>By output format</strong>{Object.entries(operationsAnalytics.by_format).map(([format, value]: [string, any]) => <div key={format}><span>{format.replaceAll("-", " ")}</span><span>{value.completed} complete · {value.failed} failed · {value.total} total</span></div>)}</div>}
+              <p className="plan-footnote">Duration uses job creation-to-last-update time for terminal jobs; sample size: {operationsAnalytics?.duration_sample_size ?? 0}. Only your own latest 100 jobs are included.</p>
+            </div><div className="operations-overview">
             <div className="panel-top"><div><span className="eyebrow">PRODUCTION OPERATIONS</span><h2>Queue and worker health</h2><p>Live operational summary for your productions. Worker counts reflect recent server heartbeats.</p></div><span className="notice">{operationsOverview ? "Updated just now" : "Loading status…"}</span></div>
             <div className="production-board-fields">
               <div><span className="eyebrow">QUEUED</span><h3>{operationsOverview?.jobs?.queued ?? "—"}</h3></div>
