@@ -67,6 +67,11 @@ class ProductionConfigTests(unittest.TestCase):
         errors, _ = validate(self.root, self.api)
         self.assertTrue(any("DATABASE_URL" in item for item in errors))
 
+    def test_secret_like_next_public_variable_is_rejected(self):
+        self.root["NEXT_PUBLIC_OPENAI_API_KEY"] = "must-not-reach-browser"
+        errors, _ = validate(self.root, self.api)
+        self.assertTrue(any("NEXT_PUBLIC_OPENAI_API_KEY" in item for item in errors))
+
     def test_public_supabase_anon_key_is_allowed(self):
         errors, _ = validate(self.root, self.api)
         self.assertEqual(errors, [])
