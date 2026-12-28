@@ -132,6 +132,9 @@ export default function Home() {
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [productionBoard, setProductionBoard] = useState<ProductionBoard | null>(null);
   const [productionBusy, setProductionBusy] = useState(false);
+  const [refineInstruction, setRefineInstruction] = useState("");
+  const [refinePreview, setRefinePreview] = useState<any>(null);
+  const [refineBusy, setRefineBusy] = useState(false);
   const [productionTitle, setProductionTitle] = useState("");
   const [productionStatus, setProductionStatus] = useState("planning");
   const [productionNotes, setProductionNotes] = useState("");
@@ -488,6 +491,27 @@ export default function Home() {
     } catch (error) { setNotice(error instanceof Error ? error.message : "Could not save production board."); }
     finally { setProductionBusy(false); }
   }
+  async function refineProductionBoard(apply = false) {
+    if (!selectedProjectId || refineInstruction.trim().length < 5) return;
+    setRefineBusy(true); setNotice("");
+    try {
+      const response = await apiFetch(API + "/api/projects/" + selectedProjectId + "/refine", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({instruction:refineInstruction.trim(),apply})
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not refine the production board.");
+      if (data.applied) {
+        const board = data.board;
+        setProductionBoard(board); setProductionTitle(board.title); setProductionStatus(board.status); setProductionNotes(board.notes);
+        setRefinePreview(null); setNotice("AI production revision saved.");
+      } else {
+        setRefinePreview(data.preview);
+      }
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not refine the production board."); }
+    finally { setRefineBusy(false); }
+  }
+
   function addProductionItem() {
     if (!productionItemTitle.trim()) { setNotice("Add a scene or task title first."); return; }
     const items = [...(productionBoard?.items || []), { id: crypto.randomUUID(), scene_number: (productionBoard?.items.length || 0) + 1, title: productionItemTitle.trim(), description: productionItemDescription.trim(), duration_seconds: Math.max(1, Math.min(3600, Number(productionItemDuration) || 10)), transition: productionItemTransition, status: "planned" as const, asset_ids: productionItemAssets, narration: productionItemNarration.trim() }];
@@ -1153,6 +1177,7 @@ export default function Home() {
           <label className="asset-project-label">Project<select className="profile-style" value={selectedProjectId} onChange={e => { setSelectedProjectId(e.target.value); void loadProductionBoard(e.target.value); }}><option value="">Choose a project…</option>{projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
           {!projects.length && <p className="subhead">Create a project first in My Projects to start a production pipeline.</p>}
           {selectedProjectId && <>
+            <div className="production-add-card"><span className="eyebrow">AI NATURAL-LANGUAGE EDITOR</span><h3>Refine the production plan</h3><p>Describe changes to pacing, scene direction, narration or transitions. The AI previews a revision without changing your saved board.</p><textarea className="image-prompt" value={refineInstruction} onChange={e=>setRefineInstruction(e.target.value)} placeholder="Make the opening more intriguing, add breathing room before the reveal, and tighten the ending."/><button onClick={()=>void refineProductionBoard(false)} disabled={refineBusy || refineInstruction.trim().length<5}>{refineBusy ? "Preparing revision…" : "Preview AI revision"}</button>{refinePreview && <div className="video-task-status"><strong>{refinePreview.title}</strong><p>{refinePreview.notes}</p>{(refinePreview.items||[]).map((item:any,index:number)=><article className="production-timeline-item" key={index}><strong>{index+1}. {item.title}</strong><p>{item.description}</p><span>{item.duration_seconds}s · {item.transition}</span>{item.narration && <blockquote>{item.narration}</blockquote>}</article>)}<button onClick={()=>void refineProductionBoard(true)} disabled={refineBusy}>{refineBusy ? "Saving revision…" : "Approve and save revision"}</button><p className="plan-footnote">Approval asks the AI to regenerate the same revision and then saves it. Existing asset links and scene order are preserved.</p></div>}</div>
             <div className="production-board-fields"><label>Production title<input value={productionTitle} onChange={e => setProductionTitle(e.target.value)} placeholder="Production title"/></label><label>Overall status<select className="profile-style" value={productionStatus} onChange={e => setProductionStatus(e.target.value)}><option value="planning">Planning</option><option value="in-production">In production</option><option value="review">Review</option><option value="complete">Complete</option><option value="on-hold">On hold</option></select></label></div>
             <div className="production-add-card"><h3>Add a scene or production task</h3><input value={productionItemTitle} onChange={e => setProductionItemTitle(e.target.value)} placeholder="Scene or task title"/><textarea className="image-prompt" value={productionItemDescription} onChange={e => setProductionItemDescription(e.target.value)} placeholder="Visual direction or production notes"/><div className="production-board-fields"><label>Duration (seconds)<input type="number" min="1" max="3600" value={productionItemDuration} onChange={e => setProductionItemDuration(e.target.value)}/></label><label>Transition<select className="profile-style" value={productionItemTransition} onChange={e => setProductionItemTransition(e.target.value)}><option value="cut">Cut</option><option value="fade">Fade</option><option value="dissolve">Dissolve</option><option value="wipe">Wipe</option><option value="match-cut">Match cut</option><option value="other">Other</option></select></label></div><textarea className="image-prompt" value={productionItemNarration} onChange={e => setProductionItemNarration(e.target.value)} placeholder="Narration or dialogue for this scene"/><div className="production-asset-picker"><strong>Attach saved assets</strong>{assets.length ? assets.map(asset => <label key={asset.id}><input type="checkbox" checked={productionItemAssets.includes(asset.id)} onChange={e => setProductionItemAssets(current => e.target.checked ? [...current, asset.id] : current.filter(id => id !== asset.id))}/>{asset.name} · {asset.asset_type}</label>) : <span>No saved assets yet. Generate and save media in the studios first.</span>}</div><button onClick={addProductionItem} disabled={!productionItemTitle.trim()}>Add to timeline</button></div>
             <div className="production-timeline-heading"><h3>Production timeline</h3><span>{productionBoard?.items.length || 0} items · {(productionBoard?.items || []).reduce((sum,item) => sum + item.duration_seconds,0)} sec total</span></div>
