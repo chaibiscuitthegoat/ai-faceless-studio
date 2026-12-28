@@ -8,6 +8,7 @@ def test_youtube_publish_package_is_prepared_without_upload(monkeypatch):
              "source_url": "s3://private-bucket/projects/project-1/renders/final.mp4",
              "metadata": {"storage_key": "projects/project-1/renders/final.mp4"}}
     monkeypatch.setenv("S3_BUCKET", "private-bucket")
+    monkeypatch.setattr(main, "storage_status", lambda: {"configured": True})
     monkeypatch.setattr(main, "get_asset", lambda asset_id, owner: video if asset_id == "final-1" else None)
     monkeypatch.setattr(main, "create_download_url", lambda key: "https://storage.example/signed-final.mp4")
     monkeypatch.setattr(main.youtube, "status", lambda owner: {"connected": True})
