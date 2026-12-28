@@ -311,7 +311,8 @@ export default function Home() {
         if (!response.ok) throw new Error(data.detail || 'Could not refresh Auto Studio progress.');
         if (cancelled) return;
         setAutoJob(data.job);
-        const retryRunning = Object.values(data.job.details?.scene_retries || {}).some((retry: any) => retry.status === 'queued' || retry.status === 'running');\n        if ((data.job.status === 'completed' || data.job.status === 'failed') && !retryRunning) setAutoJobId(null);
+        const retryRunning = Object.values(data.job.details?.scene_retries || {}).some((retry: any) => retry.status === 'queued' || retry.status === 'running');
+        if ((data.job.status === 'completed' || data.job.status === 'failed') && !retryRunning) setAutoJobId(null);
       } catch (error) { if (!cancelled) setNotice(error instanceof Error ? error.message : 'Could not refresh Auto Studio progress.'); }
     };
     void refresh();
