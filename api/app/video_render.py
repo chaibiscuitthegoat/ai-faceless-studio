@@ -209,7 +209,11 @@ def render_video(
             if audio:
                 filters.append("[1:a]volume=1.0,apad[narr]")
                 mix_labels.append("[narr]")
-            if music:
+            if music and audio:
+                filters.append(f"[{music_index}:a]volume=0.24[bg]")
+                filters.append("[bg][1:a]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=350[ducked]")
+                mix_labels.append("[ducked]")
+            elif music:
                 filters.append(f"[{music_index}:a]volume=0.18[music]")
                 mix_labels.append("[music]")
             for effect_number, (effect_index, start_seconds, gain) in enumerate(effect_indices):
@@ -222,7 +226,7 @@ def render_video(
             if audio or music:
                 command.append("-shortest")
         elif audio and music:
-            command.extend(["-filter_complex", f"[1:a]volume=1.0[narr];[{music_index}:a]volume=0.18[music];[narr][music]amix=inputs=2:duration=first:dropout_transition=2,apad[aout]", "-map", "[aout]", "-c:a", "aac", "-b:a", "192k"])
+            command.extend(["-filter_complex", f"[1:a]volume=1.0,apad[narr];[{music_index}:a]volume=0.24[bg];[bg][1:a]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=350[ducked];[narr][ducked]amix=inputs=2:duration=first:dropout_transition=2[aout]", "-map", "[aout]", "-c:a", "aac", "-b:a", "192k"])
         elif audio:
             command.extend(["-map", "1:a:0", "-c:a", "aac", "-b:a", "192k", "-af", "apad"])
         elif music:
