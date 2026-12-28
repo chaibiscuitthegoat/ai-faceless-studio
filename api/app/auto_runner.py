@@ -395,6 +395,7 @@ async def rebuild_final_after_scene_retry(job_id: str, owner_id: str, scene_numb
                 or final_asset.get("source_url") != expected_source_url
                 or metadata.get("storage_key") != final_key
                 or metadata.get("content_type") != "video/mp4"
+                or metadata.get("source_asset_ids") != source_asset_ids
                 or (expected_hash and metadata.get("sha256") != expected_hash)):
             raise ValueError("Existing rebuilt final asset does not match its recovery checkpoint.")
         quality = metadata.get("quality_report") or {"status": "passed", "recovered_existing_asset": True}
