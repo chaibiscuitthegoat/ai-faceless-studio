@@ -16,7 +16,7 @@ import httpx
 from .director import create_plan
 from . import youtube_brain
 from .media_storage import upload_bytes, create_download_url, download_bytes
-from .video_provider_router import create_video_task, get_video_task
+from .video_provider_router import create_video_task, get_video_task, video_provider_status
 from .video_archive import download_runway_output
 from .video_render import render_video, validate_rendered_mp4, extract_audio_track, probe_video_durations, probe_audio_duration, probe_rendered_video_duration, build_scene_timing
 from .visual_review import review_scenes, visual_review_status
@@ -317,10 +317,14 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
     try:
         if os.getenv("AUTO_STUDIO_GENERATION_ENABLED", "").strip().lower() != "true":
             raise RuntimeError("Automatic generation is disabled. The account owner must enable AUTO_STUDIO_GENERATION_ENABLED after reviewing provider costs.")
-        required = ("RUNWAYML_API_SECRET", "S3_BUCKET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "RUNWAY_OUTPUT_HOSTS")
+        provider_status = video_provider_status()
+        active_provider = provider_status["active_provider"]
+        provider_config = provider_status["providers"][active_provider]
+        output_host_setting = "RUNWAY_OUTPUT_HOSTS" if active_provider == "runway" else "VIDEO_GATEWAY_OUTPUT_HOSTS"
+        required = ("S3_BUCKET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", output_host_setting)
         missing = [key for key in required if not os.getenv(key, "").strip()]
-        if missing:
-            raise RuntimeError("Auto Studio setup is incomplete. Configure the video provider, private storage, and trusted Runway output hosts on the API server.")
+        if not provider_config.get("configured") or missing:
+            raise RuntimeError("Auto Studio setup is incomplete. Configure the selected video provider, private storage, and its exact output-host allowlist on the API server.")
         if output_format == "image-set":
             raise RuntimeError("Image-set auto production is not supported by this video workflow yet.")
         _progress(job_id, owner_id, "running", "planning", 5, "Checking the brief and creating a production plan.")
