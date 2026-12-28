@@ -153,3 +153,40 @@ def render_video(
         if not result:
             raise VideoRenderError("The renderer produced an empty file.")
         return result
+
+
+
+def validate_rendered_mp4(data: bytes, expected_scenes: int) -> dict:
+    """Run a decode-level technical QC pass on the exported MP4.
+
+    This verifies container signature, non-trivial output size, and that FFmpeg
+    can decode the complete file. It does not claim semantic/visual brief matching.
+    """
+    if not isinstance(data, bytes) or len(data) < 1024:
+        raise VideoRenderError("Quality check failed: the final video is empty or unexpectedly small.")
+    if b"ftyp" not in data[:32]:
+        raise VideoRenderError("Quality check failed: the final export is not a valid MP4 container.")
+    if not isinstance(expected_scenes, int) or expected_scenes < 1:
+        raise ValueError("Quality check requires at least one expected scene.")
+    try:
+        import imageio_ffmpeg
+        ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception as exc:
+        raise VideoRenderError("Quality check could not start because FFmpeg is unavailable.") from exc
+    with tempfile.TemporaryDirectory(prefix="faceless-qc-") as directory:
+        source = Path(directory) / "final.mp4"
+        source.write_bytes(data)
+        try:
+            subprocess.run(
+                [ffmpeg, "-v", "error", "-i", str(source), "-map", "0:v:0", "-f", "null", "-"],
+                check=True, capture_output=True, timeout=900,
+            )
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+            raise VideoRenderError("Quality check failed: the final MP4 could not be fully decoded.") from exc
+    return {
+        "status": "passed",
+        "checks": ["mp4_container", "non_empty_export", "full_video_decode"],
+        "expected_scene_count": expected_scenes,
+        "file_size_bytes": len(data),
+        "semantic_brief_review": "not_performed",
+    }
