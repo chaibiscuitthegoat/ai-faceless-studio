@@ -387,6 +387,7 @@ async def rebuild_final_after_scene_retry(job_id: str, owner_id: str, scene_numb
     expected_source_url = f"s3://{bucket}/{final_key}"
     final_asset = get_asset(final_id, owner_id) if checkpoint_valid else None
     rebuilt = None
+    uploaded_bytes_recovered = False
     quality = None
     expected_hash = str(checkpoint.get("sha256") or "") if checkpoint_valid else ""
     if final_asset is not None:
@@ -406,6 +407,7 @@ async def rebuild_final_after_scene_retry(job_id: str, owner_id: str, scene_numb
         if hashlib.sha256(rebuilt).hexdigest() != expected_hash:
             raise ValueError("Stored rebuilt final MP4 does not match its recovery checkpoint.")
         quality = await asyncio.to_thread(validate_rendered_mp4, rebuilt, len(replacement_clips))
+        uploaded_bytes_recovered = True
     else:
         rebuilt = await asyncio.to_thread(render_video, replacement_clips, ratio, preserved_audio,
             subtitles_text, transition="fade",
@@ -426,7 +428,7 @@ async def rebuild_final_after_scene_retry(job_id: str, owner_id: str, scene_numb
         if rebuilt is None:
             # Recover uploaded bytes from the deterministic checkpoint above.
             rebuilt = await asyncio.to_thread(download_bytes, final_key)
-        else:
+        elif not uploaded_bytes_recovered:
             await asyncio.to_thread(upload_bytes, final_key, rebuilt, "video/mp4")
         final_asset = create_asset({
             "id": final_id, "project_id": project_id,
