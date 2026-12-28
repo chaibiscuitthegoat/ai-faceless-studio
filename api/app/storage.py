@@ -669,9 +669,13 @@ def request_auto_job_cancel(job_id: str, owner_id: str) -> dict[str, Any] | None
         if row["status"] in ("completed", "failed", "cancelled", "interrupted"):
             return get_auto_job(job_id, owner_id)
         details = json.loads(row["details"] or "{}")
-        details["cancel_requested"] = True
-        db.execute("UPDATE auto_studio_jobs SET details=?,message='Cancellation requested; stopping at the next safe checkpoint.',updated_at=? WHERE id=? AND owner_id=?",
-                   (json.dumps(details), datetime.now(timezone.utc).isoformat(), job_id, owner_id))
+        if row["status"] == "queued":
+            db.execute("UPDATE auto_studio_jobs SET status='cancelled',stage='cancelled',message='Queued production cancelled before starting.',updated_at=? WHERE id=? AND owner_id=?",
+                       (datetime.now(timezone.utc).isoformat(), job_id, owner_id))
+        else:
+            details["cancel_requested"] = True
+            db.execute("UPDATE auto_studio_jobs SET details=?,message='Cancellation requested; stopping at the next safe checkpoint.',updated_at=? WHERE id=? AND owner_id=?",
+                       (json.dumps(details), datetime.now(timezone.utc).isoformat(), job_id, owner_id))
     return get_auto_job(job_id, owner_id)
 
 
