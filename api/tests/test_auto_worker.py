@@ -182,3 +182,44 @@ def test_scene_archive_upload_failure_remains_recoverable(tmp_path, monkeypatch)
     assert result == {"recovered": 1, "pending": 0, "status": "recovered"}
     assert asset["metadata"]["sha256"] == hashlib.sha256(b"scene-video-bytes").hexdigest()
     assert attempts["count"] == 2
+
+def test_scene_recovery_rejects_checksum_mismatch(tmp_path, monkeypatch):
+    from app import auto_runner, storage
+
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "scene-checksum-mismatch.db")
+    monkeypatch.setenv("S3_BUCKET", "private-test-bucket")
+    storage.initialize()
+    now = "2026-12-28T12:00:00+00:00"
+    storage.create_project("project-checksum", "Checksum", "brief", now, "owner-checksum")
+    storage.save_production_board(
+        "project-checksum", "owner-checksum", "Checksum board", "in-production",
+        [{"scene_number": 1, "title": "Scene 1", "asset_ids": [], "status": "planned"}],
+        "", now,
+    )
+    storage.create_auto_job({
+        "id": "job-checksum", "owner_id": "owner-checksum", "prompt": "brief",
+        "style": "cinematic", "output_format": "youtube-short",
+        "created_at": now, "updated_at": now, "stage": "interrupted",
+        "details": {"project_id": "project-checksum", "provider_tasks": [{
+            "scene_number": 1, "provider": "runway", "task_id": "task-checksum",
+            "prompt": "scene prompt", "status": "archiving", "asset_id": None,
+            "sha256": hashlib.sha256(b"expected-scene-bytes").hexdigest(),
+        }]},
+    })
+
+    async def completed_task(_task_id, _provider):
+        return {"status": "SUCCEEDED", "output_url": "https://cdn.example.com/scene.mp4"}
+
+    async def download(_url):
+        return b"different-scene-bytes"
+
+    uploads = []
+    monkeypatch.setattr(auto_runner, "get_video_task", completed_task)
+    monkeypatch.setattr(auto_runner, "download_runway_output", download)
+    monkeypatch.setattr(auto_runner, "upload_bytes", lambda *args: uploads.append(args))
+
+    with pytest.raises(ValueError, match="checksum"):
+        asyncio.run(auto_runner.reconcile_archived_provider_tasks("job-checksum", "owner-checksum"))
+
+    assert uploads == []
+    assert storage.list_assets("project-checksum", "owner-checksum") == []
