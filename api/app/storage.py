@@ -24,7 +24,7 @@ class PostgresConnection:
         return self.connection.__exit__(exc_type, exc, tb)
 
     def execute(self, query: str, params=()):
-        pragma = re.fullmatch(r"\\s*PRAGMA table_info\\(([a-zA-Z_][a-zA-Z0-9_]*)\\)\\s*", query, re.I)
+        pragma = re.fullmatch(r"\s*PRAGMA table_info\(([a-zA-Z_][a-zA-Z0-9_]*)\)\s*", query, re.I)
         if pragma:
             return self.connection.execute(
                 "SELECT column_name AS name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=%s ORDER BY ordinal_position",
