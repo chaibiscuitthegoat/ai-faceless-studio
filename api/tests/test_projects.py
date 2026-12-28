@@ -1,4 +1,5 @@
-import pytest\nfrom fastapi.testclient import TestClient
+import pytest
+from fastapi.testclient import TestClient
 
 from app import storage
 from app import main as main_module
@@ -411,10 +412,10 @@ def test_cross_account_project_asset_and_folder_isolation(tmp_path, monkeypatch)
         assert bob.delete(f"/api/assets/{asset_id}").status_code == 404
         assert bob.patch(f"/api/asset-folders/{folder_id}", json={"name": "Stolen"}).status_code == 404
         assert bob.delete(f"/api/asset-folders/{folder_id}").status_code == 404
-\n
 
-@pytest.mark.asyncio
-async def test_video_provider_tasks_are_private_to_creating_account(tmp_path, monkeypatch):
+
+
+def test_video_provider_tasks_are_private_to_creating_account(tmp_path, monkeypatch):
     from app.auth import require_user
 
     monkeypatch.setattr(storage, "DB_PATH", tmp_path / "video-task-owners.db")
@@ -446,4 +447,4 @@ async def test_video_provider_tasks_are_private_to_creating_account(tmp_path, mo
         assert denied.status_code == 404
 
     assert provider_calls == [("provider-task-alice", "runway")]
-\n
+
