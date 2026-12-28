@@ -5,7 +5,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 DB_PATH = Path(os.getenv("DATABASE_PATH", str(Path(__file__).resolve().parents[2] / "studio.db")))
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
@@ -37,13 +36,14 @@ class PostgresConnection:
 
 
 def connect():
-    if DATABASE_URL:
+    database_url = os.getenv("DATABASE_URL", "").strip()
+    if database_url:
         try:
             import psycopg
             from psycopg.rows import dict_row
         except ImportError as exc:
             raise RuntimeError("DATABASE_URL is configured but psycopg is not installed. Install api requirements.") from exc
-        return PostgresConnection(psycopg.connect(DATABASE_URL, row_factory=dict_row))
+        return PostgresConnection(psycopg.connect(database_url, row_factory=dict_row))
     connection = sqlite3.connect(DB_PATH)
     connection.row_factory = sqlite3.Row
     return connection
