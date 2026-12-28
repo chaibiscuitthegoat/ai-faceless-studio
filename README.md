@@ -479,3 +479,19 @@ AUTO_STUDIO_EMBEDDED_WORKER=false
 ```
 
 Run the API normally and start one or more worker processes with `cd api && python -m app.worker`. Use a managed PostgreSQL service, TLS, restricted database roles, backups, and secret-manager environment injection for production. Do not commit real connection strings or passwords. Existing SQLite data is not automatically copied to PostgreSQL; use an explicit migration/export process before switching an existing installation.
+
+
+### Production Operations Centre
+
+The Auto Studio workspace includes an authenticated operations overview at
+`GET /api/operations/overview`. It reports the signed-in owner's queue counts
+(queued, running, completed, failed, cancelled, and interrupted), the oldest
+queued-job age, and aggregate worker liveness based on heartbeats seen within
+the previous 90 seconds. It does not expose other owners' job records.
+
+Dedicated workers persist an idle/running/stopping heartbeat and refresh it
+while long provider calls are in progress. The Auto Studio screen refreshes
+the operations summary every 15 seconds. A worker is considered active only
+when its last heartbeat is recent; stale worker records remain in the database
+but are excluded from the live count. These are operational signals, not a
+guarantee that a provider or render process is healthy.
