@@ -186,7 +186,7 @@ def test_word_aligned_srt_uses_provider_word_timestamps():
     assert "Hello there." in srt
     assert "00:00:01,100 --> 00:00:01,900" in srt
     assert "Welcome back." in srt
-    assert srt.endswith("\\n")
+    assert srt.endswith(chr(10))
 
 
 def test_word_aligned_srt_skips_invalid_and_non_monotonic_words():
