@@ -45,7 +45,7 @@ def extract_scene_frames(video_bytes: bytes) -> list[bytes]:
         source.write_bytes(video_bytes)
         probe = subprocess.run([ffmpeg, "-i", str(source)], capture_output=True, timeout=60)
         metadata = (probe.stderr or b"").decode("utf-8", errors="replace")
-        match = re.search(r"Duration:\\s*(\\d+):(\\d+):(\\d+(?:\\.\\d+)?)", metadata)
+        match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", metadata)
         if not match:
             raise VisualReviewError("Could not determine the generated scene duration.")
         duration = int(match.group(1)) * 3600 + int(match.group(2)) * 60 + float(match.group(3))
