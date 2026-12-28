@@ -55,13 +55,36 @@ async def worker_loop(stop: asyncio.Event, worker_id: str | None = None) -> None
         job_id, owner_id = job["id"], job["owner_id"]
         record_worker_heartbeat(worker_id, "running", job_id, job.get("lease_expires_at"))
         heartbeat = asyncio.create_task(_renew_lease(job_id, owner_id, worker_id, lease_seconds))
+        production = asyncio.create_task(
+            run_auto_job(job_id, owner_id, job["prompt"], job["style"], job["output_format"])
+        )
         try:
-            await run_auto_job(job_id, owner_id, job["prompt"], job["style"], job["output_format"])
+            done, _pending = await asyncio.wait(
+                (production, heartbeat), return_when=asyncio.FIRST_COMPLETED
+            )
+            if heartbeat in done and not production.done():
+                # This process no longer owns the durable lease. Stop local work so
+                # another worker cannot overlap an unowned provider/render operation.
+                logger.error("Stopping Auto Studio job %s after losing its worker lease", job_id)
+                production.cancel()
+                try:
+                    await production
+                except asyncio.CancelledError:
+                    pass
+            else:
+                await production
         except asyncio.CancelledError:
+            production.cancel()
             raise
         except Exception:
             logger.exception("Auto Studio job %s failed unexpectedly", job_id)
         finally:
+            if not production.done():
+                production.cancel()
+                try:
+                    await production
+                except asyncio.CancelledError:
+                    pass
             heartbeat.cancel()
             try:
                 await heartbeat
