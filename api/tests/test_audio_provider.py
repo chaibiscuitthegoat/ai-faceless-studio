@@ -163,7 +163,7 @@ def test_scene_aligned_srt_uses_measured_scene_offsets_and_keeps_cues_in_bounds(
     assert "00:00:04,500" in srt
     assert "The story begins in a quiet forest." in srt
     assert "A bright sunrise fills the valley." in srt
-    assert srt.endswith("\\n")
+    assert srt.endswith("\n")
 
 
 def test_scene_aligned_srt_skips_missing_scene_timing():
