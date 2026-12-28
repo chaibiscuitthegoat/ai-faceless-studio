@@ -4,6 +4,7 @@ Run with: python -m app.worker
 The worker must share the API's DATABASE_PATH and provider/storage environment.
 """
 import asyncio
+from datetime import datetime, timedelta, timezone
 import logging
 import os
 import signal
@@ -27,6 +28,8 @@ async def _renew_lease(job_id: str, owner_id: str, worker_id: str, lease_seconds
         if not heartbeat_auto_job(job_id, owner_id, worker_id, lease_seconds):
             logger.warning("Lease renewal lost for Auto Studio job %s", job_id)
             return
+        lease_expires_at = (datetime.now(timezone.utc) + timedelta(seconds=lease_seconds)).isoformat()
+        record_worker_heartbeat(worker_id, "running", job_id, lease_expires_at)
 
 
 def worker_settings() -> tuple[int, int]:
