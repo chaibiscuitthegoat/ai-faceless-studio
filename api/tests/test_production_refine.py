@@ -77,3 +77,26 @@ def test_natural_language_refinement_rejects_scene_count_changes(monkeypatch):
     )
     assert response.status_code == 502
     assert "scene count" in response.json()["detail"]
+
+
+def test_natural_language_refinement_applies_exact_approved_preview(monkeypatch):
+    saved = []
+    monkeypatch.setattr(main, "get_project", lambda project_id, owner: {"id": project_id, "name": "Project"})
+    monkeypatch.setattr(main, "get_production_board", lambda project_id, owner: _board())
+
+    async def unexpected_reply(messages):
+        raise AssertionError("Approved preview should not call the model again.")
+
+    monkeypatch.setattr(main, "chat_reply", unexpected_reply)
+    monkeypatch.setattr(main, "save_production_board", lambda *args: saved.append(args) or {"title": args[2]})
+    preview = {"title": "Exact approved title", "notes": "Approved",
+               "items": [{"title": "Exact scene", "duration_seconds": 11,
+                          "transition": "fade"}]}
+    response = TestClient(main.app).post(
+        "/api/projects/project-a/refine",
+        json={"instruction": "Make the scene title clearer.", "apply": True, "revision": preview},
+    )
+    assert response.status_code == 200
+    assert response.json()["provider"] == "approved-preview"
+    assert saved[0][2] == "Exact approved title"
+    assert saved[0][4][0]["asset_ids"] == ["owned-asset"]
