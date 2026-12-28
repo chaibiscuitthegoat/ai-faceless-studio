@@ -62,3 +62,57 @@ def test_narration_pacing_rejects_unsafe_parameters():
         assert "pacing parameters" in str(exc)
     else:
         raise AssertionError("Expected invalid pacing parameters to be rejected.")
+
+
+def test_adaptive_edit_plan_proposes_bounded_hold_for_dense_scene():
+    timing = auto_runner.build_scene_timing([4.0, 8.0], "crossfade")
+    pacing = {"scenes": [
+        {"status": "dense", "estimated_speech_seconds": 4.0},
+        {"status": "visual_breathing_room", "estimated_speech_seconds": 1.0},
+    ]}
+    result = auto_runner.build_adaptive_edit_plan([{}, {}], timing, pacing)
+    assert result["mode"] == "advisory_proposal_only"
+    assert result["actual_timeline_changed"] is False
+    assert result["scenes"][0]["action"] == "consider_short_hold"
+    assert result["scenes"][0]["adjustment_seconds"] <= 1.25
+    assert result["scenes"][1]["action"] == "keep"
+    assert result["proposed_timeline"]["total_duration_seconds"] >= timing["total_duration_seconds"]
+
+
+def test_adaptive_edit_plan_prioritizes_human_review_for_visual_flags():
+    timing = auto_runner.build_scene_timing([5.0], "cut")
+    result = auto_runner.build_adaptive_edit_plan(
+        [{}], timing, {"scenes": [{"status": "balanced", "estimated_speech_seconds": 2.0}]},
+        {"scenes": [{"scene_number": 1, "status": "needs_attention",
+                     "findings": ["Requested subject is unclear"]}]},
+    )
+    assert result["scenes"][0]["action"] == "human_review"
+    assert result["scenes"][0]["flags"] == ["visual_review"]
+    assert result["scenes"][0]["requires_approval"] is True
+
+
+def test_adaptive_edit_plan_falls_back_when_total_duration_limit_would_be_exceeded():
+    timing = auto_runner.build_scene_timing([599.0], "cut")
+    result = auto_runner.build_adaptive_edit_plan(
+        [{}], timing, {"scenes": [{"status": "dense", "estimated_speech_seconds": 600.0}]},
+        max_total_duration=600.0,
+    )
+    assert result["scenes"][0]["adjustment_seconds"] == 0
+    assert result["scenes"][0]["action"] == "shorten_narration"
+    assert result["proposed_timeline"]["total_duration_seconds"] == timing["total_duration_seconds"]
+
+
+def test_adaptive_edit_plan_rejects_mismatched_scenes_and_invalid_limits():
+    timing = auto_runner.build_scene_timing([5.0], "cut")
+    try:
+        auto_runner.build_adaptive_edit_plan([{}, {}], timing, {"scenes": []})
+    except ValueError as exc:
+        assert "one measured timing row" in str(exc)
+    else:
+        raise AssertionError("Expected mismatched timing to be rejected.")
+    try:
+        auto_runner.build_adaptive_edit_plan([{}], timing, {"scenes": []}, max_total_duration=900)
+    except ValueError as exc:
+        assert "adaptive edit limits" in str(exc)
+    else:
+        raise AssertionError("Expected invalid duration limit to be rejected.")
