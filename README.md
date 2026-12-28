@@ -449,3 +449,10 @@ After MP4 integrity and full-decode validation, Auto Studio measures the rendere
 ### Bounded automatic export repair
 
 The final synchronization stage can automatically repair one narrow, deterministic issue: a subtitle tail that extends slightly beyond the rendered picture while a primary audio track exists and the subtitle tail remains within the measured narration duration. It extends the final frame by at most five seconds, rerenders from the already archived/generated scene clips and existing audio/subtitles, then repeats MP4 and synchronization validation. It does not call a media-generation provider, change scene content, or rewrite subtitle timing. Larger overhangs, captions beyond narration, missing audio, and other quality warnings remain manual-review items. The repair outcome and second-pass report are stored with the Auto Studio job.
+
+
+### Durable Auto Studio worker queue
+
+Auto Studio requests are persisted in SQLite and picked up by a lifespan-managed worker instead of relying on a single FastAPI in-process background task. Jobs track attempt count, worker ownership and a renewable lease. On startup, expired pre-generation jobs are safely requeued; jobs that may already have triggered paid media generation are marked interrupted for review rather than replayed and risking duplicate charges. Owners can cancel queued jobs immediately or request cooperative cancellation at the next safe production checkpoint. Job progress remains available through the existing owner-scoped job status endpoints.
+
+This is a single-worker-per-API-process queue backed by the configured SQLite database, not a distributed multi-host queue. For multi-instance production deployments, use a shared transactional database and dedicated worker service before scaling horizontally.
