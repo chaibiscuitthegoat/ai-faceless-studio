@@ -150,7 +150,7 @@ def build_adaptive_edit_plan(scenes: list[dict], scene_timing: dict,
 def _last_subtitle_end_seconds(subtitles_srt: str) -> float | None:
     values = []
     for line in str(subtitles_srt or "").splitlines():
-        match = re.match(r"^\\s*(\\d{2}):(\\d{2}):(\\d{2})[,.](\\d{3})\\s*-->\\s*(\\d{2}):(\\d{2}):(\\d{2})[,.](\\d{3})", line)
+        match = re.match(r"^\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3})", line)
         if match:
             h, m, s, ms = map(int, match.groups()[4:])
             values.append(h * 3600 + m * 60 + s + ms / 1000)
