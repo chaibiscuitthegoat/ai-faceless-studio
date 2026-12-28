@@ -440,6 +440,32 @@ async def run_approved_scene_retry(job_id: str, owner_id: str, scene_number: int
                 if not scene_asset or scene_asset.get("provider") != "runway" or not isinstance(scene_key, str) or not scene_key.startswith(expected_prefix) or scene_asset.get("source_url") != f"s3://{os.getenv('S3_BUCKET', '').strip()}/{scene_key}":
                     raise RuntimeError("A production scene asset failed private-storage validation.")
                 replacement_clips.append(await asyncio.to_thread(download_bytes, scene_key))
+            # Re-check the complete updated sequence against the original brief
+            # before accepting a replacement final export.
+            if visual_review_status().get("available"):
+                update_auto_job(job_id, owner_id, {"details": details, "updated_at": _now(),
+                    "message": "Checking the regenerated sequence against the original brief and scene continuity.",
+                    "stage": "semantic_review"})
+                review_scenes_input = [{"step": str(row.get("title") or ""),
+                                        "action": str(row.get("description") or "")}
+                                       for row in ordered_items]
+                try:
+                    semantic_review = await review_scenes(
+                        str(job.get("prompt") or ""), review_scenes_input, replacement_clips
+                    )
+                except Exception as semantic_error:
+                    semantic_review = {"status": "failed", "overall_status": "uncertain",
+                        "export_recommendation": "human_review",
+                        "reason": str(semantic_error)[:240]}
+                details["semantic_review"] = semantic_review
+                if semantic_review.get("status") != "completed" or semantic_review.get("export_recommendation") != "pass":
+                    retry_state[str(scene_number)]["final_video_rebuild_required"] = True
+                    retry_state[str(scene_number)]["semantic_gate"] = "blocked_pending_review"
+                    details["scene_retries"] = retry_state
+                    update_auto_job(job_id, owner_id, {"details": details, "updated_at": _now(),
+                        "message": "The replacement scene is saved, but semantic review did not approve the updated sequence for final export. Review the findings before accepting the export.",
+                        "stage": "semantic_review_blocked"})
+                    return
             old_final = details.get("final_asset") or {}
             old_final_meta = old_final.get("metadata") or {}
             old_final_key = old_final_meta.get("storage_key")
