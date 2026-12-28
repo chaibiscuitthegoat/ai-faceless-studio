@@ -313,6 +313,98 @@ def _progress(job_id, owner_id, status, stage, percent, message, extra=None):
     })
 
 
+async def rebuild_final_after_scene_retry(job_id: str, owner_id: str, scene_number: int) -> dict:
+    """Rebuild the final MP4 from archived board scenes, retaining the previous soundtrack/subtitles."""
+    job = get_auto_job(job_id, owner_id)
+    if job is None:
+        raise ValueError("Auto Studio job not found.")
+    details = job.get("details") or {}
+    project_id = details.get("project_id")
+    retries = details.get("scene_retries") or {}
+    retry = retries.get(str(scene_number)) or {}
+    if not project_id or retry.get("status") != "completed" or not retry.get("final_video_rebuild_required"):
+        raise ValueError("There is no completed scene retry awaiting final export reconstruction.")
+    board = get_production_board(project_id, owner_id)
+    if board is None:
+        raise ValueError("Production board is unavailable; final export was not rebuilt.")
+    ordered_items = sorted(board.get("items") or [], key=lambda row: row.get("scene_number", 0))
+    replacement_clips = []
+    source_asset_ids = []
+    for row in ordered_items:
+        linked = row.get("asset_ids") or []
+        if not linked:
+            raise ValueError("A production scene is missing its archived video asset.")
+        scene_asset = get_asset(linked[0], owner_id)
+        scene_key = ((scene_asset or {}).get("metadata") or {}).get("storage_key")
+        if not _is_archived_project_video_asset(scene_asset, project_id):
+            raise ValueError("A production scene asset failed project and private-storage validation.")
+        replacement_clips.append(await asyncio.to_thread(download_bytes, scene_key))
+        source_asset_ids.append(linked[0])
+    if visual_review_status().get("available"):
+        review_input = [{"step": str(row.get("title") or ""),
+                         "action": str(row.get("description") or "")} for row in ordered_items]
+        try:
+            semantic_review = await review_scenes(str(job.get("prompt") or ""), review_input, replacement_clips)
+        except Exception as exc:
+            semantic_review = {"status": "failed", "overall_status": "uncertain",
+                               "export_recommendation": "human_review", "reason": str(exc)[:240]}
+        details["semantic_review"] = semantic_review
+        if semantic_review.get("status") != "completed" or semantic_review.get("export_recommendation") != "pass":
+            retry["semantic_gate"] = "blocked_pending_review"
+            retries[str(scene_number)] = retry
+            details["scene_retries"] = retries
+            update_auto_job(job_id, owner_id, {"details": details, "updated_at": _now(),
+                "message": "Recovered scene is saved, but semantic review requires human review before final export.",
+                "stage": "semantic_review_blocked"})
+            return {"status": "blocked_pending_review"}
+    old_final = details.get("final_asset") or {}
+    old_meta = old_final.get("metadata") or {}
+    old_key = old_meta.get("storage_key")
+    bucket = os.getenv("S3_BUCKET", "").strip()
+    if (not isinstance(old_key, str) or not old_key.startswith(f"projects/{project_id}/renders/")
+            or old_final.get("source_url") != f"s3://{bucket}/{old_key}"):
+        raise ValueError("The previous final export could not be validated for soundtrack preservation.")
+    old_bytes = await asyncio.to_thread(download_bytes, old_key)
+    preserved_audio = await asyncio.to_thread(extract_audio_track, old_bytes)
+    subtitles_text = None
+    subtitle_asset = details.get("subtitle_asset") or {}
+    subtitle_key = (subtitle_asset.get("metadata") or {}).get("storage_key")
+    if (isinstance(subtitle_key, str) and subtitle_key.startswith(f"projects/{project_id}/renders/")
+            and subtitle_asset.get("source_url") == f"s3://{bucket}/{subtitle_key}"):
+        subtitles_text = (await asyncio.to_thread(download_bytes, subtitle_key)).decode("utf-8")
+    ratio = "720:1280" if job.get("output_format") in ("youtube-short", "social-reel", "story-video") else "1280:720"
+    rebuilt = await asyncio.to_thread(render_video, replacement_clips, ratio, preserved_audio,
+        subtitles_text, transition="fade",
+        quality_profile=os.getenv("AUTO_STUDIO_RENDER_QUALITY", "balanced").strip().lower() or "balanced")
+    quality = await asyncio.to_thread(validate_rendered_mp4, rebuilt, len(replacement_clips))
+    final_id = str(uuid4())
+    final_key = f"projects/{project_id}/renders/{final_id}.mp4"
+    await asyncio.to_thread(upload_bytes, final_key, rebuilt, "video/mp4")
+    final_asset = create_asset({
+        "id": final_id, "project_id": project_id,
+        "name": str(old_final.get("name") or "Auto Studio — Final MP4") + " — updated",
+        "asset_type": "video", "source_url": f"s3://{bucket}/{final_key}",
+        "provider": "auto-studio-render", "prompt": str(job.get("prompt") or ""),
+        "created_at": _now(),
+        "metadata": {"storage_key": final_key, "content_type": "video/mp4",
+                     "size_bytes": len(rebuilt), "durable": True, "rendered": True,
+                     "source_asset_ids": source_asset_ids,
+                     "sha256": hashlib.sha256(rebuilt).hexdigest()},
+        "owner_id": owner_id,
+    })
+    download_url = await asyncio.to_thread(create_download_url, final_key)
+    retry.update({"final_video_rebuild_required": False, "final_asset_id": final_id,
+                  "final_video_rebuilt_at": _now()})
+    retries[str(scene_number)] = retry
+    details.update({"scene_retries": retries, "final_asset": final_asset,
+                    "final_asset_id": final_id, "download_url": download_url,
+                    "size_bytes": len(rebuilt), "quality_report": quality})
+    update_auto_job(job_id, owner_id, {"details": details, "updated_at": _now(),
+        "message": f"Recovered scene {scene_number} is now included in the rebuilt final MP4.",
+        "stage": "scene_retry_complete"})
+    return {"status": "completed", "final_asset_id": final_id, "quality_report": quality}
+
+
 async def reconcile_archived_provider_tasks(job_id: str, owner_id: str) -> dict:
     """Archive already-submitted successful provider tasks without creating new tasks."""
     job = get_auto_job(job_id, owner_id)
@@ -458,9 +550,13 @@ async def reconcile_archived_provider_tasks(job_id: str, owner_id: str) -> dict:
         update_auto_job(job_id, owner_id, {"details": details, "updated_at": _now(),
             "message": "Recovered an already-submitted scene retry. Final MP4 rebuild remains pending; no new generation was started.",
             "stage": "scene_retry_recovered"})
+        rebuilt_exports = []
+        for scene_key, state in pending_scene_records:
+            if state.get("status") == "completed" and state.get("final_video_rebuild_required"):
+                rebuilt_exports.append(await rebuild_final_after_scene_retry(job_id, owner_id, int(scene_key)))
         if scene_recovered or scene_pending:
             return {"recovered": 0, "pending": 0, "scene_retries_recovered": scene_recovered,
-                    "scene_retries_pending": scene_pending,
+                    "scene_retries_pending": scene_pending, "final_exports": rebuilt_exports,
                     "status": "manual_review_required" if uncertain_scene_records else "scene_retry_reconciled"}
 
     tasks = list(details.get("provider_tasks") or [])
