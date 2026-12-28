@@ -218,4 +218,37 @@ async def trends(query: str, region: str = "US"):
         response = await client.get(YOUTUBE_API + "/search",params={"part":"snippet","q":query[:100],"type":"video","order":"viewCount","publishedAfter":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime(time.time()-30*86400)),"regionCode":region,"maxResults":15,"key":key})
         response.raise_for_status()
         data=response.json()
-    return {"query":query,"region":region,"window_days":30,"videos":[{"id":x["id"].get("videoId"),"title":x["snippet"]["title"],"channel":x["snippet"]["channelTitle"],"published_at":x["snippet"]["publishedAt"],"thumbnail":x["snippet"].get("thumbnails",{}).get("medium",{}).get("url")} for x in data.get("items",[])]}
+    items = data.get("items", [])
+    ids = [item.get("id", {}).get("videoId") for item in items if item.get("id", {}).get("videoId")]
+    stats_by_id = {}
+    if ids:
+        async with httpx.AsyncClient(timeout=20) as client:
+            details = await client.get(YOUTUBE_API + "/videos", params={"part":"statistics","id":",".join(ids),"key":key})
+            details.raise_for_status()
+            for item in details.json().get("items", []):
+                stats_by_id[item["id"]] = item.get("statistics", {})
+    now = time.time()
+    videos = []
+    for item in items:
+        video_id = item.get("id", {}).get("videoId")
+        snippet = item.get("snippet", {})
+        stats = stats_by_id.get(video_id, {})
+        published = snippet.get("publishedAt", "")
+        try:
+            age_days = max(1.0, (now - __import__("datetime").datetime.fromisoformat(published.replace("Z","+00:00")).timestamp()) / 86400)
+        except (ValueError, TypeError):
+            age_days = 30.0
+        views = int(stats.get("viewCount", 0))
+        videos.append({
+            "id": video_id, "title": snippet.get("title", ""),
+            "channel": snippet.get("channelTitle", ""), "published_at": published,
+            "thumbnail": snippet.get("thumbnails", {}).get("medium", {}).get("url"),
+            "views": views, "age_days": round(age_days, 1),
+            "views_per_day": round(views / age_days, 1),
+            "likes": int(stats.get("likeCount", 0)),
+            "comments": int(stats.get("commentCount", 0)),
+        })
+    videos.sort(key=lambda video: video["views_per_day"], reverse=True)
+    return {"query":query,"region":region,"window_days":30,"videos":videos,
+            "signals":{"sample_size":len(videos),"ranking":"views per day, not lifetime views",
+                       "caveat":"Public search samples are not a complete category census; view velocity is descriptive and can be affected by channel size and topic."}}
