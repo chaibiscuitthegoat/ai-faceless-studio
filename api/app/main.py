@@ -687,6 +687,78 @@ async def video_task_status(task_id: str, user: dict = Depends(require_user)):
         raise HTTPException(status_code=502, detail="Could not reach the Runway task service.") from exc
 
 
+class ProductionRefineRequest(BaseModel):
+    instruction: str = Field(min_length=5, max_length=3000)
+    apply: bool = False
+
+
+@app.post("/api/projects/{project_id}/refine", tags=["production"])
+async def refine_production_board(project_id: str, payload: ProductionRefineRequest,
+                                  user: dict = Depends(require_user)):
+    owner_id = user["sub"]
+    project = get_project(project_id, owner_id)
+    board = get_production_board(project_id, owner_id)
+    if project is None or board is None:
+        raise HTTPException(status_code=404, detail="Project or production board not found.")
+    original_items = board.get("items") or []
+    if not original_items:
+        raise HTTPException(status_code=409, detail="Add scenes to the production board before refining it.")
+    prompt = (
+        "You are a professional video editor and production planner. Refine the supplied production board "
+        "according to the user's instruction. Return JSON only with keys title, notes, items. "
+        "Keep exactly the same number and order of scenes. Each item may contain title, description, "
+        "duration_seconds, transition, narration, and notes. Do not invent asset IDs or modify ownership. "
+        "Keep scene durations between 1 and 600 seconds; transition must be cut, fade, or crossfade. "
+        "Preserve scene intent and continuity unless explicitly asked to change them.\n"
+        "USER INSTRUCTION: " + payload.instruction.strip() + "\n"
+        "CURRENT BOARD: " + json.dumps({"title": board.get("title"), "notes": board.get("notes"),
+                                         "items": original_items}, ensure_ascii=False)
+    )
+    try:
+        answer, provider = await chat_reply([{"role": "user", "content": prompt}])
+        cleaned = answer.strip()
+        if cleaned.startswith("```"):
+            cleaned = cleaned.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+        proposed = json.loads(cleaned)
+    except (httpx.HTTPError, json.JSONDecodeError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail="The AI provider did not return a valid structured production revision.") from exc
+    revised_items = proposed.get("items") if isinstance(proposed, dict) else None
+    if not isinstance(revised_items, list) or len(revised_items) != len(original_items):
+        raise HTTPException(status_code=502, detail="The proposed revision changed the scene count; no changes were saved.")
+    allowed_transitions = {"cut", "fade", "crossfade"}
+    safe_items = []
+    for original, revision in zip(original_items, revised_items):
+        if not isinstance(revision, dict):
+            raise HTTPException(status_code=502, detail="The proposed scene revision is malformed.")
+        item = dict(original)
+        for key in ("title", "description", "narration", "notes"):
+            if key in revision:
+                item[key] = str(revision[key])[:2000]
+        if "duration_seconds" in revision:
+            try:
+                duration = float(revision["duration_seconds"])
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=502, detail="A revised scene duration is invalid.") from exc
+            if not 1 <= duration <= 600:
+                raise HTTPException(status_code=502, detail="A revised scene duration is outside the supported range.")
+            item["duration_seconds"] = duration
+        if "transition" in revision:
+            if revision["transition"] not in allowed_transitions:
+                raise HTTPException(status_code=502, detail="A revised scene transition is unsupported.")
+            item["transition"] = revision["transition"]
+        safe_items.append(item)
+    title = str(proposed.get("title") or board.get("title") or project["name"])[:120]
+    notes = str(proposed.get("notes") or board.get("notes") or "")[:12000]
+    result = {"title": title, "status": board.get("status", "planning"),
+              "notes": notes, "items": safe_items}
+    if payload.apply:
+        saved = save_production_board(project_id, owner_id, title, result["status"],
+                                      safe_items, notes, datetime.now(timezone.utc).isoformat())
+        return {"applied": True, "provider": provider, "board": saved}
+    return {"applied": False, "provider": provider, "preview": result,
+            "message": "Review this proposed revision. Send apply=true to save it."}
+
+
 class VideoRenderRequest(BaseModel):
     asset_ids: list[str] = Field(min_length=1, max_length=20)
     audio_asset_id: str | None = Field(default=None, max_length=80)
