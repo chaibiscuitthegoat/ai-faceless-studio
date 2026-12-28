@@ -30,5 +30,4 @@ def test_dedicated_worker_claims_and_runs_one_persisted_job(monkeypatch):
 def test_worker_uses_bounded_poll_and_lease_configuration(monkeypatch):
     monkeypatch.setenv("AUTO_STUDIO_WORKER_POLL_SECONDS", "0")
     monkeypatch.setenv("AUTO_STUDIO_WORKER_LEASE_SECONDS", "99999")
-    assert max(1, min(30, int(__import__("os").getenv("AUTO_STUDIO_WORKER_POLL_SECONDS")))) == 1
-    assert max(120, min(7200, int(__import__("os").getenv("AUTO_STUDIO_WORKER_LEASE_SECONDS")))) == 7200
+    assert worker.worker_settings() == (1, 7200)
