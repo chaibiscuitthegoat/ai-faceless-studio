@@ -940,8 +940,12 @@ class AutoCreateRequest(BaseModel):
 
 
 @app.post("/api/auto/jobs", status_code=202, tags=["auto-studio"])
-async def start_auto_job(payload: AutoCreateRequest, user: dict = Depends(require_user)):
+async def start_auto_job(payload: AutoCreateRequest, idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"), user: dict = Depends(require_user)):
     """Start an owner-scoped asynchronous end-to-end video production job."""
+    if idempotency_key is not None:
+        idempotency_key = idempotency_key.strip()
+        if not 8 <= len(idempotency_key) <= 128 or any(not (char.isalnum() or char in "-_.:") for char in idempotency_key):
+            raise HTTPException(status_code=400, detail="Idempotency-Key must be 8-128 letters, digits, or - _ . : characters.")
     if os.getenv("AUTO_STUDIO_GENERATION_ENABLED", "").strip().lower() != "true":
         raise HTTPException(status_code=503, detail="Automatic generation is disabled until the account owner explicitly enables provider usage on the API server.")
     if payload.output_format == "image-set":
@@ -972,7 +976,7 @@ async def start_auto_job(payload: AutoCreateRequest, user: dict = Depends(requir
             if channel_feedback and channel_feedback.get("ready")
             else "No usable channel performance history was available; the supplied prompt and style will guide production."
     }
-    job = create_auto_job({"id":job_id,"owner_id":user["sub"],"prompt":production_prompt,"style":payload.style,"output_format":payload.output_format,"status":"queued","stage":"queued","progress":0,"message":"Production is queued.","created_at":now,"updated_at":now,"details":details})
+    job = create_auto_job({"id":job_id,"owner_id":user["sub"],"prompt":production_prompt,"style":payload.style,"output_format":payload.output_format,"status":"queued","stage":"queued","progress":0,"message":"Production is queued.","created_at":now,"updated_at":now,"details":details,"idempotency_key":idempotency_key})
     return {"job":job,"channel_feedback":details,"message":"Auto Studio production started."}
 
 @app.get("/api/auto/jobs", tags=["auto-studio"])
