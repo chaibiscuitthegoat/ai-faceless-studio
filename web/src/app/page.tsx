@@ -169,6 +169,7 @@ export default function Home() {
   const [youtubeStatus, setYoutubeStatus] = useState<any>(null);
   const [youtubeMonitoring, setYoutubeMonitoring] = useState<any>(null);
   const [youtubeInsights, setYoutubeInsights] = useState<any>(null);
+  const [youtubeBrain, setYoutubeBrain] = useState<any>(null);
   const [youtubeOverview, setYoutubeOverview] = useState<any>(null);
   const [youtubeBusy, setYoutubeBusy] = useState(false);
   const [youtubeTrendQuery, setYoutubeTrendQuery] = useState("");
@@ -204,11 +205,20 @@ export default function Home() {
       setYoutubeStatus(data);
       if (data.connected) {
         void loadYouTubeInsights();
+        void loadYouTubeBrain();
         const monitoringResponse = await apiFetch(API + "/api/youtube/monitoring");
         const monitoringData = await monitoringResponse.json();
         if (monitoringResponse.ok) setYoutubeMonitoring(monitoringData);
       } else setYoutubeMonitoring(null);
     } catch (error) { setNotice(error instanceof Error ? error.message : "Could not check YouTube connection."); }
+  }
+
+  async function loadYouTubeBrain() {
+    try {
+      const response = await apiFetch(API + "/api/youtube/brain");
+      const data = await response.json();
+      if (response.ok) setYoutubeBrain(data);
+    } catch { /* Brain context is optional until a channel is connected. */ }
   }
 
   async function loadYouTubeInsights() {
@@ -247,7 +257,7 @@ export default function Home() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Could not load channel analytics.");
       setYoutubeOverview(data);
-      await loadYouTubeInsights();
+      await Promise.all([loadYouTubeInsights(), loadYouTubeBrain()]);
     } catch (error) { setNotice(error instanceof Error ? error.message : "Could not load YouTube analytics."); }
     finally { setYoutubeBusy(false); }
   }
@@ -284,6 +294,8 @@ export default function Home() {
       if (!response.ok) throw new Error("Could not disconnect YouTube.");
       setYoutubeStatus({configured:true,connected:false,channel:null,access:"read-only"});
       setYoutubeOverview(null);
+      setYoutubeInsights(null);
+      setYoutubeBrain(null);
     } catch (error) { setNotice(error instanceof Error ? error.message : "Could not disconnect YouTube."); }
     finally { setYoutubeBusy(false); }
   }
@@ -973,6 +985,10 @@ export default function Home() {
           <div className="image-provider-row"><span className="module-status">{youtubeStatus?.connected ? "CHANNEL CONNECTED · READ ONLY" : "CHANNEL NOT CONNECTED"}</span><span className="subhead">No upload, edit, comment, or delete permissions are requested.</span></div>
           {!youtubeStatus?.connected ? <div className="production-board-fields"><p>{youtubeStatus?.configured === false ? "Google OAuth setup is required on the API server before connecting." : "Connect with the Google account that owns the channel."}</p><button onClick={() => void connectYouTube()} disabled={youtubeBusy || !userId}>Connect YouTube channel</button><button className="text-button" onClick={() => void loadYouTubeStatus()}>Check connection setup</button></div> : <>
             <div className="production-board-fields"><div><strong>{youtubeStatus.channel?.title}</strong><p className="subhead">Connected {youtubeStatus.channel?.connected_at || ""}</p></div><button onClick={() => void refreshYouTubeOverview()} disabled={youtubeBusy}>Refresh channel analytics</button><button className="text-button" onClick={() => void disconnectYouTube()} disabled={youtubeBusy}>Disconnect</button></div>
+            <div className="video-task-status"><div className="panel-top"><div><span className="eyebrow">AI CHANNEL BRAIN</span><h3>Your channel's creative memory</h3><p>These insights are used as private planning context by AI Director, title suggestions and Auto Studio.</p></div><button className="text-button" onClick={() => void loadYouTubeBrain()} disabled={youtubeBusy}>Refresh brain</button></div>
+              {youtubeBrain?.ready ? <><div className="direction-grid"><article className="direction-card"><span>TRACKED VIDEOS</span><strong>{youtubeBrain.tracked_video_count}</strong></article><article className="direction-card"><span>OBSERVATIONS</span><strong>{youtubeBrain.sample_count}</strong></article><article className="direction-card"><span>PROFILE WINDOW</span><strong>{youtubeBrain.window_days} days</strong></article></div><p><strong>Recurring title terms:</strong> {(youtubeBrain.style_profile?.common_title_terms||[]).map((item:any)=>item.term).join(" · ") || "Still learning"}</p><p><strong>Average title length:</strong> {youtubeBrain.style_profile?.average_title_words ?? "Not enough data"} words</p><h4>Evidence-led recommendations</h4><ul>{(youtubeBrain.recommendations||[]).map((item:string)=><li key={item}>{item}</li>)}</ul><h4>Top channel examples</h4><ul>{(youtubeBrain.top_videos||[]).slice(0,3).map((item:any)=><li key={item.video_id}>{item.title} — {item.views.toLocaleString()} views</li>)}</ul></> : <p className="subhead">{youtubeBrain?.message || "Refresh channel analytics to start building your channel-specific creative memory."}</p>}
+              <p className="plan-footnote">Channel context is private to your account. Performance patterns are directional evidence, not guarantees. AI-generated work remains original and does not copy titles or scripts.</p>
+            </div>
             <div className="video-task-status"><strong>Scheduled channel monitoring</strong><p>Choose whether this app may refresh your channel metrics once per day. You can turn it off at any time.</p><div className="audio-action-row"><button onClick={() => void setYouTubeMonitoringEnabled(!youtubeMonitoring?.enabled)} disabled={youtubeBusy}>{youtubeMonitoring?.enabled ? "Turn daily monitoring off" : "Enable daily monitoring"}</button><span className="subhead">{youtubeMonitoring?.enabled ? "Enabled · owner opted in" : "Off · no scheduled checks"}</span></div><p className="subhead">{youtubeMonitoring?.last_success_at ? "Last successful check: " + new Date(youtubeMonitoring.last_success_at).toLocaleString() : "No scheduled check has completed yet."}{youtubeMonitoring?.last_error ? " · Last error: " + youtubeMonitoring.last_error : ""}</p></div>
             {youtubeOverview && <><div className="direction-grid"><article className="direction-card"><span>SUBSCRIBERS</span><strong>{youtubeOverview.channel.subscribers ?? "Hidden"}</strong></article><article className="direction-card"><span>CHANNEL VIEWS</span><strong>{youtubeOverview.channel.views.toLocaleString()}</strong></article><article className="direction-card"><span>VIDEOS</span><strong>{youtubeOverview.channel.video_count}</strong></article></div><h3>Video performance tracking</h3><p className="subhead">Each refresh records a private snapshot. Changes compare the latest refresh with the previous one; a first check establishes the baseline.</p><div className="module-grid">{(youtubeOverview.tracking || []).map((video:any)=><article className="module-card" key={video.video_id}><h3>{video.title}</h3><p>{video.views.toLocaleString()} views · {video.likes.toLocaleString()} likes</p><strong>{video.view_change === null ? "Baseline saved" : (video.view_change >= 0 ? "+" : "") + video.view_change.toLocaleString() + " views since last check"}</strong><span className="card-link">Last checked {new Date(video.last_checked).toLocaleString()}</span></article>)}</div><h3>Recent uploads</h3><div className="module-grid">{youtubeOverview.videos.map((video:any)=><article className="module-card" key={video.id}>{video.thumbnail && <img className="asset-thumbnail" src={video.thumbnail} alt=""/>}<h3>{video.title}</h3><p>{video.views.toLocaleString()} views · {video.likes.toLocaleString()} likes</p><span className="card-link">{new Date(video.published_at).toLocaleDateString()}</span></article>)}</div><h3>28-day channel analytics</h3><pre className="production-notes-label">{JSON.stringify(youtubeOverview.analytics_28d,null,2)}</pre></>}
             <div className="video-task-status"><div className="panel-top"><div><span className="eyebrow">PERFORMANCE INTELLIGENCE</span><h3>Historical channel performance</h3><p>Daily totals are calculated from videos captured on each refresh. Missing dates indicate no snapshot was recorded.</p></div><button className="text-button" onClick={() => void loadYouTubeInsights()} disabled={youtubeBusy}>Refresh insights</button></div>
