@@ -938,6 +938,15 @@ async def auto_create(payload: AutoCreateRequest, user: dict = Depends(require_u
         f"Create a {payload.output_format} in a {payload.style} visual style. "
         f"Creator brief: {payload.prompt.strip()}"
     )
+    channel_feedback = None
+    try:
+        if youtube.status(user["sub"]).get("connected"):
+            channel_feedback = await youtube_brain.build_feedback_context(user["sub"])
+            channel_prompt = youtube_brain.prompt_context(channel_feedback)
+            if channel_prompt:
+                brief += "\\n\\n" + channel_prompt
+    except (youtube.YouTubeNotConfigured, LookupError, httpx.HTTPError):
+        channel_feedback = {"available": False, "message": "Channel feedback could not be loaded; the production brief was used without it."}
     try:
         plan, provider = await create_plan(brief)
     except (httpx.HTTPError, ValueError) as exc:
@@ -977,6 +986,12 @@ async def auto_create(payload: AutoCreateRequest, user: dict = Depends(require_u
         "board": board,
         "creative_plan": plan,
         "planner": provider,
+        "channel_feedback": {
+            "used": bool(channel_feedback and channel_feedback.get("ready")),
+            "tracked_video_count": channel_feedback.get("tracked_video_count", 0) if channel_feedback else 0,
+            "performance_sample_count": channel_feedback.get("performance_sample_count", 0) if channel_feedback else 0,
+            "note": "Channel performance is used as descriptive guidance, not a prediction." if channel_feedback and channel_feedback.get("ready") else "No usable channel feedback was available; your prompt and selected style were used."
+        },
         "status": "blueprint_ready",
         "media_generated": False,
         "message": "Your production blueprint is ready. Media generation and final rendering are separate steps and have not run yet.",
