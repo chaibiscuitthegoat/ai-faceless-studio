@@ -409,3 +409,14 @@ the account owner verifies image-input support and reviews billing. Sparse sampl
 cannot verify every moment or prove motion between frames; uncertain findings are
 valid. A retry plan is only a recommendation until the signed-in project owner explicitly approves a specific flagged scene in Auto Studio. The approval endpoint accepts only scenes in that job's review plan, checks job ownership and the generation opt-in, and submits one scene retry; it never retries automatically or in batches. A successful replacement is saved to the project production board and My Assets. After a successful scene retry, Auto Studio rebuilds the final MP4 from the updated scene list, preserves the previous mixed audio track and editable SRT when available, and runs the normal full-decode technical quality check. If rebuilding fails, the replacement scene remains saved and the job reports that the final export needs attention. The UI warns that provider usage may consume credits before approval. Human review remains recommended
 for factual accuracy, visual details, captions, and creative fit.
+
+
+## Semantic quality gate for approved scene replacements
+
+When sampled visual review is enabled, an explicitly approved scene retry is not accepted into a new final MP4 immediately. Auto Studio re-reviews the complete updated scene sequence against the original creator brief before rebuilding the export. The review returns per-requirement coverage (satisfied, missing, or uncertain), cross-scene continuity observations, an overall assessment, and an export recommendation.
+
+- A clear missing requirement or contradiction blocks the rebuilt export.
+- Inconclusive sampled evidence requests human review; it is not silently treated as a pass.
+- Only an explicit semantic `pass` recommendation proceeds to final MP4 rendering and the existing full-decode technical check.
+- The replacement scene remains saved to the project board if the semantic gate blocks export, so the creator can inspect the finding.
+- This is a sampled vision-model assessment, not proof of every frame or event. It runs only when `AUTO_STUDIO_VISUAL_REVIEW_ENABLED=true` and the separate `AI_VISION_MODEL` is configured. Vision-provider usage may incur charges; keep it disabled until the account owner approves configuration.
