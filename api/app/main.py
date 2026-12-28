@@ -386,9 +386,11 @@ def validated_private_storage_key(asset: dict) -> str | None:
         len(parts) == 4
         and parts[0] == "projects"
         and parts[1] not in {"", ".", ".."}
-        and parts[2] in {"images", "videos"}
+        and parts[2] in {"images", "videos", "renders"}
         and filename.startswith(str(asset.get("id", "")) + ".")
-        and filename.rsplit(".", 1)[-1] in {"png", "jpg", "webp", "mp4"}
+        and filename.rsplit(".", 1)[-1] in (
+            {"mp4"} if parts[2] in {"videos", "renders"} else {"png", "jpg", "webp"}
+        )
         and asset.get("source_url") == f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}"
     )
     if not valid:
