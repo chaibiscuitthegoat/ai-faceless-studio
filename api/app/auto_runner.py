@@ -447,7 +447,7 @@ async def rebuild_final_after_scene_retry(job_id: str, owner_id: str, scene_numb
     retries[str(scene_number)] = retry
     details.update({"scene_retries": retries, "final_asset": final_asset,
                     "final_asset_id": final_id, "download_url": download_url,
-                    "size_bytes": len(rebuilt), "quality_report": quality})
+                    "size_bytes": len(rebuilt) if rebuilt is not None else int(checkpoint.get("size_bytes") or (final_asset.get("metadata") or {}).get("size_bytes") or 0), "quality_report": quality})
     update_auto_job(job_id, owner_id, {"details": details, "updated_at": _now(),
         "message": f"Recovered scene {scene_number} is now included in the rebuilt final MP4.",
         "stage": "scene_retry_complete"})
