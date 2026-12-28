@@ -362,3 +362,53 @@ def test_image_generation_rejects_invalid_project_before_provider_call(monkeypat
         })
     assert response.status_code == 404
     assert called["value"] is False
+
+def test_cross_account_project_asset_and_folder_isolation(tmp_path, monkeypatch):
+    from app.auth import require_user
+
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "account-isolation.db")
+    app.dependency_overrides[require_user] = lambda: {"sub": "account-alice"}
+    with TestClient(app) as alice:
+        project_response = alice.post(
+            "/api/projects",
+            json={"brief": "Private project owned by Alice"},
+        )
+        assert project_response.status_code == 201
+        project_id = project_response.json()["project"]["id"]
+
+        asset_response = alice.post(
+            "/api/assets",
+            json={
+                "name": "Private asset",
+                "asset_type": "image",
+                "source_url": "https://cdn.example.test/private.png",
+                "project_id": project_id,
+            },
+        )
+        assert asset_response.status_code == 201
+        asset_id = asset_response.json()["asset"]["id"]
+
+        folder_response = alice.post(
+            "/api/asset-folders",
+            json={"name": "Alice private folder"},
+        )
+        assert folder_response.status_code == 201
+        folder_id = folder_response.json()["folder"]["id"]
+
+    app.dependency_overrides[require_user] = lambda: {"sub": "account-bob"}
+    with TestClient(app) as bob:
+        assert bob.get("/api/projects").json()["projects"] == []
+        assert bob.get(f"/api/projects/{project_id}").status_code == 404
+        assert bob.patch(f"/api/projects/{project_id}", json={"name": "Stolen"}).status_code == 404
+        assert bob.delete(f"/api/projects/{project_id}").status_code == 404
+        assert bob.get(f"/api/projects/{project_id}/production").status_code == 404
+
+        assert bob.get("/api/assets").json()["assets"] == []
+        assert bob.get("/api/asset-folders").json()["folders"] == []
+        assert bob.get(f"/api/assets/{asset_id}/preview").status_code == 404
+        assert bob.get(f"/api/assets/{asset_id}/download").status_code == 404
+        assert bob.patch(f"/api/assets/{asset_id}", json={"name": "Stolen"}).status_code == 404
+        assert bob.delete(f"/api/assets/{asset_id}").status_code == 404
+        assert bob.patch(f"/api/asset-folders/{folder_id}", json={"name": "Stolen"}).status_code == 404
+        assert bob.delete(f"/api/asset-folders/{folder_id}").status_code == 404
+\n
