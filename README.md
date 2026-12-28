@@ -503,3 +503,10 @@ The operations overview also exposes a derived queue state (`idle`, `queued`, `p
 ### Operations alerts
 
 The operations overview derives actionable alerts from owner-scoped queue state: queued work with no recent worker heartbeat, queue waits of at least five minutes, backlogs of five or more queued jobs, and running jobs with missing or expired worker leases. Critical alerts are surfaced separately from warnings in the Auto Studio dashboard and refresh with the 15-second operations poll. These are in-app signals only; email, SMS, pager, and third-party notification delivery are not configured. An expired lease is a review signal, not an automatic retry, to avoid duplicate provider charges.
+
+
+### Auto Studio incident history and safe recovery guidance
+
+When a worker lease expires, startup recovery writes an owner-scoped incident record. Jobs still in the pre-generation planning stage are returned to the queue and receive a `safe_to_resume` recommendation. Jobs that may have started provider generation are marked interrupted and receive `review_before_retry`; the incident advises checking provider task state and saved assets before any new run. Incident creation is idempotent per job and incident type.
+
+The authenticated `GET /api/operations/incidents` endpoint lists the signed-in owner's latest incidents. Owners can mark an incident reviewed with `POST /api/operations/incidents/{incident_id}/review`. Review only updates the incident record; it does not restart a job, submit provider work, or spend credits. No automatic paid-generation retry is performed.
