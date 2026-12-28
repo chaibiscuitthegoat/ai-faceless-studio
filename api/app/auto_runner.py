@@ -12,6 +12,7 @@ from uuid import uuid4
 import httpx
 
 from .director import create_plan
+from . import youtube_brain
 from .media_storage import upload_bytes, create_download_url, download_bytes
 from .runway_video import create_video_task, get_video_task
 from .video_archive import download_runway_output
@@ -98,7 +99,8 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
             raise RuntimeError("Image-set auto production is not supported by this video workflow yet.")
         _progress(job_id, owner_id, "running", "planning", 5, "Creating the production plan.")
         brief = f"Create a {output_format} in {style} style. Include clear scene-level visual directions in the workflow actions. Creator brief: {prompt}"
-        plan, planner = await create_plan(brief)
+        brain = youtube_brain.build_context(owner_id)
+        plan, planner = await create_plan(brief, youtube_brain.prompt_context(brain))
         project_id = str(uuid4())
         title = str(plan.get("project_title") or "Auto Studio production")[:120]
         create_project(project_id, title, brief, _now(), owner_id)
