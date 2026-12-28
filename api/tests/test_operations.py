@@ -124,3 +124,39 @@ def test_stale_recovery_incident_creation_is_idempotent(tmp_path, monkeypatch):
     storage.recover_stale_auto_jobs()
     storage.recover_stale_auto_jobs()
     assert len(storage.list_owner_auto_incidents("owner-a")) == 1
+
+
+def test_auto_analytics_are_owner_scoped_and_summarize_terminal_jobs(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "analytics.db"))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    storage.initialize()
+    storage.create_auto_job(_job("done-a", "owner-a", "completed") | {"style": "cinematic", "output_format": "youtube-short"})
+    storage.create_auto_job(_job("failed-a", "owner-a", "failed") | {"style": "cinematic", "output_format": "youtube-short"})
+    storage.create_auto_job(_job("running-a", "owner-a", "running") | {"style": "anime", "output_format": "youtube-video"})
+    storage.create_auto_job(_job("other-done", "owner-b", "completed"))
+    with storage.connect() as db:
+        db.execute("UPDATE auto_studio_jobs SET created_at=?,updated_at=? WHERE id='done-a'",
+                   ("2026-12-28T10:00:00+00:00", "2026-12-28T10:02:00+00:00"))
+        db.execute("UPDATE auto_studio_jobs SET created_at=?,updated_at=? WHERE id='failed-a'",
+                   ("2026-12-28T10:00:00+00:00", "2026-12-28T10:04:00+00:00"))
+
+    analytics = storage.get_owner_auto_analytics("owner-a")
+
+    assert analytics["sample_size"] == 3
+    assert analytics["completed"] == 1
+    assert analytics["failed"] == 1
+    assert analytics["terminal_jobs"] == 2
+    assert analytics["failure_rate_percent"] == 50.0
+    assert analytics["average_terminal_duration_seconds"] == 180.0
+    assert analytics["by_style"]["cinematic"]["total"] == 2
+    assert "other-done" not in str(analytics)
+
+
+def test_auto_analytics_handles_empty_history(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "analytics-empty.db"))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    storage.initialize()
+    analytics = storage.get_owner_auto_analytics("owner-empty")
+    assert analytics["sample_size"] == 0
+    assert analytics["failure_rate_percent"] is None
+    assert analytics["average_terminal_duration_seconds"] is None
