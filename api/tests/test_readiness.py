@@ -11,6 +11,8 @@ class _Db:
     def execute(self, query):
         assert query == "SELECT 1"
         return self
+    def fetchone(self):
+        return (1,)
 
 
 def test_liveness_is_independent_of_optional_providers():
