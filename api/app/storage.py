@@ -772,6 +772,10 @@ def get_owner_operations_summary(owner_id: str) -> dict[str, Any]:
             "SELECT COUNT(*) AS total FROM worker_heartbeats WHERE last_seen_at >= ? AND status='running'",
             ((now - timedelta(seconds=90)).isoformat(),),
         ).fetchone()
+        stale_running = db.execute(
+            "SELECT COUNT(*) AS total FROM auto_studio_jobs WHERE owner_id=? AND status='running' AND (lease_expires_at IS NULL OR lease_expires_at < ?)",
+            (owner_id, now.isoformat()),
+        ).fetchone()
     oldest_queued = None
     for row in rows:
         status = row["status"]
@@ -793,11 +797,23 @@ def get_owner_operations_summary(owner_id: str) -> dict[str, Any]:
         queue_health = "queued"
     else:
         queue_health = "idle"
+    stale_count = int(stale_running["total"] or 0) if stale_running else 0
+    alerts = []
+    if counts["queued"] and active_count == 0:
+        alerts.append({"code": "worker_offline", "severity": "critical", "message": "Queued productions are waiting because no worker heartbeat is active."})
+    if oldest_queued is not None and oldest_queued >= 300:
+        alerts.append({"code": "queue_wait", "severity": "warning", "message": "The oldest queued production has been waiting for at least five minutes."})
+    if counts["queued"] >= 5:
+        alerts.append({"code": "queue_backlog", "severity": "warning", "message": "The queue has five or more productions waiting."})
+    if stale_count:
+        alerts.append({"code": "expired_job_lease", "severity": "critical", "message": f"{stale_count} running production(s) have an expired or missing worker lease. Review before retrying."})
     return {
         "jobs": counts,
         "total_jobs": sum(counts.values()),
         "oldest_queued_age_seconds": oldest_queued,
         "queue_health": queue_health,
+        "alerts": alerts,
+        "stale_running_jobs": stale_count,
         "workers": {
             "active": active_count,
             "running": running_count,
