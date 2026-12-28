@@ -456,3 +456,10 @@ The final synchronization stage can automatically repair one narrow, determinist
 Auto Studio requests are persisted in SQLite and picked up by a lifespan-managed worker instead of relying on a single FastAPI in-process background task. Jobs track attempt count, worker ownership and a renewable lease. On startup, expired pre-generation jobs are safely requeued; jobs that may already have triggered paid media generation are marked interrupted for review rather than replayed and risking duplicate charges. Owners can cancel queued jobs immediately or request cooperative cancellation at the next safe production checkpoint. Job progress remains available through the existing owner-scoped job status endpoints.
 
 This is a single-worker-per-API-process queue backed by the configured SQLite database, not a distributed multi-host queue. For multi-instance production deployments, use a shared transactional database and dedicated worker service before scaling horizontally.
+
+
+### Dedicated Auto Studio worker process
+
+A separate worker entry point is available with `cd api && python -m app.worker`. For a split API/worker deployment, set `AUTO_STUDIO_EMBEDDED_WORKER=false` on the API and run one or more dedicated worker processes using the same `DATABASE_PATH`, media-storage configuration, and provider environment. Workers poll the durable queue, claim jobs transactionally, renew leases independently during long provider calls, and stop cleanly on SIGINT/SIGTERM. The API can continue serving project, asset, and job-status requests without executing the production workload.
+
+**Storage boundary:** the current queue is SQLite-backed. API and worker processes must use the same database file on storage that supports SQLite locking; this supports separate processes on one host, not horizontally distributed hosts sharing an arbitrary network filesystem. Do not scale workers across machines until the queue is migrated to a shared transactional database such as PostgreSQL. Provider task recovery remains conservative: if a worker dies after media generation may have started, the job is marked interrupted rather than automatically replayed.
