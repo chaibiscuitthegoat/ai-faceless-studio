@@ -30,7 +30,7 @@ from .animation_studio import create_animation_plan
 from .runway_video import VideoProviderNotConfigured, create_video_task, get_video_task, video_provider_status
 from .image_studio import ImageProviderNotConfigured, generate_image
 from .media_storage import MediaStorageNotConfigured, create_download_url, delete_object, download_bytes, storage_status, upload_bytes
-from .storage import create_chat_conversation, list_chat_conversations, get_chat_conversation, list_chat_messages, add_chat_message, update_chat_title, delete_chat_conversation, asset_library_stats, create_asset, create_asset_folder, create_project, delete_asset, delete_asset_folder, delete_project, get_asset, get_project, initialize, list_asset_folders, list_assets, list_projects, save_project_reference, update_asset, update_asset_folder, update_assets_bulk, update_project, get_production_board, save_production_board, create_auto_job, get_auto_job, list_auto_jobs, update_auto_job, claim_next_auto_job, request_auto_job_cancel, recover_stale_auto_jobs, get_owner_operations_summary, record_worker_heartbeat
+from .storage import create_chat_conversation, list_chat_conversations, get_chat_conversation, list_chat_messages, add_chat_message, update_chat_title, delete_chat_conversation, asset_library_stats, create_asset, create_asset_folder, create_project, delete_asset, delete_asset_folder, delete_project, get_asset, get_project, initialize, list_asset_folders, list_assets, list_projects, save_project_reference, update_asset, update_asset_folder, update_assets_bulk, update_project, get_production_board, save_production_board, create_auto_job, get_auto_job, list_auto_jobs, update_auto_job, claim_next_auto_job, request_auto_job_cancel, recover_stale_auto_jobs, get_owner_operations_summary, record_worker_heartbeat, list_owner_auto_incidents, review_auto_incident
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -846,6 +846,23 @@ async def get_auto_jobs(user: dict = Depends(require_user)):
 async def get_operations_overview(user: dict = Depends(require_user)):
     """Return only this owner's queue metrics plus aggregate worker liveness."""
     return get_owner_operations_summary(user["sub"])
+
+@app.get("/api/operations/incidents", tags=["operations"])
+async def get_operations_incidents(user: dict = Depends(require_user)):
+    return {"incidents": list_owner_auto_incidents(user["sub"], 50)}
+
+
+class IncidentReview(BaseModel):
+    note: str = Field(default="", max_length=1000)
+
+
+@app.post("/api/operations/incidents/{incident_id}/review", tags=["operations"])
+async def mark_operations_incident_reviewed(incident_id: str, payload: IncidentReview,
+                                            user: dict = Depends(require_user)):
+    incident = review_auto_incident(incident_id, user["sub"], payload.note)
+    if incident is None:
+        raise HTTPException(status_code=404, detail="Incident not found.")
+    return {"incident": incident, "message": "Incident marked as reviewed."}
 
 
 
