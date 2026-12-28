@@ -291,7 +291,15 @@ async def _build_sound_design_cues(prompt: str, scenes: list[dict]) -> dict:
     return {"status": "cue_sheet_ready", "scenes": result}
 
 
+class AutoJobCancelled(Exception):
+    pass
+
+
 def _progress(job_id, owner_id, status, stage, percent, message, extra=None):
+    current = get_auto_job(job_id, owner_id)
+    if current and (current.get("details") or {}).get("cancel_requested"):
+        update_auto_job(job_id, owner_id, {"status": "cancelled", "stage": "cancelled", "message": "Production cancelled at a safe checkpoint.", "updated_at": _now()})
+        raise AutoJobCancelled("Auto Studio job cancelled by its owner.")
     current = get_auto_job(job_id, owner_id)
     details = (current or {}).get("details") or {}
     if extra:
@@ -673,9 +681,11 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
             "download_url": download_url, "size_bytes": len(final_bytes),
             "quality_report": quality_report
         })
+    except AutoJobCancelled:
+        update_auto_job(job_id, owner_id, {"status": "cancelled", "stage": "cancelled", "message": "Production cancelled at a safe checkpoint.", "updated_at": _now()})
     except Exception as exc:
         safe_message = str(exc)[:500] or "Auto Studio production failed."
-        _progress(job_id, owner_id, "failed", "failed", 0, safe_message, {"project_id": project_id})
+        update_auto_job(job_id, owner_id, {"status": "failed", "stage": "failed", "progress": 0, "message": safe_message, "updated_at": _now()})
 
 
 async def run_approved_scene_retry(job_id: str, owner_id: str, scene_number: int):
