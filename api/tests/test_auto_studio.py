@@ -52,3 +52,33 @@ def test_auto_create_requires_authentication():
             assert response.status_code == 401
     finally:
         app.dependency_overrides[require_user] = lambda: {"sub": "test-user"}
+
+def test_auto_jobs_are_private_to_creating_account(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "auto-owner-isolation.db")
+    storage.initialize()
+    created_at = "2026-12-28T12:00:00+00:00"
+    job = storage.create_auto_job({
+        "id": "alice-private-job",
+        "owner_id": "auto-alice",
+        "prompt": "An original story",
+        "style": "cinematic",
+        "output_format": "youtube-short",
+        "created_at": created_at,
+        "updated_at": created_at,
+    })
+
+    app.dependency_overrides[require_user] = lambda: {"sub": "auto-alice"}
+    with TestClient(app) as alice:
+        assert alice.get("/api/auto/jobs").json()["jobs"][0]["id"] == job["id"]
+        assert alice.get(f"/api/auto/jobs/{job['id']}").status_code == 200
+
+    app.dependency_overrides[require_user] = lambda: {"sub": "auto-bob"}
+    with TestClient(app) as bob:
+        assert bob.get("/api/auto/jobs").json()["jobs"] == []
+        assert bob.get(f"/api/auto/jobs/{job['id']}").status_code == 404
+        assert bob.post(f"/api/auto/jobs/{job['id']}/cancel").status_code == 404
+        assert bob.post(
+            f"/api/auto/jobs/{job['id']}/scene-retry",
+            json={"scene_number": 1, "approved": True},
+        ).status_code == 503 or bob.get(f"/api/auto/jobs/{job['id']}").status_code == 404
+
