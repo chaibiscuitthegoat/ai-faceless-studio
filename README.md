@@ -79,7 +79,8 @@ AUDIO_TTS_MODEL=your-tts-model
 
 - `GET /api/audio/status` reports safe provider readiness metadata without credentials.
 - `POST /api/audio/synthesize` generates narration audio using the configured `/audio/speech` endpoint. Requests require authentication and support MP3, WAV, Opus, AAC, and FLAC response formats where the provider supports them.
-- `POST /api/audio/subtitles` exports editable SRT captions from storyboard or audio-plan narration. Timing is estimated from text length and must be reviewed; it is not forced-aligned to the generated waveform.
+- `POST /api/audio/subtitles` exports editable SRT captions from storyboard or audio-plan narration. Auto Studio first uses measured scene timing; this remains an estimate unless word alignment is enabled.
+- Optional word-level timing: set `AUDIO_ALIGNMENT_MODEL` to an OpenAI-compatible transcription model that supports `/audio/transcriptions`, `verbose_json`, and `timestamp_granularities[]=word`. Auto Studio then aligns captions to the generated narration audio. If the endpoint is unavailable or returns no valid word timestamps, it safely falls back to scene-estimated captions and records the alignment outcome in the job details.
 - If private S3-compatible storage is configured, synthesized narration is archived as an owner-scoped audio asset. Otherwise it is returned for session playback and is not claimed to be permanently saved.
 - Provider credentials are never sent to the browser. Text-to-speech requests may incur provider charges; confirm account-owner approval before enabling a paid provider.
 
