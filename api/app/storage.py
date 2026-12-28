@@ -767,6 +767,60 @@ def recover_stale_auto_jobs() -> dict[str, int]:
     return {"requeued_before_generation": recovered, "interrupted_after_generation_started": interrupted}
 
 
+
+def get_owner_auto_analytics(owner_id: str, limit: int = 100) -> dict[str, Any]:
+    """Return privacy-scoped operational analytics for the owner's recent Auto Studio jobs."""
+    import json
+    with connect() as db:
+        rows = db.execute(
+            "SELECT id,status,stage,style,output_format,progress,created_at,updated_at,details FROM auto_studio_jobs WHERE owner_id=? ORDER BY created_at DESC LIMIT ?",
+            (owner_id, max(1, min(200, limit))),
+        ).fetchall()
+    jobs = [dict(row) for row in rows]
+    counts: dict[str, int] = {}
+    style_counts: dict[str, dict[str, int]] = {}
+    format_counts: dict[str, dict[str, int]] = {}
+    durations: list[float] = []
+    failures = 0
+    completed = 0
+    for job in jobs:
+        status = str(job.get("status") or "unknown")
+        counts[status] = counts.get(status, 0) + 1
+        if status == "failed":
+            failures += 1
+        if status == "completed":
+            completed += 1
+        for key, target in (("style", style_counts), ("output_format", format_counts)):
+            value = str(job.get(key) or "unknown")
+            bucket = target.setdefault(value, {"total": 0, "completed": 0, "failed": 0})
+            bucket["total"] += 1
+            if status in ("completed", "failed"):
+                bucket[status] += 1
+        if status in ("completed", "failed", "cancelled", "interrupted"):
+            try:
+                start = datetime.fromisoformat(str(job["created_at"]))
+                end = datetime.fromisoformat(str(job["updated_at"]))
+                seconds = (end - start).total_seconds()
+                if 0 <= seconds <= 7 * 24 * 3600:
+                    durations.append(seconds)
+            except (TypeError, ValueError, KeyError):
+                pass
+    terminal = sum(counts.get(key, 0) for key in ("completed", "failed", "cancelled", "interrupted"))
+    return {
+        "sample_size": len(jobs),
+        "statuses": counts,
+        "completed": completed,
+        "failed": failures,
+        "terminal_jobs": terminal,
+        "failure_rate_percent": round(failures / terminal * 100, 1) if terminal else None,
+        "average_terminal_duration_seconds": round(sum(durations) / len(durations), 1) if durations else None,
+        "duration_sample_size": len(durations),
+        "by_style": style_counts,
+        "by_format": format_counts,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 def list_owner_auto_incidents(owner_id: str, limit: int = 50) -> list[dict[str, Any]]:
     import json
     with connect() as db:
