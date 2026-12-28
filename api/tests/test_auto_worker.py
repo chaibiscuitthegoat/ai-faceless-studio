@@ -33,3 +33,53 @@ def test_worker_uses_bounded_poll_and_lease_configuration(monkeypatch):
     monkeypatch.setenv("AUTO_STUDIO_WORKER_POLL_SECONDS", "0")
     monkeypatch.setenv("AUTO_STUDIO_WORKER_LEASE_SECONDS", "99999")
     assert worker.worker_settings() == (1, 7200)
+
+
+
+def test_reconcile_archives_completed_provider_task_without_duplicate_asset(tmp_path, monkeypatch):
+    from app import auto_runner, storage
+
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "provider-reconcile.db")
+    monkeypatch.setenv("S3_BUCKET", "private-test-bucket")
+    storage.initialize()
+    now = "2026-12-28T12:00:00+00:00"
+    storage.create_project("project-recovery", "Recovery", "brief", now, "owner-recovery")
+    storage.save_production_board(
+        "project-recovery", "owner-recovery", "Recovery board", "in-production",
+        [{"scene_number": 1, "title": "Scene 1", "asset_ids": [], "status": "planned"}],
+        "", now,
+    )
+    storage.create_auto_job({
+        "id": "job-recovery", "owner_id": "owner-recovery", "prompt": "brief",
+        "style": "cinematic", "output_format": "youtube-short", "created_at": now,
+        "updated_at": now, "stage": "interrupted",
+        "details": {"project_id": "project-recovery", "provider_tasks": [{
+            "scene_number": 1, "provider": "runway", "task_id": "provider-task-1",
+            "prompt": "scene prompt", "status": "submitted", "asset_id": None,
+        }]},
+    })
+
+    async def completed_task(task_id, provider):
+        assert (task_id, provider) == ("provider-task-1", "runway")
+        return {"status": "SUCCEEDED", "output_url": "https://cdn.example.com/output.mp4"}
+
+    async def download(url):
+        assert url.endswith("output.mp4")
+        return b"video-bytes"
+
+    uploads = []
+    monkeypatch.setattr(auto_runner, "get_video_task", completed_task)
+    monkeypatch.setattr(auto_runner, "download_runway_output", download)
+    monkeypatch.setattr(auto_runner, "upload_bytes", lambda key, data, content_type: uploads.append((key, data, content_type)))
+
+    first = asyncio.run(auto_runner.reconcile_archived_provider_tasks("job-recovery", "owner-recovery"))
+    second = asyncio.run(auto_runner.reconcile_archived_provider_tasks("job-recovery", "owner-recovery"))
+
+    job = storage.get_auto_job("job-recovery", "owner-recovery")
+    board = storage.get_production_board("project-recovery", "owner-recovery")
+    assert first == {"recovered": 1, "pending": 0, "status": "recovered"}
+    assert second == {"recovered": 0, "pending": 0, "status": "nothing_to_archive"}
+    assert len(uploads) == 1
+    assert job["details"]["completed_scenes"] == 1
+    assert board["items"][0]["status"] == "complete"
+    assert len(board["items"][0]["asset_ids"]) == 1
