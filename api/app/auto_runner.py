@@ -927,12 +927,29 @@ async def run_approved_scene_retry(job_id: str, owner_id: str, scene_number: int
     details["scene_retries"] = retry_state
     update_auto_job(job_id, owner_id, {"details": details, "updated_at": _now(),
         "message": f"Regenerating approved scene {scene_number} only.", "stage": "scene_retry"})
+    task = None
+    task_submission_started = False
     try:
         adjustment = str(target.get("proposed_prompt_adjustment") or "").strip()
         retry_prompt = (str(original.get("prompt") or "") + " Targeted creator-approved correction: " + adjustment +
             ". Preserve all original creator requirements and continuity; change only what is necessary to address this scene review finding.")[:1000]
         ratio = "720:1280" if job.get("output_format") in ("youtube-short", "social-reel", "story-video") else "1280:720"
+        task_submission_started = True
+        retry_state = (get_auto_job(job_id, owner_id) or {}).get("details", {}).get("scene_retries") or {}
+        retry_state[str(scene_number)] = {"status": "provider_submission_started", "approved_at": retry_state.get(str(scene_number), {}).get("approved_at"), "submission_started_at": _now(), "safe_to_retry": False}
+        latest_details = (get_auto_job(job_id, owner_id) or {}).get("details") or {}
+        latest_details["scene_retries"] = retry_state
+        update_auto_job(job_id, owner_id, {"details": latest_details, "updated_at": _now(),
+            "message": f"Submitting the explicitly approved retry for scene {scene_number} to the video provider.",
+            "stage": "scene_retry_submitting"})
         task = await create_video_task(retry_prompt, ratio)
+        retry_state[str(scene_number)]["status"] = "provider_task_pending"
+        retry_state[str(scene_number)]["provider_task_id"] = task.get("task_id")
+        retry_state[str(scene_number)]["provider_submitted_at"] = _now()
+        latest_details["scene_retries"] = retry_state
+        update_auto_job(job_id, owner_id, {"details": latest_details, "updated_at": _now(),
+            "message": f"Provider task recorded for approved scene {scene_number}; awaiting completion.",
+            "stage": "scene_retry_provider_pending"})
         completed = None
         for _ in range(36):
             await asyncio.sleep(10)
@@ -1061,7 +1078,13 @@ async def run_approved_scene_retry(job_id: str, owner_id: str, scene_number: int
     except Exception as exc:
         details = (get_auto_job(job_id, owner_id) or {}).get("details") or {}
         retry_state = details.get("scene_retries") or {}
-        retry_state[str(scene_number)] = {"status": "failed", "message": str(exc)[:240], "failed_at": _now()}
+        retry_state[str(scene_number)] = {
+            "status": "interrupted_review_required" if task_submission_started else "failed",
+            "message": str(exc)[:240], "failed_at": _now(),
+            "safe_to_retry": not task_submission_started,
+            "provider_task_id": (task or {}).get("task_id") if isinstance(task, dict) else None,
+            "provider_submission_uncertain": task_submission_started and not isinstance(task, dict),
+        }
         details["scene_retries"] = retry_state
         update_auto_job(job_id, owner_id, {"details": details, "updated_at": _now(),
             "message": f"Approved retry for scene {scene_number} failed; the original scene remains available.",
