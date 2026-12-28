@@ -311,7 +311,7 @@ export default function Home() {
         if (!response.ok) throw new Error(data.detail || 'Could not refresh Auto Studio progress.');
         if (cancelled) return;
         setAutoJob(data.job);
-        if (data.job.status === 'completed' || data.job.status === 'failed') setAutoJobId(null);
+        const retryRunning = Object.values(data.job.details?.scene_retries || {}).some((retry: any) => retry.status === 'queued' || retry.status === 'running');\n        if ((data.job.status === 'completed' || data.job.status === 'failed') && !retryRunning) setAutoJobId(null);
       } catch (error) { if (!cancelled) setNotice(error instanceof Error ? error.message : 'Could not refresh Auto Studio progress.'); }
     };
     void refresh();
@@ -341,7 +341,7 @@ export default function Home() {
       const refreshed = await apiFetch(API + "/api/auto/jobs/" + autoJob.id);
       const refreshedData = await refreshed.json();
       if (refreshed.ok) setAutoJob(refreshedData.job);
-      setNotice(data.message || "Approved scene retry queued.");
+      setAutoJobId(autoJob.id);\n      setNotice(data.message || "Approved scene retry queued.");
     } catch (error) { setNotice(error instanceof Error ? error.message : "Could not approve this scene retry."); }
     finally { setSceneRetryBusy(null); }
   }
