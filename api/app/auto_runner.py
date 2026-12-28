@@ -393,6 +393,28 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
             [{"scene_number": item["scene_number"]} for item in scene_notes],
             scene_timing, pacing_plan, visual_review
         )
+        adaptive_edits_enabled = os.getenv("AUTO_STUDIO_ADAPTIVE_EDITS_ENABLED", "").strip().lower() == "true"
+        scene_extension_seconds = [
+            row["adjustment_seconds"] if adaptive_edits_enabled and row["action"] == "consider_short_hold" else 0.0
+            for row in adaptive_edit_plan["scenes"]
+        ]
+        applied_scene_timing = build_scene_timing(
+            [duration + extension for duration, extension in zip(clip_durations, scene_extension_seconds)],
+            "crossfade"
+        )
+        adaptive_edit_plan["applied"] = adaptive_edits_enabled
+        adaptive_edit_plan["applied_scene_extensions_seconds"] = scene_extension_seconds
+        adaptive_edit_plan["applied_timeline"] = applied_scene_timing
+        if adaptive_edits_enabled and any(scene_extension_seconds):
+            scene_timing = applied_scene_timing
+            for board_item, timing in zip(board_items, scene_timing["scenes"]):
+                board_item["duration_seconds"] = timing["duration_seconds"]
+                board_item["timeline_start_seconds"] = timing["start_seconds"]
+                board_item["adaptive_hold_seconds"] = scene_extension_seconds[timing["scene_number"] - 1]
+            for effect_track, timing in zip(sound_effect_tracks, scene_timing["scenes"]):
+                effect_track["start_seconds"] = timing["start_seconds"]
+            save_production_board(project_id, owner_id, f"{title} — Auto Production", "in-production",
+                board_items, f"Style: {style}\\nOutput: {output_format}\\n\\n{plan.get('summary','')}", _now())
         narration_text = ""
         if chat_provider_status()["configured"]:
             script_request = (
@@ -480,7 +502,8 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
         final_bytes = await asyncio.to_thread(
             render_video, clips, ratio, audio_bytes, subtitles_srt or None,
             music=music_bytes, sound_effects=sound_effect_tracks, transition="crossfade",
-            clip_durations=clip_durations, video_extension_seconds=video_extension_seconds
+            clip_durations=clip_durations, video_extension_seconds=video_extension_seconds,
+            scene_extension_seconds=scene_extension_seconds
         )
         _progress(job_id, owner_id, "running", "quality_check", 92, "Running final MP4 integrity and full-decode checks.")
         quality_report = await asyncio.to_thread(validate_rendered_mp4, final_bytes, len(scenes))
