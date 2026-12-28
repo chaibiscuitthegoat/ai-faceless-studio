@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -30,8 +31,8 @@ def visual_review_status() -> dict:
     }
 
 
-def extract_scene_frame(video_bytes: bytes, timestamp_seconds: float = 1.0) -> bytes:
-    """Extract one scaled JPEG sample; never writes user media outside a temp directory."""
+def extract_scene_frames(video_bytes: bytes) -> list[bytes]:
+    """Extract three JPEG samples at 15%, 50%, and 85% of actual clip duration."""
     if not isinstance(video_bytes, bytes) or len(video_bytes) < 1024:
         raise VisualReviewError("A scene sample is missing or too small.")
     try:
@@ -42,19 +43,53 @@ def extract_scene_frame(video_bytes: bytes, timestamp_seconds: float = 1.0) -> b
     with tempfile.TemporaryDirectory(prefix="faceless-visual-review-") as directory:
         source = Path(directory) / "scene.mp4"
         source.write_bytes(video_bytes)
-        command = [
-            ffmpeg, "-v", "error", "-ss", str(max(0.0, timestamp_seconds)),
-            "-i", str(source), "-frames:v", "1", "-vf", "scale=512:-2",
-            "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
-        ]
+        probe = subprocess.run([ffmpeg, "-i", str(source)], capture_output=True, timeout=60)
+        metadata = (probe.stderr or b"").decode("utf-8", errors="replace")
+        match = re.search(r"Duration:\\s*(\\d+):(\\d+):(\\d+(?:\\.\\d+)?)", metadata)
+        if not match:
+            raise VisualReviewError("Could not determine the generated scene duration.")
+        duration = int(match.group(1)) * 3600 + int(match.group(2)) * 60 + float(match.group(3))
+        if duration <= 0:
+            raise VisualReviewError("The generated scene has an invalid duration.")
+        frames = []
+        for fraction in (0.15, 0.50, 0.85):
+            timestamp = min(duration - 0.05, duration * fraction)
+            command = [ffmpeg, "-v", "error", "-ss", str(max(0.0, timestamp)),
+                       "-i", str(source), "-frames:v", "1", "-vf", "scale=512:-2",
+                       "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"]
+            try:
+                result = subprocess.run(command, check=True, capture_output=True, timeout=60)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+                raise VisualReviewError("Could not extract a visual sample from a generated scene.") from exc
+            frame = result.stdout
+            if not frame.startswith(b"\\xff\\xd8") or len(frame) < 256:
+                raise VisualReviewError("The generated scene did not produce a valid JPEG sample.")
+            frames.append(frame)
+    return frames
+
+
+def extract_scene_frame(video_bytes: bytes, timestamp_seconds: float = 1.0) -> bytes:
+    """Extract one scaled JPEG sample for focused tests."""
+    if not isinstance(video_bytes, bytes) or len(video_bytes) < 1024:
+        raise VisualReviewError("A scene sample is missing or too small.")
+    try:
+        import imageio_ffmpeg
+        ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception as exc:
+        raise VisualReviewError("FFmpeg is unavailable for visual review.") from exc
+    with tempfile.TemporaryDirectory(prefix="faceless-visual-review-") as directory:
+        source = Path(directory) / "scene.mp4"
+        source.write_bytes(video_bytes)
+        command = [ffmpeg, "-v", "error", "-ss", str(max(0.0, timestamp_seconds)),
+                   "-i", str(source), "-frames:v", "1", "-vf", "scale=512:-2",
+                   "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"]
         try:
             result = subprocess.run(command, check=True, capture_output=True, timeout=60)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             raise VisualReviewError("Could not extract a visual sample from a generated scene.") from exc
-    frame = result.stdout
-    if not frame.startswith(b"\xff\xd8") or len(frame) < 256:
+    if not result.stdout.startswith(b"\\xff\\xd8") or len(result.stdout) < 256:
         raise VisualReviewError("The generated scene did not produce a valid JPEG sample.")
-    return frame
+    return result.stdout
 
 
 def _parse_review(content: str, scene_count: int) -> dict:
@@ -112,12 +147,8 @@ async def review_scenes(prompt: str, scenes: list[dict], clips: list[bytes]) -> 
     if len(scenes) != len(clips) or not scenes:
         raise VisualReviewError("Visual review requires one generated clip for every planned scene.")
     # Three time samples provide better coverage without pretending to inspect every frame.
-    fractions = (0.15, 0.50, 0.85)
     sampled = await __import__("asyncio").gather(*[
-        __import__("asyncio").gather(*[
-            __import__("asyncio").to_thread(extract_scene_frame, clip, fraction * 8.0)
-            for fraction in fractions
-        ])
+        __import__("asyncio").to_thread(extract_scene_frames, clip)
         for clip in clips
     ])
     content = [{
@@ -136,8 +167,8 @@ async def review_scenes(prompt: str, scenes: list[dict], clips: list[bytes]) -> 
         ),
     }]
     for scene_index, frames in enumerate(sampled, 1):
-        for fraction, frame in zip(fractions, frames):
-            content.append({"type": "text", "text": f"Scene {scene_index}, approximate time {int(fraction * 100)}%."})
+        for fraction, frame in zip((15, 50, 85), frames):
+            content.append({"type": "text", "text": f"Scene {scene_index}, approximate time {fraction}%."})
             encoded = base64.b64encode(frame).decode("ascii")
             content.append({
                 "type": "image_url",
