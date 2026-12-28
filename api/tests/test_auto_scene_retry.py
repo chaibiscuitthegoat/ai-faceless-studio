@@ -1,3 +1,4 @@
+import asyncio
 import pytest
 from fastapi.testclient import TestClient
 
@@ -131,7 +132,7 @@ def test_scene_retry_reconciliation_archives_existing_provider_task_without_resu
     created = {}
     monkeypatch.setattr(auto_runner, "create_asset", lambda payload: created.update(payload) or payload)
     monkeypatch.setattr(auto_runner, "get_asset", lambda asset_id, owner_id: None)
-    result = pytest.run(asyncio.run(auto_runner.reconcile_archived_provider_tasks("retry-job", "test-user")))
+    result = asyncio.run(auto_runner.reconcile_archived_provider_tasks("retry-job", "test-user"))
     assert result["scene_retries_recovered"] == 1
     assert result["scene_retries_pending"] == 0
     assert saved["items"][0]["asset_ids"] == [created["id"]]
