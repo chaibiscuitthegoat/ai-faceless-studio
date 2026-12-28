@@ -544,3 +544,18 @@ creator brief and selected style still drive planning. The job records whether
 channel feedback was used and the approximate sample counts. Metrics are
 descriptive hypotheses, not causal explanations or predictions. Public-facing
 scripts and titles must not reveal private channel analytics.
+
+
+## Phase 9: YouTube Channel Intelligence and Auto Studio feedback loop
+
+YouTube Intelligence combines owner-authorized channel history, per-video YouTube Analytics, and public trend discovery to create original production guidance.
+
+- Read-only OAuth scopes are used for channel and Analytics access. The integration does not publish, edit, or delete channel videos.
+- Per-video reports include views, watch time, average view duration, average view percentage, subscriber gains, and engagement counts where YouTube returns them.
+- Public trend research ranks a limited search sample by observed views per day and labels the sample limitations; it is not a complete category census or a performance prediction.
+- `POST /api/youtube/strategy` combines the connected channel's title/style history, available retention signals, and an optional public trend topic into a unified strategy with original concepts, hooks, title options, visual directions, and an Auto Studio-ready production brief.
+- The YouTube Intelligence screen can send that strategy to Auto Studio for review. The user still chooses whether to start production.
+- Auto Studio queued jobs also receive private channel feedback when usable history is available. The job details report whether the feedback was used and the sample counts.
+- Private channel analytics are internal planning context only. Prompts explicitly prohibit exposing private metrics or private video-performance details in public-facing titles, hooks, scripts, and briefs.
+- AI-generated recommendations distinguish observed signals from hypotheses; retention and views-per-day are descriptive, not causal proof or guaranteed outcomes.
+- Google OAuth, YouTube Data API, Analytics access, and AI provider configuration must be provisioned by the account owner in server-side environment settings. No channel was connected or modified as part of this implementation.
