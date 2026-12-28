@@ -15,7 +15,7 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 from .auto_runner import run_auto_job
-from .storage import claim_next_auto_job, heartbeat_auto_job, initialize, recover_stale_auto_jobs
+from .storage import claim_next_auto_job, heartbeat_auto_job, initialize, recover_stale_auto_jobs, record_worker_heartbeat
 
 logger = logging.getLogger("auto_studio.worker")
 
@@ -39,15 +39,18 @@ async def worker_loop(stop: asyncio.Event, worker_id: str | None = None) -> None
     worker_id = worker_id or str(uuid4())
     poll_seconds, lease_seconds = worker_settings()
     logger.info("Auto Studio worker %s started", worker_id)
+    record_worker_heartbeat(worker_id, "idle")
     while not stop.is_set():
         job = claim_next_auto_job(worker_id, lease_seconds=lease_seconds)
         if job is None:
+            record_worker_heartbeat(worker_id, "idle")
             try:
                 await asyncio.wait_for(stop.wait(), timeout=poll_seconds)
             except asyncio.TimeoutError:
                 pass
             continue
         job_id, owner_id = job["id"], job["owner_id"]
+        record_worker_heartbeat(worker_id, "running", job_id, job.get("lease_expires_at"))
         heartbeat = asyncio.create_task(_renew_lease(job_id, owner_id, worker_id, lease_seconds))
         try:
             await run_auto_job(job_id, owner_id, job["prompt"], job["style"], job["output_format"])
@@ -61,6 +64,8 @@ async def worker_loop(stop: asyncio.Event, worker_id: str | None = None) -> None
                 await heartbeat
             except asyncio.CancelledError:
                 pass
+            record_worker_heartbeat(worker_id, "idle")
+    record_worker_heartbeat(worker_id, "stopping")
     logger.info("Auto Studio worker %s stopped", worker_id)
 
 
