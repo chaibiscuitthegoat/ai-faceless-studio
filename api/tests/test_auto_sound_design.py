@@ -116,3 +116,41 @@ def test_adaptive_edit_plan_rejects_mismatched_scenes_and_invalid_limits():
         assert "adaptive edit limits" in str(exc)
     else:
         raise AssertionError("Expected invalid duration limit to be rejected.")
+
+
+def test_final_sync_report_compares_render_narration_and_subtitles():
+    timing = {"total_duration_seconds": 12.0, "scenes": [
+        {"scene_number": 1, "start_seconds": 0.0, "duration_seconds": 6.0},
+        {"scene_number": 2, "start_seconds": 5.55, "duration_seconds": 6.45},
+    ]}
+    srt = "1\\n00:00:00,500 --> 00:00:05,000\\nOpening\\n\\n2\\n00:00:06,000 --> 00:00:11,500\\nEnding\\n"
+    report = auto_runner.build_final_sync_report(
+        timing, {"narration_duration_seconds": 11.7, "video_extension_seconds": 0.0},
+        srt, 12.1,
+    )
+    assert report["status"] == "passed"
+    assert report["rendered_duration_seconds"] == 12.1
+    assert report["subtitle_last_cue_end_seconds"] == 11.5
+    assert len(report["scene_boundaries"]) == 2
+
+
+def test_final_sync_report_warns_when_render_and_caption_tail_diverge():
+    timing = {"total_duration_seconds": 10.0, "scenes": [
+        {"scene_number": 1, "start_seconds": 0.0, "duration_seconds": 10.0}
+    ]}
+    srt = "1\\n00:00:00,000 --> 00:00:03,000\\nA short caption\\n"
+    report = auto_runner.build_final_sync_report(
+        timing, {"narration_duration_seconds": 9.8, "video_extension_seconds": 0.0},
+        srt, 10.0,
+    )
+    assert report["status"] == "passed_with_warnings"
+    assert any("ends well before" in warning for warning in report["warnings"])
+
+
+def test_final_sync_report_rejects_invalid_render_duration():
+    try:
+        auto_runner.build_final_sync_report({"total_duration_seconds": 5}, {}, "", float("nan"))
+    except ValueError as exc:
+        assert "valid positive duration" in str(exc)
+    else:
+        raise AssertionError("Expected invalid render duration to be rejected.")
