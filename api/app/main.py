@@ -11,7 +11,7 @@ from uuid import uuid4
 from dotenv import load_dotenv
 import httpx
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException
-from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, HttpUrl
 
@@ -117,6 +117,34 @@ class ProjectCreate(BaseModel):
 @app.get("/health", tags=["system"])
 async def health():
     return {"status": "ok", "service": "ai-faceless-studio-api", "version": "0.3.0"}
+
+
+@app.get("/health/live", tags=["system"])
+async def health_live():
+    return {"status": "ok", "service": "ai-faceless-studio-api"}
+
+
+@app.get("/health/ready", tags=["system"])
+async def health_ready():
+    checks = {"database": False, "authentication": bool(os.getenv("SUPABASE_URL", "").strip()),
+              "ai_provider": bool(chat_provider_status().get("configured")),
+              "private_media_storage": bool(storage_status().get("configured"))}
+    try:
+        with connect() as db:
+            db.execute("SELECT 1").fetchone()
+        checks["database"] = True
+    except Exception:
+        checks["database"] = False
+    critical = checks["database"] and checks["authentication"]
+    status = "ready" if critical else "not_ready"
+    return JSONResponse(
+        status_code=200 if critical else 503,
+        content={"status": status, "service": "ai-faceless-studio-api",
+                 "checks": checks,
+                 "optional_services": {"video": video_provider_status(),
+                                       "audio": audio_provider_status()},
+                 "note": "Provider and storage checks expose readiness only, never credentials. Optional generation services may remain disabled until the account owner configures them."}
+    )
 
 
 @app.get("/api", tags=["system"])
