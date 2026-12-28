@@ -127,6 +127,11 @@ def test_scene_retry_reconciliation_archives_existing_provider_task_without_resu
     }}
     storage.update_auto_job("retry-job", "test-user", {"details": details})
     monkeypatch.setenv("S3_BUCKET", "private-media")
+    rebuilt = []
+    async def fake_rebuild(job_id, owner_id, scene_number):
+        rebuilt.append(scene_number)
+        return {"status": "completed", "final_asset_id": "final-new"}
+    monkeypatch.setattr(auto_runner, "rebuild_final_after_scene_retry", fake_rebuild)
     monkeypatch.setattr(auto_runner, "get_production_board", lambda project_id, owner_id: {
         "title": "Board", "status": "active", "items": [
             {"scene_number": 1, "asset_ids": ["asset-1"], "status": "review"}
@@ -155,6 +160,8 @@ def test_scene_retry_reconciliation_archives_existing_provider_task_without_resu
     retry = updated["details"]["scene_retries"]["1"]
     assert retry["status"] == "completed"
     assert retry["final_video_rebuild_required"] is True
+    assert rebuilt == [1]
+    assert result["final_exports"] == [{"status": "completed", "final_asset_id": "final-new"}]
 
 def test_scene_retry_asset_validation_is_project_scoped(monkeypatch):
     monkeypatch.setenv("S3_BUCKET", "private-media")
