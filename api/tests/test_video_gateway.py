@@ -48,7 +48,7 @@ def test_gateway_create_and_poll_normalized_contract(monkeypatch):
             return Response({"id": "task-123", "status": "PENDING"})
         async def get(self, url, **kwargs):
             assert url.endswith("/videos/tasks/task-123")
-            return Response({"id": "task-123", "status": "SUCCEEDED",
+            return Response({"id": "task-123", "status": "COMPLETED",
                              "output_url": "https://media.example/final.mp4"})
 
     monkeypatch.setattr(video_gateway.httpx, "AsyncClient", Client)
