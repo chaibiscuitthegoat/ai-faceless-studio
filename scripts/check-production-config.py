@@ -33,6 +33,15 @@ ROOT_FORBIDDEN_SECRETS = (
     "DATABASE_URL",
 )
 
+# Secret-like values must never be placed in Next.js NEXT_PUBLIC_* build variables.
+# The public Supabase anon key is intentionally excluded; it is a publishable client key.
+PUBLIC_SECRET_MARKERS = (
+    "API_KEY", "API_SECRET", "SECRET_KEY", "SECRET_ACCESS_KEY", "SERVICE_ROLE_KEY",
+    "PRIVATE_KEY", "ACCESS_KEY", "CLIENT_SECRET", "ACCESS_TOKEN", "REFRESH_TOKEN",
+    "DATABASE_URL", "DATABASE_PASSWORD", "TOKEN_ENCRYPTION", "OAUTH_STATE_SECRET",
+    "SESSION_SECRET", "MONITOR_CRON_SECRET",
+)
+
 
 def read_env(path: Path) -> dict[str, str]:
     values: dict[str, str] = {}
@@ -135,6 +144,10 @@ def validate(root_env: dict[str, str], api_env: dict[str, str]) -> tuple[list[st
     for key in ROOT_FORBIDDEN_SECRETS:
         if usable(root_env.get(key)):
             errors.append(f"{key} must be stored in api/.env, not the root .env")
+
+    for key in root_env:
+        if key.startswith("NEXT_PUBLIC_") and any(marker in key for marker in PUBLIC_SECRET_MARKERS):
+            errors.append(f"{key} must not expose a secret through the browser-visible NEXT_PUBLIC_ prefix")
 
     storage_keys = ("S3_BUCKET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY")
     storage_present = [usable(api_env.get(key)) for key in storage_keys]
