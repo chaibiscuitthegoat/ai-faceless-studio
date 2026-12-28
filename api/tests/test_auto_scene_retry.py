@@ -101,6 +101,21 @@ def test_scene_retry_is_owner_scoped(monkeypatch, tmp_path):
 
 
 
+
+def test_scene_retry_reconciliation_flags_submission_without_task_id_for_manual_review(monkeypatch, tmp_path):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "retry-no-task-id.db")
+    storage.initialize()
+    job = _completed_job()
+    details = job["details"]
+    details["scene_retries"] = {"1": {
+        "status": "provider_submission_started", "safe_to_retry": False
+    }}
+    storage.update_auto_job("retry-job", "test-user", {"details": details})
+    result = asyncio.run(auto_runner.reconcile_archived_provider_tasks("retry-job", "test-user"))
+    assert result["status"] == "manual_review_required"
+    assert result["scene_retries_pending"] == 1
+    assert storage.get_auto_job("retry-job", "test-user")["details"]["scene_retries"]["1"]["status"] == "provider_submission_started"
+
 def test_scene_retry_reconciliation_archives_existing_provider_task_without_resubmitting(monkeypatch, tmp_path):
     monkeypatch.setattr(storage, "DB_PATH", tmp_path / "retry-reconcile.db")
     storage.initialize()
