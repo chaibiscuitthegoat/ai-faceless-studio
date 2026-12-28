@@ -9,6 +9,7 @@ import json
 import os
 import secrets
 import time
+from datetime import datetime, timezone
 from urllib.parse import urlencode
 
 import httpx
@@ -235,7 +236,7 @@ async def trends(query: str, region: str = "US"):
         stats = stats_by_id.get(video_id, {})
         published = snippet.get("publishedAt", "")
         try:
-            age_days = max(1.0, (now - __import__("datetime").datetime.fromisoformat(published.replace("Z","+00:00")).timestamp()) / 86400)
+            age_days = max(1.0, (now - datetime.fromisoformat(published.replace("Z","+00:00")).timestamp()) / 86400)
         except (ValueError, TypeError):
             age_days = 30.0
         views = int(stats.get("viewCount", 0))
