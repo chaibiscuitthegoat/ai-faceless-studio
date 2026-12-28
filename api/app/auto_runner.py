@@ -356,7 +356,9 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
             })
         final_bytes = await asyncio.to_thread(
             render_video, clips, ratio, audio_bytes, subtitles_srt or None,
-            music=music_bytes, sound_effects=sound_effect_tracks, transition="crossfade", clip_durations=clip_durations,\n            video_extension_seconds=video_extension_seconds\n        )
+            music=music_bytes, sound_effects=sound_effect_tracks, transition="crossfade",
+            clip_durations=clip_durations, video_extension_seconds=video_extension_seconds
+        )
         _progress(job_id, owner_id, "running", "quality_check", 92, "Running final MP4 integrity and full-decode checks.")
         quality_report = await asyncio.to_thread(validate_rendered_mp4, final_bytes, len(scenes))
         subtitle_asset = None
