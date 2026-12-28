@@ -492,3 +492,16 @@ def test_final_scene_rebuild_lock_is_owner_and_token_scoped(monkeypatch, tmp_pat
     assert not storage.release_final_rebuild_lock("retry-job", "test-user", "worker-b")
     assert storage.release_final_rebuild_lock("retry-job", "test-user", "worker-a")
     assert storage.acquire_final_rebuild_lock("retry-job", "test-user", "worker-b", lease_seconds=1800)
+
+
+def test_final_scene_rebuild_expired_lease_can_be_taken_over_safely(monkeypatch, tmp_path):
+    _prepare_final_rebuild_case(monkeypatch, tmp_path)
+    assert storage.acquire_final_rebuild_lock("retry-job", "test-user", "stale-worker", lease_seconds=60)
+    with storage.connect() as db:
+        db.execute(
+            "UPDATE auto_job_rebuild_locks SET lease_expires_at=? WHERE job_id=?",
+            ("2000-01-01T00:00:00+00:00", "retry-job"),
+        )
+    assert storage.acquire_final_rebuild_lock("retry-job", "test-user", "replacement-worker", lease_seconds=1800)
+    assert not storage.release_final_rebuild_lock("retry-job", "test-user", "stale-worker")
+    assert storage.release_final_rebuild_lock("retry-job", "test-user", "replacement-worker")
