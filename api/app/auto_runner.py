@@ -24,7 +24,7 @@ from .audio_provider import audio_provider_status, synthesize_speech, create_srt
 from .sfx_provider import sound_effects_provider_status, generate_sound_effect
 from .music_provider import music_provider_status, generate_instrumental_music
 from .chat_studio import provider_status as chat_provider_status, reply as chat_reply
-from .storage import create_asset, get_asset, get_production_board, get_auto_job, update_auto_job, create_project, save_production_board
+from .storage import create_asset, get_asset, get_production_board, get_auto_job, update_auto_job, heartbeat_auto_job, create_project, save_production_board
 
 
 def _now():
@@ -297,6 +297,8 @@ class AutoJobCancelled(Exception):
 
 def _progress(job_id, owner_id, status, stage, percent, message, extra=None):
     current = get_auto_job(job_id, owner_id)
+    if current and current.get("worker_id"):
+        heartbeat_auto_job(job_id, owner_id, current["worker_id"], lease_seconds=7200)
     if current and (current.get("details") or {}).get("cancel_requested"):
         update_auto_job(job_id, owner_id, {"status": "cancelled", "stage": "cancelled", "message": "Production cancelled at a safe checkpoint.", "updated_at": _now()})
         raise AutoJobCancelled("Auto Studio job cancelled by its owner.")
