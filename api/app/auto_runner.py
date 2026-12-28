@@ -325,10 +325,19 @@ async def reconcile_archived_provider_tasks(job_id: str, owner_id: str) -> dict:
     if isinstance(pending_final, dict):
         final_id = str(pending_final.get("asset_id") or "")
         final_key = str(pending_final.get("storage_key") or "")
-        if (not final_id or not final_key.startswith(f"projects/{project_id}/renders/")
+        expected_final_key = f"projects/{project_id}/renders/{final_id}.mp4"
+        if (not project_id or not final_id or final_key != expected_final_key
                 or pending_final.get("project_id") != project_id):
             raise ValueError("Pending final export metadata failed validation.")
         final_asset = get_asset(final_id, owner_id)
+        if final_asset is not None:
+            asset_metadata = final_asset.get("metadata") or {}
+            expected_source_url = f"s3://{os.getenv('S3_BUCKET', '').strip()}/{final_key}"
+            if (final_asset.get("project_id") != project_id
+                    or asset_metadata.get("storage_key") != final_key
+                    or final_asset.get("source_url") != expected_source_url
+                    or asset_metadata.get("content_type") != "video/mp4"):
+                raise ValueError("Existing final export asset does not match its recovery checkpoint.")
         if final_asset is None:
             final_bytes = await asyncio.to_thread(download_bytes, final_key)
             expected_hash = str(pending_final.get("sha256") or "")
