@@ -44,7 +44,7 @@ After both environment files are populated with production values, run this from
 python3 scripts/check-production-config.py
 ```
 
-The preflight checks required configuration, HTTPS public URLs and CORS origins, matching Supabase project URLs, minimum database-password length, misplaced provider secrets, and incomplete S3 or Google OAuth settings. It prints variable names and safe warnings only; it never prints secret values. Optional media storage and YouTube OAuth omissions are warnings, while partial configurations are errors.
+The preflight checks required configuration, HTTPS public URLs and CORS origins, matching Supabase project URLs, minimum database-password length, misplaced provider secrets, secret-like `NEXT_PUBLIC_*` names that could expose credentials in the browser, and incomplete S3 or Google OAuth settings. The public Supabase anon key remains allowed. It prints variable names and safe warnings only; it never prints secret values. Optional media storage and YouTube OAuth omissions are warnings, while partial configurations are errors.
 
 This check validates file structure and consistency only. It does not test credentials, provider connectivity, domain routing, TLS, database reachability, or security. Do not commit either environment file.
 
