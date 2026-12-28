@@ -574,7 +574,7 @@ Auto Studio and manual exports now use a configurable FFmpeg encoder profile:
 
 ## Phase 11 — Natural-language production refinement
 
-The authenticated `POST /api/projects/{project_id}/refine` endpoint accepts an editing instruction and returns a structured production-board revision. It preserves scene count, scene order and existing asset links; validates durations and transition names; and previews changes without saving by default. Send `apply=true` to save the validated revision. The Production Pipeline includes a preview-first AI refinement panel. Approval currently asks the model to produce the same revision again before saving; review the returned result and saved board.
+The authenticated `POST /api/projects/{project_id}/refine` endpoint accepts an editing instruction and returns a structured production-board revision. It preserves scene count, scene order and existing asset links; validates durations and transition names; and previews changes without saving by default. Send `apply=true` to save the validated revision. The Production Pipeline includes a preview-first AI refinement panel. The UI submits the exact preview the user approved; the server revalidates it before saving, so the applied revision is not silently regenerated.
 
 ## Phase 12 — Pluggable video-provider infrastructure
 
