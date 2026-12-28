@@ -80,6 +80,7 @@ def test_auto_jobs_are_private_to_creating_account(tmp_path, monkeypatch):
         assert bob.get("/api/auto/jobs").json()["jobs"] == []
         assert bob.get(f"/api/auto/jobs/{job['id']}").status_code == 404
         assert bob.post(f"/api/auto/jobs/{job['id']}/cancel").status_code == 404
+        assert bob.post(f"/api/auto/jobs/{job['id']}/reconcile").status_code == 404
         assert bob.post(
             f"/api/auto/jobs/{job['id']}/scene-retry",
             json={"scene_number": 1, "approved": True},
