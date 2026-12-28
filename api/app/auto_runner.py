@@ -384,8 +384,18 @@ async def reconcile_archived_provider_tasks(job_id: str, owner_id: str) -> dict:
         if isinstance(state, dict) and state.get("status") == "provider_task_pending"
         and state.get("provider_task_id")
     ]
+    uncertain_scene_records = [
+        (scene_number, state) for scene_number, state in scene_retries.items()
+        if isinstance(state, dict) and state.get("status") == "provider_submission_started"
+        and not state.get("provider_task_id")
+    ]
     scene_recovered = 0
-    scene_pending = 0
+    scene_pending = len(uncertain_scene_records)
+    if uncertain_scene_records and not pending_scene_records:
+        return {"recovered": 0, "pending": 0, "scene_retries_recovered": 0,
+                "scene_retries_pending": len(uncertain_scene_records),
+                "status": "manual_review_required",
+                "message": "Provider submission may have occurred, but no task ID was checkpointed. Do not resubmit automatically."}
     if pending_scene_records:
         if not project_id:
             raise ValueError("Scene retry recovery is missing its project checkpoint.")
@@ -450,7 +460,8 @@ async def reconcile_archived_provider_tasks(job_id: str, owner_id: str) -> dict:
             "stage": "scene_retry_recovered"})
         if scene_recovered or scene_pending:
             return {"recovered": 0, "pending": 0, "scene_retries_recovered": scene_recovered,
-                    "scene_retries_pending": scene_pending, "status": "scene_retry_reconciled"}
+                    "scene_retries_pending": scene_pending,
+                    "status": "manual_review_required" if uncertain_scene_records else "scene_retry_reconciled"}
 
     tasks = list(details.get("provider_tasks") or [])
     if not project_id or not tasks:
