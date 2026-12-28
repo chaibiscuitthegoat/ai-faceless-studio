@@ -99,7 +99,7 @@ def create_scene_aligned_srt(segments: list[dict[str, Any]], scene_timing: dict[
     timing_by_number = {row.get("scene_number"): row for row in timing_rows if isinstance(row, dict)}
     entries = []
     for index, segment in enumerate(segments[:100]):
-        narration = re.sub(r"\\s+", " ", str(segment.get("narration") or "").strip())
+        narration = re.sub(r"\s+", " ", str(segment.get("narration") or "").strip())
         if not narration:
             continue
         number = segment.get("scene_number", index + 1)
@@ -126,6 +126,6 @@ def create_scene_aligned_srt(segments: list[dict[str, Any]], scene_timing: dict[
             chunk_duration = duration * weight / total_weight
             end = min(start + duration, cursor + chunk_duration)
             if end > cursor:
-                entries.append(f"{len(entries) + 1}\\n{stamp(cursor)} --> {stamp(end)}\\n{chunk}")
+                entries.append(f"{len(entries) + 1}\n{stamp(cursor)} --> {stamp(end)}\n{chunk}")
             cursor = end
-    return "\\n\\n".join(entries) + ("\\n" if entries else "")
+    return "\n\n".join(entries) + ("\n" if entries else "")
