@@ -115,3 +115,28 @@ def test_auto_job_endpoint_replays_same_idempotency_key_without_queuing_duplicat
             assert len(storage.list_auto_jobs("idempotent-owner")) == 1
     finally:
         app.dependency_overrides[require_user] = lambda: {"sub": "test-user"}
+
+
+def test_auto_job_submission_stays_disabled_without_explicit_provider_opt_in(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "auto-disabled-gate.db")
+    storage.initialize()
+    monkeypatch.delenv("AUTO_STUDIO_GENERATION_ENABLED", raising=False)
+
+    def unexpected_provider_check():
+        raise AssertionError("provider checks must not run while generation is disabled")
+
+    monkeypatch.setattr("app.main.storage_status", unexpected_provider_check)
+    monkeypatch.setattr("app.main.video_provider_status", unexpected_provider_check)
+    app.dependency_overrides[require_user] = lambda: {"sub": "disabled-owner"}
+    try:
+        with TestClient(app) as client:
+            response = client.post("/api/auto/jobs", json={
+                "prompt": "An original cinematic story about a floating library.",
+                "style": "cinematic",
+                "output_format": "youtube-short",
+            })
+        assert response.status_code == 503
+        assert "explicitly enables provider usage" in response.json()["detail"]
+        assert storage.list_auto_jobs("disabled-owner") == []
+    finally:
+        app.dependency_overrides[require_user] = lambda: {"sub": "test-user"}
