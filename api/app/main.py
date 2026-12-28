@@ -28,10 +28,10 @@ from .character_studio import create_character_profile, create_world_profile
 from .audio_studio import create_audio_plan
 from .audio_provider import AudioProviderNotConfigured, audio_provider_status, create_srt, synthesize_speech
 from .animation_studio import create_animation_plan
-from .video_provider_router import VideoProviderNotConfigured, create_video_task, get_video_task, video_provider_status
+from .video_provider_router import VideoProviderNotConfigured, create_video_task, get_video_task, video_provider_status, selected_video_provider
 from .image_studio import ImageProviderNotConfigured, generate_image
 from .media_storage import MediaStorageNotConfigured, create_download_url, delete_object, download_bytes, storage_status, upload_bytes
-from .storage import create_chat_conversation, list_chat_conversations, get_chat_conversation, list_chat_messages, add_chat_message, update_chat_title, delete_chat_conversation, asset_library_stats, create_asset, create_asset_folder, create_project, delete_asset, delete_asset_folder, delete_project, get_asset, get_project, initialize, list_asset_folders, list_assets, list_projects, save_project_reference, update_asset, update_asset_folder, update_assets_bulk, update_project, get_production_board, save_production_board, create_auto_job, get_auto_job, list_auto_jobs, update_auto_job, claim_next_auto_job, request_auto_job_cancel, recover_stale_auto_jobs, get_owner_operations_summary, record_worker_heartbeat, list_owner_auto_incidents, review_auto_incident, get_owner_auto_analytics, connect
+from .storage import create_chat_conversation, list_chat_conversations, get_chat_conversation, list_chat_messages, add_chat_message, update_chat_title, delete_chat_conversation, asset_library_stats, create_asset, create_asset_folder, create_project, delete_asset, delete_asset_folder, delete_project, get_asset, get_project, initialize, list_asset_folders, list_assets, list_projects, save_project_reference, update_asset, update_asset_folder, update_assets_bulk, update_project, get_production_board, save_production_board, create_auto_job, get_auto_job, list_auto_jobs, update_auto_job, claim_next_auto_job, request_auto_job_cancel, recover_stale_auto_jobs, get_owner_operations_summary, record_worker_heartbeat, list_owner_auto_incidents, review_auto_incident, get_owner_auto_analytics, register_video_provider_task, owns_video_provider_task, connect
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -696,7 +696,13 @@ async def video_providers(user: dict = Depends(require_user)):
 @app.post("/api/video/generate", tags=["video-studio"])
 async def video_generate(payload: VideoGenerateRequest, user: dict = Depends(require_user)):
     try:
-        return await create_video_task(payload.prompt, payload.ratio)
+        result = await create_video_task(payload.prompt, payload.ratio)
+        task_id = result.get("id") or result.get("task_id")
+        provider = result.get("provider") or selected_video_provider()
+        if not task_id:
+            raise HTTPException(status_code=502, detail="The video provider did not return a trackable task ID.")
+        register_video_provider_task(str(provider), str(task_id), user["sub"])
+        return result
     except VideoProviderNotConfigured as exc:
         raise HTTPException(status_code=503, detail="The selected video provider is not configured on the API server.") from exc
     except httpx.HTTPStatusError as exc:
@@ -709,8 +715,11 @@ async def video_generate(payload: VideoGenerateRequest, user: dict = Depends(req
 
 @app.get("/api/video/tasks/{task_id}", tags=["video-studio"])
 async def video_task_status(task_id: str, provider: str | None = None, user: dict = Depends(require_user)):
+    selected = (provider or selected_video_provider()).strip().lower()
+    if not owns_video_provider_task(selected, task_id, user["sub"]):
+        raise HTTPException(status_code=404, detail="Video task not found.")
     try:
-        return await get_video_task(task_id, provider)
+        return await get_video_task(task_id, selected)
     except VideoProviderNotConfigured as exc:
         raise HTTPException(status_code=503, detail="The selected video provider is not configured.") from exc
     except httpx.HTTPStatusError as exc:
