@@ -269,6 +269,7 @@ def _prepare_final_rebuild_case(monkeypatch, tmp_path, *, semantic_available=Fal
         "metadata": {"storage_key": "projects/project-1/videos/scene-asset.mp4"},
     }
     monkeypatch.setattr(auto_runner, "get_asset", lambda asset_id, owner_id: scene_asset)
+    monkeypatch.setattr(auto_runner, "download_bytes", lambda key: b"fixture-bytes")
 
 
 def test_final_scene_rebuild_preserves_audio_and_subtitles_and_archives_valid_mp4(monkeypatch, tmp_path):
@@ -434,7 +435,8 @@ def test_final_scene_rebuild_recovers_uploaded_bytes_before_asset_creation(monke
     stored = {}
     monkeypatch.setattr(auto_runner, "download_bytes", lambda key: (
         b"scene-clip" if "/videos/" in key else
-        b"old-final" if key.endswith("old-final.mp4") else stored[key]
+        b"old-final" if key.endswith("old-final.mp4") else
+        b"1\\n00:00:00,000 --> 00:00:01,000\\nCaption\\n" if key.endswith("captions.srt") else stored[key]
     ))
     monkeypatch.setattr(auto_runner, "extract_audio_track", lambda data: b"audio")
     render_calls, upload_calls, create_calls = [], [], []
