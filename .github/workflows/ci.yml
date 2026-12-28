@@ -42,6 +42,7 @@ jobs:
           POSTGRES_PASSWORD: ci-only-placeholder-password
         run: |
           touch api/.env
+          bash -n scripts/backup-postgres.sh scripts/restore-postgres.sh
           docker compose config --quiet
 
   container-build:
