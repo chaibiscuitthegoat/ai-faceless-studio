@@ -1,4 +1,4 @@
-"""Safe downloader for completed Runway outputs.
+"""Safe downloader for completed video-provider outputs.
 
 Only exact HTTPS hosts explicitly configured by the server are trusted. Redirects
 are disabled so provider URLs cannot redirect the API server to internal hosts.
@@ -12,14 +12,15 @@ MAX_VIDEO_BYTES = 500 * 1024 * 1024
 
 
 def _allowed_hosts() -> set[str]:
-    return {host.strip().lower().rstrip(".") for host in os.getenv("RUNWAY_OUTPUT_HOSTS", "").split(",") if host.strip()}
+    values = [os.getenv("RUNWAY_OUTPUT_HOSTS", ""), os.getenv("VIDEO_GATEWAY_OUTPUT_HOSTS", "")]
+    return {host.strip().lower().rstrip(".") for value in values for host in value.split(",") if host.strip()}
 
 
 async def download_runway_output(url: str) -> bytes:
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower().rstrip(".")
     if parsed.scheme != "https" or not host or host not in _allowed_hosts():
-        raise ValueError("Runway output host is not trusted. Configure RUNWAY_OUTPUT_HOSTS with the exact HTTPS output hostname.")
+        raise ValueError("Video output host is not trusted. Configure the matching exact HTTPS output-host allowlist.")
     if parsed.username or parsed.password or parsed.port not in (None, 443):
         raise ValueError("Runway output URL contains unsupported authority information.")
     chunks: list[bytes] = []
