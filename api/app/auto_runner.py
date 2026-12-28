@@ -7,6 +7,7 @@ import asyncio
 import json
 import math
 import os
+import re
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -17,7 +18,7 @@ from . import youtube_brain
 from .media_storage import upload_bytes, create_download_url, download_bytes
 from .runway_video import create_video_task, get_video_task
 from .video_archive import download_runway_output
-from .video_render import render_video, validate_rendered_mp4, extract_audio_track, probe_video_durations, probe_audio_duration, build_scene_timing
+from .video_render import render_video, validate_rendered_mp4, extract_audio_track, probe_video_durations, probe_audio_duration, probe_rendered_video_duration, build_scene_timing
 from .visual_review import review_scenes, visual_review_status
 from .audio_provider import audio_provider_status, synthesize_speech, create_srt, create_scene_aligned_srt, align_speech, create_word_aligned_srt
 from .sfx_provider import sound_effects_provider_status, generate_sound_effect
@@ -144,6 +145,69 @@ def build_adaptive_edit_plan(scenes: list[dict], scene_timing: dict,
         "approval_required": any(row["requires_approval"] for row in proposals),
     }
 
+
+
+def _last_subtitle_end_seconds(subtitles_srt: str) -> float | None:
+    values = []
+    for line in str(subtitles_srt or "").splitlines():
+        match = re.match(r"^\\s*(\\d{2}):(\\d{2}):(\\d{2})[,.](\\d{3})\\s*-->\\s*(\\d{2}):(\\d{2}):(\\d{2})[,.](\\d{3})", line)
+        if match:
+            h, m, s, ms = map(int, match.groups()[4:])
+            values.append(h * 3600 + m * 60 + s + ms / 1000)
+    return max(values) if values else None
+
+
+def build_final_sync_report(scene_timing: dict, narration_sync: dict,
+                            subtitles_srt: str, rendered_duration_seconds: float) -> dict:
+    """Compare measured render, narration, subtitle tail and planned scene boundaries."""
+    rendered = float(rendered_duration_seconds)
+    if not math.isfinite(rendered) or not 0.1 <= rendered <= 3600:
+        raise ValueError("Rendered duration must be a valid positive duration.")
+    timeline = float(scene_timing.get("total_duration_seconds", 0))
+    if not math.isfinite(timeline) or timeline < 0:
+        raise ValueError("Scene timeline duration is invalid.")
+    expected = timeline + max(0.0, float(narration_sync.get("video_extension_seconds", 0) or 0))
+    warnings = []
+    if abs(rendered - expected) > 0.9:
+        warnings.append("Measured MP4 duration differs from the calculated scene timeline.")
+    narration = narration_sync.get("narration_duration_seconds")
+    narration_delta = None
+    if narration is not None:
+        narration = float(narration)
+        if not math.isfinite(narration) or narration < 0:
+            warnings.append("Narration duration metadata is invalid.")
+        else:
+            narration_delta = round(rendered - narration, 3)
+            if abs(narration_delta) > 1.0:
+                warnings.append("Narration and rendered video durations differ by more than one second.")
+    subtitle_end = _last_subtitle_end_seconds(subtitles_srt)
+    subtitle_delta = None
+    if subtitle_end is not None:
+        reference = narration if narration is not None and math.isfinite(float(narration)) else rendered
+        subtitle_delta = round(reference - subtitle_end, 3)
+        if subtitle_end > rendered + 0.25:
+            warnings.append("Subtitle cues extend beyond the rendered video.")
+        if subtitle_end < max(0.0, reference - 4.0):
+            warnings.append("Subtitle track ends well before the narration or video; check caption coverage.")
+    boundaries = []
+    for row in scene_timing.get("scenes", []):
+        start = float(row.get("start_seconds", 0))
+        duration = float(row.get("duration_seconds", 0))
+        boundaries.append({"scene_number": row.get("scene_number"),
+                           "start_seconds": round(start, 3),
+                           "end_seconds": round(start + duration, 3)})
+    return {
+        "status": "passed_with_warnings" if warnings else "passed",
+        "rendered_duration_seconds": round(rendered, 3),
+        "calculated_timeline_seconds": round(timeline, 3),
+        "expected_render_duration_seconds": round(expected, 3),
+        "narration_duration_seconds": round(float(narration), 3) if narration is not None and math.isfinite(float(narration)) else None,
+        "subtitle_last_cue_end_seconds": round(subtitle_end, 3) if subtitle_end is not None else None,
+        "render_minus_narration_seconds": narration_delta,
+        "narration_minus_subtitle_tail_seconds": subtitle_delta,
+        "scene_boundaries": boundaries,
+        "warnings": warnings,
+    }
 
 
 async def _build_sound_design_cues(prompt: str, scenes: list[dict]) -> dict:
@@ -508,6 +572,13 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
         )
         _progress(job_id, owner_id, "running", "quality_check", 92, "Running final MP4 integrity and full-decode checks.")
         quality_report = await asyncio.to_thread(validate_rendered_mp4, final_bytes, len(scenes))
+        _progress(job_id, owner_id, "running", "final_sync_check", 95, "Comparing rendered duration, narration, subtitles and scene boundaries.")
+        rendered_duration = await asyncio.to_thread(probe_rendered_video_duration, final_bytes)
+        final_sync_report = build_final_sync_report(scene_timing, narration_sync, subtitles_srt, rendered_duration)
+        quality_report["final_sync"] = final_sync_report
+        quality_report["warnings"].extend(final_sync_report["warnings"])
+        if final_sync_report["warnings"]:
+            quality_report["status"] = "passed_with_warnings"
         subtitle_asset = None
         if subtitles_srt:
             subtitle_id = str(uuid4())
@@ -536,7 +607,7 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
         _progress(job_id, owner_id, "completed", "complete", 100, "Your final MP4 is rendered and saved in My Assets.", {
             "project_id": project_id, "project_title": title,
             "asset_ids": [a["id"] for a, _ in archived], "final_asset": final_asset,
-            "subtitle_asset": subtitle_asset, "sound_design_asset": sound_design_asset, "sound_design_status": sound_design.get("status"), "sound_effect_assets": sound_effect_assets, "sound_effects_generated": len(sound_effect_assets), "music_asset": music_asset, "music_generated": bool(music_info), "music_info": music_info, "audio_generated": bool(audio_info), "audio_info": audio_info, "subtitle_timing_mode": subtitle_timing_mode, "alignment_info": alignment_info, "narration_sync": narration_sync, "narration_pacing": pacing_plan, "adaptive_edit_plan": adaptive_edit_plan,
+            "subtitle_asset": subtitle_asset, "sound_design_asset": sound_design_asset, "sound_design_status": sound_design.get("status"), "sound_effect_assets": sound_effect_assets, "sound_effects_generated": len(sound_effect_assets), "music_asset": music_asset, "music_generated": bool(music_info), "music_info": music_info, "audio_generated": bool(audio_info), "audio_info": audio_info, "subtitle_timing_mode": subtitle_timing_mode, "alignment_info": alignment_info, "narration_sync": narration_sync, "narration_pacing": pacing_plan, "adaptive_edit_plan": adaptive_edit_plan, "final_sync_report": final_sync_report,
             "download_url": download_url, "size_bytes": len(final_bytes),
             "quality_report": quality_report
         })
