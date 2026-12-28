@@ -1018,6 +1018,22 @@ async def cancel_auto_job(job_id: str, user: dict = Depends(require_user)):
         raise HTTPException(status_code=404, detail="Auto Studio job not found.")
     return {"job": job, "message": "Cancellation requested."}
 
+@app.post("/api/auto/jobs/{job_id}/reconcile", tags=["auto-studio"])
+async def reconcile_auto_job_provider_tasks(job_id: str, user: dict = Depends(require_user)):
+    """Recover successful provider outputs already submitted; never starts new generation."""
+    job = get_auto_job(job_id, user["sub"])
+    if job is None:
+        raise HTTPException(status_code=404, detail="Auto Studio job not found.")
+    if job.get("status") not in ("interrupted", "failed", "running"):
+        raise HTTPException(status_code=409, detail="Only interrupted or incomplete productions can be reconciled.")
+    from .auto_runner import reconcile_archived_provider_tasks
+    try:
+        result = await reconcile_archived_provider_tasks(job_id, user["sub"])
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"job": get_auto_job(job_id, user["sub"]), "reconciliation": result}
+
+
 @app.get("/api/auto/jobs/{job_id}", tags=["auto-studio"])
 async def get_auto_job_status(job_id: str, user: dict = Depends(require_user)):
     job = get_auto_job(job_id,user["sub"])
