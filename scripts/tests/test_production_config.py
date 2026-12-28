@@ -57,6 +57,11 @@ class ProductionConfigTests(unittest.TestCase):
         errors, _ = validate(self.root, self.api)
         self.assertTrue(any("Google/YouTube OAuth configuration is partial" in item for item in errors))
 
+    def test_app_domain_with_port_fails(self):
+        self.root["APP_DOMAIN"] = "studio.example.com:8443"
+        errors, _ = validate(self.root, self.api)
+        self.assertTrue(any("APP_DOMAIN must be a hostname only" in item for item in errors))
+
     def test_reverse_proxy_domain_mismatch_fails(self):
         self.root["NEXT_PUBLIC_API_BASE_URL"] = "https://api.example.com"
         errors, _ = validate(self.root, self.api)
