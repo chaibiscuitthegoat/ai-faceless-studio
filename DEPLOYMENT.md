@@ -155,3 +155,9 @@ Caddy adds baseline response headers on the public HTTPS site:
 - Removes the upstream Server response header where supported.
 
 This is a baseline, not a complete application security assessment or a comprehensive CSP. The policy intentionally does not set default-src or script-src because the Next.js app may rely on framework-generated assets and scripts; review browser console/network behavior and add a tested application-specific CSP before tightening those directives. HSTS should only be enabled after the hostname is permanently served over HTTPS. Do not enable includeSubDomains or preload unless every affected subdomain is HTTPS-ready and the domain owner has reviewed the implications.
+
+## Dependency maintenance
+
+GitHub Dependabot is configured in `.github/dependabot.yml` to check the API's Python requirements, the web app's npm manifest, Docker dependencies, and GitHub Actions every Monday. It can open bounded update pull requests labelled `dependencies` and `security`; those pull requests must pass the repository CI and receive review before merging. Keep the update cadence enabled in the repository's Dependabot settings.
+
+The repository currently has no committed `web/package-lock.json`. The web CI therefore installs from the package manifest with `npm install`, and npm dependency resolution is not fully reproducible across builds. Before a production release, generate and commit a reviewed lockfile, then change CI to use `npm ci`. Do not treat Dependabot configuration as proof that dependencies have been vulnerability-scanned or are vulnerability-free. Review GitHub Dependabot alerts and security advisories, and run the ecosystem audit tools against the resolved dependency graph before release.
