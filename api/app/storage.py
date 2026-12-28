@@ -1,5 +1,6 @@
 import os
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -92,9 +93,16 @@ def initialize() -> None:
             style TEXT NOT NULL, output_format TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'queued',
             stage TEXT NOT NULL DEFAULT 'queued', progress INTEGER NOT NULL DEFAULT 0,
             message TEXT NOT NULL DEFAULT 'Waiting to start.', details TEXT NOT NULL DEFAULT '{}',
-            created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            attempt_count INTEGER NOT NULL DEFAULT 0, worker_id TEXT,
+            lease_expires_at TEXT
         )""")
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(auto_studio_jobs)").fetchall()}
+        for name, declaration in (("attempt_count", "INTEGER NOT NULL DEFAULT 0"), ("worker_id", "TEXT"), ("lease_expires_at", "TEXT")):
+            if name not in columns:
+                db.execute(f"ALTER TABLE auto_studio_jobs ADD COLUMN {name} {declaration}")
         db.execute("CREATE INDEX IF NOT EXISTS idx_auto_jobs_owner_created ON auto_studio_jobs(owner_id, created_at DESC)")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_auto_jobs_queue ON auto_studio_jobs(status, lease_expires_at)")
         db.execute("""
             CREATE TABLE IF NOT EXISTS chat_conversations (
                 id TEXT PRIMARY KEY,
@@ -621,3 +629,63 @@ def list_auto_jobs(owner_id: str, limit: int = 20) -> list[dict[str, Any]]:
     for row in rows:
         item=dict(row); item['details']=json.loads(item.get('details') or '{}'); result.append(item)
     return result
+
+
+def claim_next_auto_job(worker_id: str, lease_seconds: int = 1800) -> dict[str, Any] | None:
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    lease = (now + timedelta(seconds=max(60, min(7200, lease_seconds)))).isoformat()
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT id,owner_id FROM auto_studio_jobs WHERE status='queued' ORDER BY created_at LIMIT 1").fetchone()
+        if row is None:
+            return None
+        changed = db.execute(
+            "UPDATE auto_studio_jobs SET status='running',stage='starting',message='Worker claimed the production job.',worker_id=?,lease_expires_at=?,attempt_count=attempt_count+1,updated_at=? WHERE id=? AND status='queued'",
+            (worker_id, lease, now.isoformat(), row["id"])
+        ).rowcount
+        if not changed:
+            return None
+    return get_auto_job(row["id"], row["owner_id"])
+
+
+def heartbeat_auto_job(job_id: str, owner_id: str, worker_id: str, lease_seconds: int = 1800) -> bool:
+    now = datetime.now(timezone.utc)
+    lease = (now + timedelta(seconds=max(60, min(7200, lease_seconds)))).isoformat()
+    with connect() as db:
+        changed = db.execute(
+            "UPDATE auto_studio_jobs SET lease_expires_at=?,updated_at=? WHERE id=? AND owner_id=? AND worker_id=? AND status='running'",
+            (lease, now.isoformat(), job_id, owner_id, worker_id)
+        ).rowcount
+    return bool(changed)
+
+
+def request_auto_job_cancel(job_id: str, owner_id: str) -> dict[str, Any] | None:
+    import json
+    with connect() as db:
+        row = db.execute("SELECT details,status FROM auto_studio_jobs WHERE id=? AND owner_id=?", (job_id, owner_id)).fetchone()
+        if row is None:
+            return None
+        if row["status"] in ("completed", "failed", "cancelled", "interrupted"):
+            return get_auto_job(job_id, owner_id)
+        details = json.loads(row["details"] or "{}")
+        details["cancel_requested"] = True
+        db.execute("UPDATE auto_studio_jobs SET details=?,message='Cancellation requested; stopping at the next safe checkpoint.',updated_at=? WHERE id=? AND owner_id=?",
+                   (json.dumps(details), datetime.now(timezone.utc).isoformat(), job_id, owner_id))
+    return get_auto_job(job_id, owner_id)
+
+
+def recover_stale_auto_jobs() -> dict[str, int]:
+    now = datetime.now(timezone.utc).isoformat()
+    recovered = interrupted = 0
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        rows = db.execute("SELECT id,stage FROM auto_studio_jobs WHERE status='running' AND lease_expires_at IS NOT NULL AND lease_expires_at < ?", (now,)).fetchall()
+        for row in rows:
+            if row["stage"] in ("starting", "planning", "queued"):
+                db.execute("UPDATE auto_studio_jobs SET status='queued',stage='queued',message='Recovered after worker interruption; safe to resume before media generation.',worker_id=NULL,lease_expires_at=NULL,updated_at=? WHERE id=?", (now, row["id"]))
+                recovered += 1
+            else:
+                db.execute("UPDATE auto_studio_jobs SET status='interrupted',stage='interrupted',message='Worker stopped after production began. Review before retrying to avoid duplicate provider charges.',worker_id=NULL,lease_expires_at=NULL,updated_at=? WHERE id=?", (now, row["id"]))
+                interrupted += 1
+    return {"requeued_before_generation": recovered, "interrupted_after_generation_started": interrupted}
