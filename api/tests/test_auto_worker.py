@@ -296,3 +296,47 @@ def test_persisted_auto_job_is_claimed_once_with_owner_and_lease(tmp_path, monke
     assert datetime.fromisoformat(claimed["lease_expires_at"]) > datetime.now(timezone.utc)
     assert storage.claim_next_auto_job("second-worker", lease_seconds=900) is None
     assert storage.get_auto_job(created["id"], "another-owner") is None
+
+def test_worker_graceful_shutdown_cancels_active_production(tmp_path, monkeypatch):
+    calls = []
+    stop = asyncio.Event()
+    started = asyncio.Event()
+    claimed = {
+        "id": "job-shutdown", "owner_id": "owner-shutdown", "prompt": "Brief",
+        "style": "cinematic", "output_format": "youtube-short",
+    }
+    claim_count = {"value": 0}
+
+    def claim(_worker_id, *, lease_seconds):
+        claim_count["value"] += 1
+        return claimed if claim_count["value"] == 1 else None
+
+    async def renew(*_args):
+        await asyncio.Event().wait()
+
+    async def run(*_args):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            calls.append("production_cancelled")
+            raise
+
+    async def request_shutdown():
+        await started.wait()
+        stop.set()
+
+    monkeypatch.setattr(worker, "claim_next_auto_job", claim)
+    monkeypatch.setattr(worker, "record_worker_heartbeat", lambda *args, **kwargs: None)
+    monkeypatch.setattr(worker, "_renew_lease", renew)
+    monkeypatch.setattr(worker, "run_auto_job", run)
+
+    async def scenario():
+        shutdown_request = asyncio.create_task(request_shutdown())
+        await worker.worker_loop(stop, worker_id="worker-shutdown-test")
+        await shutdown_request
+
+    asyncio.run(scenario())
+
+    assert calls == ["production_cancelled"]
+    assert claim_count["value"] == 1
