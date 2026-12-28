@@ -149,6 +149,10 @@ export default function Home() {
   const [renderMusicId, setRenderMusicId] = useState("");
   const [renderBusy, setRenderBusy] = useState(false);
   const [renderResult, setRenderResult] = useState<{ download_url: string; asset: Asset; size_bytes: number } | null>(null);
+  const [youtubePackageTitle, setYoutubePackageTitle] = useState("");
+  const [youtubePackageDescription, setYoutubePackageDescription] = useState("");
+  const [youtubePackageBusy, setYoutubePackageBusy] = useState(false);
+  const [youtubePackageResult, setYoutubePackageResult] = useState<any>(null);
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
   const [projectNameDraft, setProjectNameDraft] = useState("");
   const [projectBriefDraft, setProjectBriefDraft] = useState("");
@@ -463,6 +467,21 @@ export default function Home() {
     } catch (error) { setNotice(error instanceof Error ? error.message : "Could not load production board."); }
     finally { setProductionBusy(false); }
   }
+  async function prepareYouTubePublishPackage() {
+    if (!renderResult?.asset?.id || !youtubePackageTitle.trim()) return;
+    setYoutubePackageBusy(true); setNotice("");
+    try {
+      const response = await apiFetch(API + "/api/youtube/publish-package", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({video_asset_id:renderResult.asset.id,title:youtubePackageTitle.trim(),description:youtubePackageDescription.trim(),privacy_status:"private"})
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not prepare the YouTube package.");
+      setYoutubePackageResult(data);
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not prepare the YouTube package."); }
+    finally { setYoutubePackageBusy(false); }
+  }
+
   async function renderProductionVideo() {
     if (!selectedProjectId || !renderSelectedIds.length) { setNotice("Choose at least one archived project video to render."); return; }
     setRenderBusy(true); setRenderResult(null); setNotice("");
@@ -1190,7 +1209,7 @@ export default function Home() {
               <div className="production-asset-picker"><strong>Choose archived video clips (up to 20)</strong>{assets.filter(asset => asset.project_id === selectedProjectId && asset.asset_type === "video" && typeof asset.metadata.storage_key === "string" && asset.metadata.storage_key.toString().includes("/videos/")).map(asset => <label key={asset.id}><input type="checkbox" checked={renderSelectedIds.includes(asset.id)} onChange={e => setRenderSelectedIds(current => e.target.checked ? [...current, asset.id] : current.filter(id => id !== asset.id))} disabled={!renderSelectedIds.includes(asset.id) && renderSelectedIds.length >= 20}/>{asset.name}</label>)}{!assets.some(asset => asset.project_id === selectedProjectId && asset.asset_type === "video" && typeof asset.metadata.storage_key === "string" && asset.metadata.storage_key.toString().includes("/videos/")) && <span>No archived video clips for this project yet. Generate a clip and archive it first.</span>}</div>
               <label className="asset-project-label">Optional narration track<select className="profile-style" value={renderAudioId} onChange={e => setRenderAudioId(e.target.value)}><option value="">No separate narration track</option>{assets.filter(asset => asset.project_id === selectedProjectId && asset.asset_type === "audio" && typeof asset.metadata.storage_key === "string").map(asset => <option key={asset.id} value={asset.id}>{asset.name}</option>)}</select></label><label className="asset-project-label">Optional background music<select className="profile-style" value={renderMusicId} onChange={e => setRenderMusicId(e.target.value)}><option value="">No background music</option>{assets.filter(asset => asset.project_id === selectedProjectId && asset.asset_type === "audio" && typeof asset.metadata.storage_key === "string" && asset.id !== renderAudioId).map(asset => <option key={asset.id} value={asset.id}>{asset.name}</option>)}</select></label><p className="notice">Background music is mixed at a lower level under narration and looped to cover the video duration. Only use audio you have permission to use.</p>
               <div className="video-controls"><select className="profile-style" value={videoRatio} onChange={e => setVideoRatio(e.target.value)}><option value="1280:720">Landscape 16:9</option><option value="720:1280">Portrait 9:16</option></select><button onClick={() => void renderProductionVideo()} disabled={renderBusy || !userId || !renderSelectedIds.length}>{renderBusy ? "Rendering MP4…" : "Render final MP4"}</button></div>
-              {renderResult && <div className="video-task-status"><strong>Final MP4 ready</strong><span>{(renderResult.size_bytes / (1024 * 1024)).toFixed(1)} MB · Saved to My Assets</span><a href={renderResult.download_url} target="_blank" rel="noreferrer">Download rendered video</a></div>}
+              {renderResult && <div className="video-task-status"><strong>Final MP4 ready</strong><span>{(renderResult.size_bytes / (1024 * 1024)).toFixed(1)} MB · Saved to My Assets</span><a href={renderResult.download_url} target="_blank" rel="noreferrer">Download rendered video</a><span className="eyebrow">YOUTUBE UPLOAD PACKAGE</span><input value={youtubePackageTitle} onChange={e=>setYoutubePackageTitle(e.target.value)} maxLength={100} placeholder="YouTube video title"/><textarea className="image-prompt" value={youtubePackageDescription} onChange={e=>setYoutubePackageDescription(e.target.value)} maxLength={5000} placeholder="Video description and credits"/><button onClick={()=>void prepareYouTubePublishPackage()} disabled={youtubePackageBusy || !youtubePackageTitle.trim()}>{youtubePackageBusy ? "Preparing package…" : "Prepare YouTube upload package"}</button>{youtubePackageResult && <div className="video-task-status"><strong>Package prepared — not published</strong><p>{youtubePackageResult.blocked_reason}</p><p className="plan-footnote">No upload or channel change was made. Publishing requires the channel owner's separate authorization for upload access.</p></div>}</div>}
             </div>
           </>}
         </section>}
