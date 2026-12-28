@@ -50,7 +50,7 @@ def fallback_plan(brief: str) -> dict[str, Any]:
     }
 
 
-async def create_plan(brief: str, channel_context: str = \"\") -> tuple[dict[str, Any], str]:
+async def create_plan(brief: str, channel_context: str = "") -> tuple[dict[str, Any], str]:
     base_url = os.getenv("AI_BASE_URL", "").strip().rstrip("/")
     api_key = os.getenv("AI_API_KEY", "").strip()
     model = os.getenv("AI_MODEL", "").strip()
