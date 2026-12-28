@@ -1,6 +1,16 @@
 {$APP_DOMAIN} {
     encode zstd gzip
 
+    # Browser-facing security headers. HSTS is emitted only on this HTTPS site.
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        X-Frame-Options "DENY"
+        Content-Security-Policy "frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
+        -Server
+    }
+
     @api path /api /api/*
     reverse_proxy @api api:8000
 
