@@ -48,7 +48,7 @@ def test_review_parser_normalizes_valid_scene_results():
     assert result["status"] == "completed"
     assert result["scenes"][0]["status"] == "needs_attention"
     assert result["regeneration_triggered"] is False
-    assert "representative frames" in result["review_scope"]
+    assert "sampled frames" in result["review_scope"]
 
 
 @pytest.mark.parametrize("raw", [
