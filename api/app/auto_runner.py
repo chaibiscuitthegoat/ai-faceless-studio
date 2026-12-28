@@ -613,7 +613,8 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
             render_video, clips, ratio, audio_bytes, subtitles_srt or None,
             music=music_bytes, sound_effects=sound_effect_tracks, transition="crossfade",
             clip_durations=clip_durations, video_extension_seconds=video_extension_seconds,
-            scene_extension_seconds=scene_extension_seconds
+            scene_extension_seconds=scene_extension_seconds,
+            quality_profile=os.getenv("AUTO_STUDIO_RENDER_QUALITY", "balanced").strip().lower() or "balanced"
         )
         _progress(job_id, owner_id, "running", "quality_check", 92, "Running final MP4 integrity and full-decode checks.")
         quality_report = await asyncio.to_thread(validate_rendered_mp4, final_bytes, len(scenes))
@@ -817,7 +818,8 @@ async def run_approved_scene_retry(job_id: str, owner_id: str, scene_number: int
                 subtitles_text = (await asyncio.to_thread(download_bytes, subtitle_key)).decode("utf-8")
             ratio = "720:1280" if job.get("output_format") in ("youtube-short", "social-reel", "story-video") else "1280:720"
             rebuilt_bytes = await asyncio.to_thread(render_video, replacement_clips, ratio,
-                preserved_audio, subtitles_text, transition="fade")
+                preserved_audio, subtitles_text, transition="fade",
+                quality_profile=os.getenv("AUTO_STUDIO_RENDER_QUALITY", "balanced").strip().lower() or "balanced")
             quality_report = await asyncio.to_thread(validate_rendered_mp4, rebuilt_bytes, len(replacement_clips))
             final_id = str(uuid4())
             final_key = f"projects/{project_id}/renders/{final_id}.mp4"
