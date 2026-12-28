@@ -17,6 +17,7 @@ from .media_storage import upload_bytes, create_download_url, download_bytes
 from .runway_video import create_video_task, get_video_task
 from .video_archive import download_runway_output
 from .video_render import render_video, validate_rendered_mp4
+from .visual_review import review_scenes, visual_review_status
 from .audio_provider import audio_provider_status, synthesize_speech, create_srt
 from .sfx_provider import sound_effects_provider_status, generate_sound_effect
 from .music_provider import music_provider_status, generate_instrumental_music
@@ -236,6 +237,14 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
                     "gain": 0.28,
                 })
         clips = [await asyncio.to_thread(download_bytes, key) for _, key in archived]
+        review_status = visual_review_status()
+        visual_review = {"status": "not_run", "reason": "Visual review is disabled or its separate vision model is not configured.", "regeneration_triggered": False}
+        if review_status["available"]:
+            _progress(job_id, owner_id, "running", "visual_review", 72, "Reviewing representative frames against the original brief.")
+            visual_review = await review_scenes(prompt, scenes, clips)
+        _progress(job_id, owner_id, "running", "sound_design", 74, "Planning scene-by-scene sound effects.", {
+            "visual_review": visual_review
+        })
         scene_notes = [
             {"scene_number": i, "title": str(scene.get("step") or f"Scene {i}"),
              "narration": str(scene.get("action") or scene.get("step") or "").strip()[:1200]}
