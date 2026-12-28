@@ -388,6 +388,7 @@ def test_reconcile_final_export_reuses_persisted_asset_after_url_failure(tmp_pat
     assert job["status"] == "completed"
     assert job["stage"] == "complete"
     assert job["details"]["final_asset"]["id"] == final_id
+    assert job["details"]["final_asset_id"] == final_id
     assert job["details"]["download_url"] == f"https://private.example/{final_key}"
     assert "final_export_pending" not in job["details"]
 
