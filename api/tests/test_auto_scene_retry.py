@@ -364,3 +364,110 @@ def test_final_scene_rebuild_keeps_rebuild_pending_when_render_or_upload_fails(m
 
     updated = storage.get_auto_job("retry-job", "test-user")
     assert updated["details"]["scene_retries"]["1"]["final_video_rebuild_required"] is True
+
+
+def test_final_scene_rebuild_reuses_archived_asset_after_url_creation_interruption(monkeypatch, tmp_path):
+    _prepare_final_rebuild_case(monkeypatch, tmp_path)
+    scene_asset = {
+        "id": "scene-asset", "project_id": "project-1", "asset_type": "video",
+        "provider": "runway",
+        "source_url": "s3://private-media/projects/project-1/videos/scene-asset.mp4",
+        "metadata": {"storage_key": "projects/project-1/videos/scene-asset.mp4"},
+    }
+    assets = {"scene-asset": scene_asset}
+    monkeypatch.setattr(auto_runner, "get_asset", lambda asset_id, owner_id: assets.get(asset_id))
+    monkeypatch.setattr(auto_runner, "download_bytes", lambda key: b"scene-clip" if "/videos/" in key else b"old-final")
+    monkeypatch.setattr(auto_runner, "extract_audio_track", lambda data: b"audio")
+    render_calls, upload_calls, create_calls, url_calls = [], [], [], []
+
+    def fake_render(*args, **kwargs):
+        render_calls.append(True)
+        return b"rebuilt-mp4-once"
+
+    monkeypatch.setattr(auto_runner, "render_video", fake_render)
+    monkeypatch.setattr(auto_runner, "validate_rendered_mp4", lambda data, count: {"status": "passed"})
+    monkeypatch.setattr(auto_runner, "upload_bytes",
+                        lambda key, data, content_type: upload_calls.append((key, data, content_type)))
+
+    def fake_create_asset(payload):
+        create_calls.append(payload)
+        assets[payload["id"]] = payload
+        return payload
+
+    monkeypatch.setattr(auto_runner, "create_asset", fake_create_asset)
+
+    def flaky_url(key):
+        url_calls.append(key)
+        if len(url_calls) == 1:
+            raise RuntimeError("temporary URL service failure")
+        return "https://media.example/recovered.mp4"
+
+    monkeypatch.setattr(auto_runner, "create_download_url", flaky_url)
+
+    with pytest.raises(RuntimeError, match="temporary URL service failure"):
+        asyncio.run(auto_runner.rebuild_final_after_scene_retry("retry-job", "test-user", 1))
+
+    checkpoint = storage.get_auto_job("retry-job", "test-user")["details"]["scene_retries"]["1"]["final_rebuild_checkpoint"]
+    assert checkpoint["sha256"]
+    result = asyncio.run(auto_runner.rebuild_final_after_scene_retry("retry-job", "test-user", 1))
+
+    assert result["status"] == "completed"
+    assert len(render_calls) == 1
+    assert len(upload_calls) == 1
+    assert len(create_calls) == 1
+    assert url_calls[0] == url_calls[1]
+    updated = storage.get_auto_job("retry-job", "test-user")
+    assert updated["details"]["scene_retries"]["1"]["final_video_rebuild_required"] is False
+    assert updated["details"]["final_asset_id"] == checkpoint["asset_id"]
+
+
+def test_final_scene_rebuild_recovers_uploaded_bytes_before_asset_creation(monkeypatch, tmp_path):
+    _prepare_final_rebuild_case(monkeypatch, tmp_path)
+    scene_asset = {
+        "id": "scene-asset", "project_id": "project-1", "asset_type": "video",
+        "provider": "runway",
+        "source_url": "s3://private-media/projects/project-1/videos/scene-asset.mp4",
+        "metadata": {"storage_key": "projects/project-1/videos/scene-asset.mp4"},
+    }
+    monkeypatch.setattr(auto_runner, "get_asset",
+                        lambda asset_id, owner_id: scene_asset if asset_id == "scene-asset" else None)
+    stored = {}
+    monkeypatch.setattr(auto_runner, "download_bytes", lambda key: (
+        b"scene-clip" if "/videos/" in key else
+        b"old-final" if key.endswith("old-final.mp4") else stored[key]
+    ))
+    monkeypatch.setattr(auto_runner, "extract_audio_track", lambda data: b"audio")
+    render_calls, upload_calls, create_calls = [], [], []
+
+    def fake_render(*args, **kwargs):
+        render_calls.append(True)
+        return b"durably-uploaded-mp4"
+
+    monkeypatch.setattr(auto_runner, "render_video", fake_render)
+    monkeypatch.setattr(auto_runner, "validate_rendered_mp4", lambda data, count: {"status": "passed"})
+
+    def fake_upload(key, data, content_type):
+        upload_calls.append(key)
+        stored[key] = data
+
+    monkeypatch.setattr(auto_runner, "upload_bytes", fake_upload)
+
+    def fail_asset_once(payload):
+        create_calls.append(payload)
+        raise RuntimeError("asset database temporarily unavailable")
+
+    monkeypatch.setattr(auto_runner, "create_asset", fail_asset_once)
+    with pytest.raises(RuntimeError, match="asset database temporarily unavailable"):
+        asyncio.run(auto_runner.rebuild_final_after_scene_retry("retry-job", "test-user", 1))
+
+    checkpoint = storage.get_auto_job("retry-job", "test-user")["details"]["scene_retries"]["1"]["final_rebuild_checkpoint"]
+    monkeypatch.setattr(auto_runner, "create_asset", lambda payload: create_calls.append(payload) or payload)
+    monkeypatch.setattr(auto_runner, "create_download_url", lambda key: "https://media.example/recovered.mp4")
+
+    result = asyncio.run(auto_runner.rebuild_final_after_scene_retry("retry-job", "test-user", 1))
+
+    assert result["status"] == "completed"
+    assert len(render_calls) == 1
+    assert upload_calls == [checkpoint["storage_key"]]
+    assert len(create_calls) == 2
+    assert create_calls[-1]["id"] == checkpoint["asset_id"]
