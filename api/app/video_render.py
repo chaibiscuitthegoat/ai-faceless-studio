@@ -277,11 +277,7 @@ def extract_audio_track(data: bytes) -> bytes | None:
 
 
 def validate_rendered_mp4(data: bytes, expected_scenes: int) -> dict:
-    """Run a decode-level technical QC pass on the exported MP4.
-
-    This verifies container signature, non-trivial output size, and that FFmpeg
-    can decode the complete file. It does not claim semantic/visual brief matching.
-    """
+    """Run decode-level and advisory picture/audio checks on the exported MP4."""
     if not isinstance(data, bytes) or len(data) < 1024:
         raise VideoRenderError("Quality check failed: the final video is empty or unexpectedly small.")
     if b"ftyp" not in data[:32]:
@@ -293,20 +289,57 @@ def validate_rendered_mp4(data: bytes, expected_scenes: int) -> dict:
         ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
     except Exception as exc:
         raise VideoRenderError("Quality check could not start because FFmpeg is unavailable.") from exc
+    warnings = []
+    metrics = {"black_segments": [], "freeze_segments": [], "audio_mean_volume_db": None, "audio_peak_volume_db": None}
     with tempfile.TemporaryDirectory(prefix="faceless-qc-") as directory:
         source = Path(directory) / "final.mp4"
         source.write_bytes(data)
         try:
-            subprocess.run(
-                [ffmpeg, "-v", "error", "-i", str(source), "-map", "0:v:0", "-f", "null", "-"],
-                check=True, capture_output=True, timeout=900,
-            )
+            subprocess.run([ffmpeg, "-v", "error", "-i", str(source), "-map", "0:v:0", "-f", "null", "-"],
+                           check=True, capture_output=True, timeout=900)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             raise VideoRenderError("Quality check failed: the final MP4 could not be fully decoded.") from exc
+        try:
+            picture = subprocess.run([ffmpeg, "-hide_banner", "-i", str(source), "-vf",
+                "blackdetect=d=1.0:pix_th=0.10,freezedetect=n=-50dB:d=2.0", "-an", "-f", "null", "-"],
+                check=True, capture_output=True, timeout=900)
+            picture_log = (picture.stderr or b"").decode("utf-8", errors="replace")
+            black_rows = re.findall(r"black_start:([0-9.]+) black_end:([0-9.]+) black_duration:([0-9.]+)", picture_log)
+            freeze_rows = re.findall(r"freeze_start:([0-9.]+) freeze_duration:([0-9.]+)", picture_log)
+            metrics["black_segments"] = [{"start_seconds": float(a), "end_seconds": float(b), "duration_seconds": float(c)} for a, b, c in black_rows[:20]]
+            metrics["freeze_segments"] = [{"start_seconds": float(a), "duration_seconds": float(b)} for a, b in freeze_rows[:20]]
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            warnings.append("Picture-level black/freeze analysis was unavailable; full video decode still passed.")
+        try:
+            audio = subprocess.run([ffmpeg, "-hide_banner", "-i", str(source), "-map", "0:a:0", "-af", "volumedetect", "-f", "null", "-"],
+                check=True, capture_output=True, timeout=300)
+            audio_log = (audio.stderr or b"").decode("utf-8", errors="replace")
+            mean_match = re.search(r"mean_volume:\s*(-?[0-9.]+) dB", audio_log)
+            peak_match = re.search(r"max_volume:\s*(-?[0-9.]+) dB", audio_log)
+            if mean_match: metrics["audio_mean_volume_db"] = float(mean_match.group(1))
+            if peak_match: metrics["audio_peak_volume_db"] = float(peak_match.group(1))
+            if metrics["audio_peak_volume_db"] is not None and metrics["audio_peak_volume_db"] > -0.5:
+                warnings.append("Audio peaks are close to digital clipping; review the final mix.")
+            if metrics["audio_mean_volume_db"] is not None and metrics["audio_mean_volume_db"] < -35:
+                warnings.append("The overall audio level is very quiet; confirm this is intentional.")
+        except subprocess.CalledProcessError as exc:
+            error_log = (exc.stderr or b"").decode("utf-8", errors="replace").lower()
+            if "matches no streams" in error_log or "does not contain any stream" in error_log:
+                warnings.append("No audio track was detected in the final MP4.")
+            else:
+                warnings.append("Audio level analysis was unavailable; review the soundtrack manually.")
+        except subprocess.TimeoutExpired:
+            warnings.append("Audio level analysis timed out; review the soundtrack manually.")
+    if metrics["black_segments"]:
+        warnings.append("Potential black gaps were detected; some may be intentional fades.")
+    if metrics["freeze_segments"]:
+        warnings.append("Potential frozen sections were detected; static shots may be intentional.")
     return {
-        "status": "passed",
-        "checks": ["mp4_container", "non_empty_export", "full_video_decode"],
+        "status": "passed_with_warnings" if warnings else "passed",
+        "checks": ["mp4_container", "non_empty_export", "full_video_decode", "black_gap_scan", "freeze_scan", "audio_level_scan"],
         "expected_scene_count": expected_scenes,
         "file_size_bytes": len(data),
+        "metrics": metrics,
+        "warnings": warnings,
         "semantic_brief_review": "not_performed",
     }
