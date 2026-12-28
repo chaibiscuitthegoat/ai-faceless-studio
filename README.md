@@ -495,3 +495,6 @@ the operations summary every 15 seconds. A worker is considered active only
 when its last heartbeat is recent; stale worker records remain in the database
 but are excluded from the live count. These are operational signals, not a
 guarantee that a provider or render process is healthy.
+
+
+The operations overview also exposes a derived queue state (`idle`, `queued`, `processing`, or `waiting_for_worker`) and a worker state (`online` or `offline`). The dashboard shows all six terminal and active queue categories, including cancelled and interrupted jobs. Worker counts are service-wide liveness aggregates only; owner-specific job counts remain scoped to the authenticated account.
