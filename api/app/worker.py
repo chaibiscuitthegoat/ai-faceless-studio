@@ -58,11 +58,21 @@ async def worker_loop(stop: asyncio.Event, worker_id: str | None = None) -> None
         production = asyncio.create_task(
             run_auto_job(job_id, owner_id, job["prompt"], job["style"], job["output_format"])
         )
+        shutdown = asyncio.create_task(stop.wait())
         try:
             done, _pending = await asyncio.wait(
-                (production, heartbeat), return_when=asyncio.FIRST_COMPLETED
+                (production, heartbeat, shutdown), return_when=asyncio.FIRST_COMPLETED
             )
-            if heartbeat in done and not production.done():
+            if shutdown in done and not production.done():
+                # Leave the durable job for lease-based recovery; never start a
+                # second local renderer while this worker is shutting down.
+                logger.info("Stopping Auto Studio job %s for graceful worker shutdown", job_id)
+                production.cancel()
+                try:
+                    await production
+                except asyncio.CancelledError:
+                    pass
+            elif heartbeat in done and not production.done():
                 # This process no longer owns the durable lease. Stop local work so
                 # another worker cannot overlap an unowned provider/render operation.
                 logger.error("Stopping Auto Studio job %s after losing its worker lease", job_id)
@@ -86,10 +96,12 @@ async def worker_loop(stop: asyncio.Event, worker_id: str | None = None) -> None
                 except asyncio.CancelledError:
                     pass
             heartbeat.cancel()
-            try:
-                await heartbeat
-            except asyncio.CancelledError:
-                pass
+            shutdown.cancel()
+            for background_task in (heartbeat, shutdown):
+                try:
+                    await background_task
+                except asyncio.CancelledError:
+                    pass
             record_worker_heartbeat(worker_id, "idle")
     record_worker_heartbeat(worker_id, "stopping")
     logger.info("Auto Studio worker %s stopped", worker_id)
