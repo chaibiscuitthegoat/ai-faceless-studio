@@ -520,3 +520,14 @@ The authenticated `GET /api/operations/incidents` endpoint lists the signed-in o
 ### Auto Studio production analytics
 
 The authenticated `GET /api/operations/analytics` endpoint summarizes the signed-in owner's latest 100 Auto Studio jobs. It reports status counts, completed and failed jobs, failure rate among terminal jobs, average creation-to-last-update duration for terminal jobs with valid timestamps, and totals by visual style and output format. The Operations Centre displays these metrics alongside queue health and incident history. Analytics are descriptive operational measures only; they do not predict audience engagement or YouTube performance. Duration includes queue and processing time, not just provider render time.
+
+### Evidence-led YouTube trend briefs
+
+The authenticated `POST /api/youtube/trend-brief` endpoint combines a public
+30-day YouTube search sample with per-video view counts, then ranks sampled
+results by observed views per day rather than lifetime views alone. It returns
+the sample and caveats so the ranking is not presented as a complete category
+census or a prediction. The AI brief identifies evidenced subject angles and
+uncertainties, then proposes five newly written concepts. It is instructed not
+to copy source titles, scripts, thumbnails, or distinctive creator expression.
+This remains discovery assistance; it does not guarantee reach or performance.
