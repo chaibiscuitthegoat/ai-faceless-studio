@@ -1,0 +1,73 @@
+"""Dedicated Auto Studio worker process.
+
+Run with: python -m app.worker
+The worker must share the API's DATABASE_PATH and provider/storage environment.
+"""
+import asyncio
+import logging
+import os
+import signal
+from uuid import uuid4
+
+from .auto_runner import run_auto_job
+from .storage import claim_next_auto_job, heartbeat_auto_job, initialize, recover_stale_auto_jobs
+
+logger = logging.getLogger("auto_studio.worker")
+
+
+async def _renew_lease(job_id: str, owner_id: str, worker_id: str, lease_seconds: int) -> None:
+    interval = max(10, min(120, lease_seconds // 3))
+    while True:
+        await asyncio.sleep(interval)
+        if not heartbeat_auto_job(job_id, owner_id, worker_id, lease_seconds):
+            logger.warning("Lease renewal lost for Auto Studio job %s", job_id)
+            return
+
+
+async def worker_loop(stop: asyncio.Event, worker_id: str | None = None) -> None:
+    worker_id = worker_id or str(uuid4())
+    poll_seconds = max(1, min(30, int(os.getenv("AUTO_STUDIO_WORKER_POLL_SECONDS", "2"))))
+    lease_seconds = max(120, min(7200, int(os.getenv("AUTO_STUDIO_WORKER_LEASE_SECONDS", "7200"))))
+    logger.info("Auto Studio worker %s started", worker_id)
+    while not stop.is_set():
+        job = claim_next_auto_job(worker_id, lease_seconds=lease_seconds)
+        if job is None:
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=poll_seconds)
+            except asyncio.TimeoutError:
+                pass
+            continue
+        job_id, owner_id = job["id"], job["owner_id"]
+        heartbeat = asyncio.create_task(_renew_lease(job_id, owner_id, worker_id, lease_seconds))
+        try:
+            await run_auto_job(job_id, owner_id, job["prompt"], job["style"], job["output_format"])
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Auto Studio job %s failed unexpectedly", job_id)
+        finally:
+            heartbeat.cancel()
+            try:
+                await heartbeat
+            except asyncio.CancelledError:
+                pass
+    logger.info("Auto Studio worker %s stopped", worker_id)
+
+
+async def main() -> None:
+    logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
+    initialize()
+    recovery = recover_stale_auto_jobs()
+    logger.info("Startup recovery: %s", recovery)
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, stop.set)
+        except NotImplementedError:
+            pass
+    await worker_loop(stop)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
