@@ -97,17 +97,33 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
             raise RuntimeError("Auto Studio setup is incomplete. Configure the video provider, private storage, and trusted Runway output hosts on the API server.")
         if output_format == "image-set":
             raise RuntimeError("Image-set auto production is not supported by this video workflow yet.")
-        _progress(job_id, owner_id, "running", "planning", 5, "Creating the production plan.")
-        brief = f"Create a {output_format} in {style} style. Include clear scene-level visual directions in the workflow actions. Creator brief: {prompt}"
+        _progress(job_id, owner_id, "running", "planning", 5, "Checking the brief and creating a production plan.")
+        if not chat_provider_status().get("configured"):
+            raise RuntimeError("A configured AI provider is required for professional prompt-following production. Configure AI_BASE_URL, AI_API_KEY, and AI_MODEL on the API server; no video generation has been started.")
+        brief = (
+            f"Produce a {output_format} in {style} style. Treat the creator brief below as binding requirements. "
+            "Do not omit, reinterpret, or contradict requested subjects, actions, facts, language, tone, duration, "
+            "visual details, on-screen text, or exclusions. Resolve any conflict explicitly before production. "
+            "Return 4-8 chronological, distinct video scenes. Each scene must be directly usable as a video-generation "
+            "prompt and describe the visible subject/action, setting, camera/composition, lighting/mood, and continuity. "
+            "The complete sequence must satisfy the creator brief; do not substitute generic planning steps.\n\n"
+            "CREATOR BRIEF (preserve all explicit requirements):\n" + prompt
+        )
         brain = youtube_brain.build_context(owner_id)
         plan, planner = await create_plan(brief, youtube_brain.prompt_context(brain))
+        if planner == "starter-planner":
+            raise RuntimeError("Professional production requires the configured AI planner. No video generation has been started.")
+        scenes = [item for item in plan.get("workflow", []) if isinstance(item, dict)]
+        if not 4 <= len(scenes) <= 8:
+            raise RuntimeError("The production plan did not contain 4-8 usable scenes. Refine the brief and retry before any media is generated.")
+        for index, scene in enumerate(scenes, 1):
+            action = str(scene.get("action") or "").strip()
+            if len(action) < 80:
+                raise RuntimeError(f"Scene {index} is too vague for professional generation. Add concrete visual details and retry before media generation.")
         project_id = str(uuid4())
         title = str(plan.get("project_title") or "Auto Studio production")[:120]
         create_project(project_id, title, brief, _now(), owner_id)
-        workflow = [item for item in plan.get("workflow", []) if isinstance(item, dict)]
-        scenes = workflow[:4]
-        if not scenes:
-            raise RuntimeError("The AI planner did not return any production scenes.")
+        scenes = scenes[:8]
         board_items = []
         for index, scene in enumerate(scenes, 1):
             board_items.append({
@@ -127,7 +143,14 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
         ratio = "720:1280" if output_format in ("youtube-short", "social-reel", "story-video") else "1280:720"
         for index, scene in enumerate(scenes, 1):
             visual_prompt = str(scene.get("action") or scene.get("step") or prompt).strip()
-            full_prompt = f"{style} visual style. {visual_prompt}. Based on creator brief: {prompt}. Consistent visual language, coherent motion, no text overlays."
+            full_prompt = (
+                f"Visual style: {style}. Scene {index} of {len(scenes)}. "
+                f"Scene direction: {visual_prompt}. "
+                f"Creator's binding requirements: {prompt}. "
+                "Follow the requested subject, action, setting, language, visible text and exclusions exactly. "
+                "Maintain continuity with the same characters, wardrobe, environment, props, color language and screen direction "
+                "across the sequence. Do not add unrequested text, logos, watermarks, extra characters or unrelated objects."
+            )
             task = await create_video_task(full_prompt[:1000], ratio)
             task_id = task["task_id"]
             _progress(job_id, owner_id, "running", "generating_video", 10 + int((index - 1) / len(scenes) * 55),
