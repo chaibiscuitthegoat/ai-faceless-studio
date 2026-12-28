@@ -9,8 +9,9 @@ from check_production_config import validate
 class ProductionConfigTests(unittest.TestCase):
     def setUp(self):
         self.root = {
+            "APP_DOMAIN": "studio.example.com",
             "POSTGRES_PASSWORD": "a-strong-unique-database-password-123",
-            "NEXT_PUBLIC_API_BASE_URL": "https://api.example.com",
+            "NEXT_PUBLIC_API_BASE_URL": "https://studio.example.com",
             "NEXT_PUBLIC_SUPABASE_URL": "https://project.supabase.co",
             "NEXT_PUBLIC_SUPABASE_ANON_KEY": "public-anon-key-value",
             "CORS_ORIGINS": "https://studio.example.com",
@@ -51,6 +52,11 @@ class ProductionConfigTests(unittest.TestCase):
         self.api["GOOGLE_CLIENT_ID"] = "client-id"
         errors, _ = validate(self.root, self.api)
         self.assertTrue(any("Google/YouTube OAuth configuration is partial" in item for item in errors))
+
+    def test_reverse_proxy_domain_mismatch_fails(self):
+        self.root["NEXT_PUBLIC_API_BASE_URL"] = "https://api.example.com"
+        errors, _ = validate(self.root, self.api)
+        self.assertTrue(any("NEXT_PUBLIC_API_BASE_URL" in item for item in errors))
 
 
 if __name__ == "__main__":
