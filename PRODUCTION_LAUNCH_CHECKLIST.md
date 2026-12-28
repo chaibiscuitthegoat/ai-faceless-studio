@@ -79,3 +79,28 @@ The current channel integration is read-only. This checklist does not authorize 
 CI currently runs API tests, a web production build, deployment-script/configuration tests, Caddy configuration validation and container builds. Dependency audit automation checks known advisories in the resolved Python and web production dependency graphs.
 
 These automated checks do not prove live DNS/TLS, real credentials, Supabase policies, object-storage privacy, external provider connectivity, billing approval, YouTube channel consent, successful media generation, backup recovery, penetration-test status or production availability. Those require owner-controlled infrastructure and real-environment verification.
+
+
+## 8. Release evidence record
+
+Complete this section during the real deployment; do not fill it with CI-only assumptions.
+
+- Release commit SHA:
+- Deployment environment and hostname:
+- Deployment operator / approving account owner:
+- Deployment timestamp (UTC):
+- CI workflow run URL and result:
+- Production preflight result and timestamp:
+- DNS and TLS verification result:
+- Supabase Auth and account-isolation test result:
+- Private-storage upload, download and cross-account denial result:
+- Auto Studio provider approval reference and low-risk end-to-end output asset ID:
+- Final MP4 playback, decode, audio and caption review result:
+- YouTube OAuth owner-consent and read-only analytics verification result:
+- PostgreSQL backup identifier and checksum:
+- Staging restore verification result:
+- Monitoring / alert destination:
+- Rollback procedure and operator:
+- Outstanding risks accepted by the owner:
+
+A blank field means the corresponding release evidence has not yet been recorded. Never place credentials, refresh tokens, private download URLs, or personal account data in this record.
