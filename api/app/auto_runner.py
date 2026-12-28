@@ -407,7 +407,7 @@ async def reconcile_archived_provider_tasks(job_id: str, owner_id: str) -> dict:
                 "provider": provider, "prompt": str(record.get("prompt") or "")[:5000],
                 "created_at": _now(),
                 "metadata": {"storage_key": key, "content_type": "video/mp4",
-                             "size_bytes": len(video_bytes), "durable": True,
+                             "size_bytes": len(video_bytes), "sha256": actual_hash, "durable": True,
                              "task_id": task_id, "auto_job_id": job_id,
                              "recovered_from_provider_task": True},
                 "owner_id": owner_id,
