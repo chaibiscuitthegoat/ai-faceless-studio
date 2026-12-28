@@ -376,6 +376,82 @@ async def reconcile_archived_provider_tasks(job_id: str, owner_id: str) -> dict:
                                            "message": "Recovered the already-rendered final MP4 from private storage.",
                                            "details": details, "updated_at": _now()})
         return {"recovered": 0, "pending": 0, "status": "recovered_final_export"}
+    # Recover explicitly approved scene retries from their persisted provider task.
+    # This path only polls an existing task; it never submits another generation.
+    scene_retries = details.get("scene_retries") or {}
+    pending_scene_records = [
+        (scene_number, state) for scene_number, state in scene_retries.items()
+        if isinstance(state, dict) and state.get("status") == "provider_task_pending"
+        and state.get("provider_task_id")
+    ]
+    scene_recovered = 0
+    scene_pending = 0
+    if pending_scene_records:
+        if not project_id:
+            raise ValueError("Scene retry recovery is missing its project checkpoint.")
+        board = get_production_board(project_id, owner_id)
+        if board is None:
+            raise ValueError("Production board is unavailable; scene retry was not changed.")
+        for scene_key, state in pending_scene_records:
+            task_id = str(state["provider_task_id"])
+            provider = str(state.get("provider") or "runway")
+            try:
+                result = await get_video_task(task_id, provider)
+            except Exception as exc:
+                state["recovery_error"] = str(exc)[:240]
+                state["status"] = "provider_task_pending"
+                scene_pending += 1
+                continue
+            if result.get("status") in ("FAILED", "CANCELLED"):
+                state.update({"status": "failed", "safe_to_retry": True,
+                              "provider_status": result.get("status"), "failed_at": _now()})
+                scene_recovered += 1
+                continue
+            if result.get("status") != "SUCCEEDED" or not result.get("output_url"):
+                scene_pending += 1
+                continue
+            scene_number = int(scene_key)
+            board_item = next((row for row in board.get("items", [])
+                               if row.get("scene_number") == scene_number), None)
+            if board_item is None:
+                raise ValueError("Recovered scene retry does not match a production-board scene.")
+            asset_id = str(uuid5(NAMESPACE_URL, f"auto-studio-scene-retry:{job_id}:{scene_number}:{task_id}"))
+            existing = get_asset(asset_id, owner_id)
+            if existing is None:
+                video_bytes = await download_runway_output(result["output_url"])
+                storage_key = f"projects/{project_id}/videos/{asset_id}.mp4"
+                await asyncio.to_thread(upload_bytes, storage_key, video_bytes, "video/mp4")
+                existing = create_asset({
+                    "id": asset_id, "project_id": project_id,
+                    "name": f"Auto Studio scene {scene_number} — recovered approved retry",
+                    "asset_type": "video",
+                    "source_url": f"s3://{os.getenv('S3_BUCKET', '').strip()}/{storage_key}",
+                    "provider": provider, "prompt": str(state.get("prompt") or "")[:5000],
+                    "created_at": _now(),
+                    "metadata": {"storage_key": storage_key, "content_type": "video/mp4",
+                                 "size_bytes": len(video_bytes), "sha256": hashlib.sha256(video_bytes).hexdigest(),
+                                 "durable": True, "task_id": task_id, "auto_job_id": job_id,
+                                 "scene_number": scene_number, "recovered_scene_retry": True},
+                    "owner_id": owner_id,
+                })
+            if not _is_archived_project_video_asset(existing, project_id):
+                raise ValueError("Existing recovered scene asset failed project storage validation.")
+            board_item["asset_ids"] = [asset_id]
+            board_item["status"] = "review"
+            state.update({"status": "completed", "asset_id": asset_id,
+                          "completed_at": _now(), "final_video_rebuild_required": True,
+                          "recovered_from_provider_task": True})
+            scene_recovered += 1
+        save_production_board(project_id, owner_id, board["title"], board.get("status", "active"),
+                              board.get("items") or [], board.get("notes") or "", _now())
+        details["scene_retries"] = scene_retries
+        update_auto_job(job_id, owner_id, {"details": details, "updated_at": _now(),
+            "message": "Recovered an already-submitted scene retry. Final MP4 rebuild remains pending; no new generation was started.",
+            "stage": "scene_retry_recovered"})
+        if scene_recovered or scene_pending:
+            return {"recovered": 0, "pending": 0, "scene_retries_recovered": scene_recovered,
+                    "scene_retries_pending": scene_pending, "status": "scene_retry_reconciled"}
+
     tasks = list(details.get("provider_tasks") or [])
     if not project_id or not tasks:
         return {"recovered": 0, "pending": 0,
@@ -945,6 +1021,8 @@ async def run_approved_scene_retry(job_id: str, owner_id: str, scene_number: int
         task = await create_video_task(retry_prompt, ratio)
         retry_state[str(scene_number)]["status"] = "provider_task_pending"
         retry_state[str(scene_number)]["provider_task_id"] = task.get("task_id")
+        retry_state[str(scene_number)]["provider"] = "runway"
+        retry_state[str(scene_number)]["prompt"] = retry_prompt
         retry_state[str(scene_number)]["provider_submitted_at"] = _now()
         latest_details["scene_retries"] = retry_state
         update_auto_job(job_id, owner_id, {"details": latest_details, "updated_at": _now(),
