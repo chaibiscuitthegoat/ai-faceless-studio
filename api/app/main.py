@@ -1026,8 +1026,15 @@ async def reconcile_auto_job_provider_tasks(job_id: str, user: dict = Depends(re
     job = get_auto_job(job_id, user["sub"])
     if job is None:
         raise HTTPException(status_code=404, detail="Auto Studio job not found.")
-    if job.get("status") not in ("interrupted", "failed", "running"):
-        raise HTTPException(status_code=409, detail="Only interrupted or incomplete productions can be reconciled.")
+    scene_retries = (job.get("details") or {}).get("scene_retries") or {}
+    has_pending_scene_retry = any(
+        isinstance(state, dict) and state.get("status") in {"provider_task_pending", "provider_submission_started"}
+        for state in scene_retries.values()
+    )
+    if job.get("status") not in ("interrupted", "failed", "running") and not (
+        job.get("status") == "completed" and has_pending_scene_retry
+    ):
+        raise HTTPException(status_code=409, detail="Only interrupted productions or completed productions with a pending approved scene retry can be reconciled.")
     from .auto_runner import reconcile_archived_provider_tasks
     try:
         result = await reconcile_archived_provider_tasks(job_id, user["sub"])
