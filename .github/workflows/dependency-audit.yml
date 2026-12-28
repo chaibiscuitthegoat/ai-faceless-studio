@@ -24,6 +24,7 @@ permissions:
 
 jobs:
   python-audit:
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +37,7 @@ jobs:
         run: pip-audit -r api/requirements.txt
 
   npm-audit:
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
