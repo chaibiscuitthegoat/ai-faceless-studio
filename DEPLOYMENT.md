@@ -105,7 +105,6 @@ Back up PostgreSQL regularly and test restoration. Configure external TLS termin
 - Provider generation can incur costs. Keep generation disabled until explicitly approved by the account owner.
 - Use HTTPS in production. The sample localhost browser API URL is only for local testing.
 
-
 ## Production HTTPS reverse proxy
 
 The production overlay adds Caddy for automatic HTTPS, removes host-published ports from the API and web containers, and leaves PostgreSQL unpublished. Caddy is the only public application entry point. It routes /api paths to FastAPI and all other paths to Next.js. Docker Compose plugin v2.24 or newer is required for the port reset merge tag.
@@ -135,7 +134,6 @@ Check API readiness from inside the API container:
 
 The base docker-compose.yml remains available for local development without the production overlay. A successful Compose validation is not proof of a live deployment; DNS, certificates, server firewall, credentials and service health still require real-environment verification.
 
-
 ### Public production smoke checks
 
 After DNS and HTTPS are working and the API reports ready, run the public smoke check from a machine outside the server:
@@ -143,7 +141,6 @@ After DNS and HTTPS are working and the API reports ready, run the public smoke 
     BASE_URL=https://your-real-hostname.example bash scripts/smoke-production.sh
 
 The script checks the web root, API liveness, API readiness, and the public /api route. It requires an HTTPS origin only and does not disable certificate verification. A failed readiness check is a deployment blocker to investigate, not a reason to bypass TLS or ignore the status. The script does not authenticate, test paid providers, create media, or publish to YouTube.
-
 
 ### Reverse-proxy browser security headers
 
@@ -163,3 +160,7 @@ GitHub Dependabot is configured in `.github/dependabot.yml` to check the API's P
 The web app now has a committed `web/package-lock.json`, generated and verified by a clean `npm ci` install and a successful production build. Web CI uses `npm ci` against that lockfile so package resolution is repeatable. The manifest pins a compatible patched PostCSS override for the transitive Next.js dependency; review this override when upgrading Next.js.
 
 A scheduled and change-triggered dependency audit workflow runs `pip-audit` against API requirements and `npm audit --omit=dev` against the locked web production dependency graph. The current audit run passed both ecosystems after the Python security floor and PostCSS override were updated. Dependabot proposes weekly updates for Python, npm, Docker and GitHub Actions; review each update and require CI plus dependency audit to pass before merging. These checks cover known advisories in the resolved dependencies at scan time, not every supply-chain risk or the deployed runtime.
+
+## Production launch gate
+
+Use [PRODUCTION_LAUNCH_CHECKLIST.md](PRODUCTION_LAUNCH_CHECKLIST.md) as the owner/operator sign-off record. It covers infrastructure, authentication, private media storage, backup recovery, AI provider billing approval, read-only YouTube channel consent, deployment verification and release approval. A green CI run is not a substitute for completing those live checks.
