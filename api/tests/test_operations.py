@@ -48,3 +48,21 @@ def test_stale_worker_heartbeat_is_not_counted_as_active(tmp_path, monkeypatch):
 
     assert summary["workers"]["active"] == 0
     assert summary["workers"]["running"] == 0
+
+
+def test_operations_summary_reports_queue_and_worker_health(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "health.db"))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    storage.initialize()
+    storage.create_auto_job(_job("queued-health", "owner-a", "queued"))
+
+    summary = storage.get_owner_operations_summary("owner-a")
+
+    assert summary["queue_health"] == "waiting_for_worker"
+    assert summary["workers"]["health"] == "offline"
+    assert summary["jobs"]["queued"] == 1
+
+    storage.record_worker_heartbeat("worker-health", "idle")
+    summary = storage.get_owner_operations_summary("owner-a")
+    assert summary["queue_health"] == "queued"
+    assert summary["workers"]["health"] == "online"
