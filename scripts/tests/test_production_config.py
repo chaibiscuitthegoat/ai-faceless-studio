@@ -47,6 +47,16 @@ class ProductionConfigTests(unittest.TestCase):
         errors, _ = validate(self.root, self.api)
         self.assertTrue(any("RUNWAYML_API_SECRET" in item for item in errors))
 
+    def test_scheduler_secret_in_root_env_fails(self):
+        self.root["YOUTUBE_MONITOR_CRON_SECRET"] = "not-for-root-env"
+        errors, _ = validate(self.root, self.api)
+        self.assertTrue(any("YOUTUBE_MONITOR_CRON_SECRET" in item for item in errors))
+
+    def test_supabase_service_role_key_in_root_env_fails(self):
+        self.root["SUPABASE_SERVICE_ROLE_KEY"] = "not-for-root-env"
+        errors, _ = validate(self.root, self.api)
+        self.assertTrue(any("SUPABASE_SERVICE_ROLE_KEY" in item for item in errors))
+
     def test_partial_storage_configuration_fails(self):
         self.api["S3_BUCKET"] = "private-bucket"
         errors, _ = validate(self.root, self.api)
