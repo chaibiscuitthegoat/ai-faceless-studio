@@ -80,3 +80,52 @@ def create_srt(segments: list[dict[str, Any]], characters_per_second: float = 14
             cursor = end
         cursor += 0.25
     return "\n\n".join(entries) + ("\n" if entries else "")
+
+
+
+def create_scene_aligned_srt(segments: list[dict[str, Any]], scene_timing: dict[str, Any],
+                             max_characters: int = 42) -> str:
+    """Estimate caption windows inside measured scene boundaries; this is not word-level forced alignment."""
+    import re
+
+    def stamp(seconds: float) -> str:
+        total_ms = max(0, round(seconds * 1000))
+        hours, remainder = divmod(total_ms, 3_600_000)
+        minutes, remainder = divmod(remainder, 60_000)
+        whole_seconds, milliseconds = divmod(remainder, 1000)
+        return f"{hours:02d}:{minutes:02d}:{whole_seconds:02d},{milliseconds:03d}"
+
+    timing_rows = scene_timing.get("scenes") or []
+    timing_by_number = {row.get("scene_number"): row for row in timing_rows if isinstance(row, dict)}
+    entries = []
+    for index, segment in enumerate(segments[:100]):
+        narration = re.sub(r"\\s+", " ", str(segment.get("narration") or "").strip())
+        if not narration:
+            continue
+        number = segment.get("scene_number", index + 1)
+        timing = timing_by_number.get(number)
+        if not timing:
+            continue
+        start = max(0.0, float(timing.get("start_seconds", 0)))
+        duration = max(0.1, float(timing.get("duration_seconds", 0)))
+        words = narration.split()
+        chunks, current = [], []
+        for word in words:
+            candidate = " ".join(current + [word])
+            if len(candidate) > max_characters and current:
+                chunks.append(" ".join(current))
+                current = [word]
+            else:
+                current.append(word)
+        if current:
+            chunks.append(" ".join(current))
+        weights = [max(1, len(chunk)) for chunk in chunks]
+        total_weight = sum(weights) or 1
+        cursor = start
+        for chunk, weight in zip(chunks, weights):
+            chunk_duration = duration * weight / total_weight
+            end = min(start + duration, cursor + chunk_duration)
+            if end > cursor:
+                entries.append(f"{len(entries) + 1}\\n{stamp(cursor)} --> {stamp(end)}\\n{chunk}")
+            cursor = end
+    return "\\n\\n".join(entries) + ("\\n" if entries else "")
