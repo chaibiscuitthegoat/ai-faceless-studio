@@ -42,7 +42,7 @@ jobs:
           POSTGRES_PASSWORD: ci-only-placeholder-password
         run: |
           touch api/.env
-          bash -n scripts/backup-postgres.sh scripts/restore-postgres.sh
+          bash -n scripts/backup-postgres.sh scripts/restore-postgres.sh scripts/smoke-production.sh
           python3 -m unittest discover -s scripts/tests -v
           docker compose config --quiet
           APP_DOMAIN=studio.example.com POSTGRES_PASSWORD=ci-only-placeholder-password docker compose -f docker-compose.yml -f docker-compose.production.yml config --quiet
