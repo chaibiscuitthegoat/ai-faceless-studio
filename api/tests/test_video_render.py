@@ -59,7 +59,8 @@ def test_renderer_mixes_background_music_under_narration(monkeypatch):
     assert result == b"rendered"
     command = calls[-1]
     assert "-stream_loop" in command
-    assert "0.18" in " ".join(command)
+    assert "volume=0.24[bg]" in " ".join(command)
+    assert "sidechaincompress=threshold=0.03:ratio=8:attack=20:release=350" in " ".join(command)
     assert "amix=inputs=2" in " ".join(command)
     assert "[aout]" in " ".join(command)
 
@@ -131,7 +132,8 @@ def test_renderer_mixes_generated_music_with_timed_effects_and_bounds_duration(m
     assert result == b"rendered"
     command = " ".join(calls[-1])
     assert "-stream_loop" in command
-    assert "volume=0.18" in command
+    assert "volume=0.24[bg]" in command
+    assert "sidechaincompress=threshold=0.03:ratio=8:attack=20:release=350" in command
     assert "adelay=8000|8000" in command
     assert "amix=inputs=3" in command
     assert "-shortest" in calls[-1]
