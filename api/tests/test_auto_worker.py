@@ -223,3 +223,41 @@ def test_scene_recovery_rejects_checksum_mismatch(tmp_path, monkeypatch):
 
     assert uploads == []
     assert storage.list_assets("project-checksum", "owner-checksum") == []
+
+
+def test_worker_stops_production_when_lease_renewal_is_lost(monkeypatch):
+    calls = []
+    stop = asyncio.Event()
+    claimed = {
+        "id": "job-lease-lost", "owner_id": "owner-1", "prompt": "Brief",
+        "style": "cinematic", "output_format": "youtube-short",
+    }
+    claim_count = {"value": 0}
+
+    def claim(_worker_id, _lease_seconds):
+        claim_count["value"] += 1
+        if claim_count["value"] == 1:
+            return claimed
+        stop.set()
+        return None
+
+    async def lost_lease(*_args):
+        await asyncio.sleep(0)
+        return None
+
+    async def run(*_args):
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            calls.append("production_cancelled")
+            raise
+
+    monkeypatch.setattr(worker, "claim_next_auto_job", claim)
+    monkeypatch.setattr(worker, "record_worker_heartbeat", lambda *args, **kwargs: None)
+    monkeypatch.setattr(worker, "_renew_lease", lost_lease)
+    monkeypatch.setattr(worker, "run_auto_job", run)
+
+    asyncio.run(worker.worker_loop(stop, worker_id="worker-lease-test"))
+
+    assert "production_cancelled" in calls
+    assert claim_count["value"] == 2
