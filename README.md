@@ -498,3 +498,8 @@ guarantee that a provider or render process is healthy.
 
 
 The operations overview also exposes a derived queue state (`idle`, `queued`, `processing`, or `waiting_for_worker`) and a worker state (`online` or `offline`). The dashboard shows all six terminal and active queue categories, including cancelled and interrupted jobs. Worker counts are service-wide liveness aggregates only; owner-specific job counts remain scoped to the authenticated account.
+
+
+### Operations alerts
+
+The operations overview derives actionable alerts from owner-scoped queue state: queued work with no recent worker heartbeat, queue waits of at least five minutes, backlogs of five or more queued jobs, and running jobs with missing or expired worker leases. Critical alerts are surfaced separately from warnings in the Auto Studio dashboard and refresh with the 15-second operations poll. These are in-app signals only; email, SMS, pager, and third-party notification delivery are not configured. An expired lease is a review signal, not an automatic retry, to avoid duplicate provider charges.
