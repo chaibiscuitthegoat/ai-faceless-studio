@@ -120,6 +120,7 @@ def render_video(
     transition: str = "cut",
     clip_durations: Sequence[float] | None = None,
     video_extension_seconds: float = 0.0,
+    scene_extension_seconds: Sequence[float] | None = None,
 ) -> bytes:
     """Normalize owned source clips and assemble a downloadable MP4."""
     if not clips or len(clips) > MAX_RENDER_CLIPS:
@@ -132,6 +133,11 @@ def render_video(
         raise ValueError("Clip durations must contain one valid duration per source clip.")
     if not math.isfinite(float(video_extension_seconds)) or not 0 <= float(video_extension_seconds) <= 600:
         raise ValueError("Video extension must be between 0 and 600 seconds.")
+    if scene_extension_seconds is not None and (
+        len(scene_extension_seconds) != len(clips)
+        or any(not math.isfinite(float(value)) or not 0 <= float(value) <= 10 for value in scene_extension_seconds)
+    ):
+        raise ValueError("Scene extensions must contain one value between 0 and 10 seconds per clip.")
     if sum(map(len, clips)) > MAX_RENDER_INPUT_BYTES:
         raise ValueError("Combined video inputs exceed the 1 GB render limit.")
     if audio is not None and len(audio) > MAX_AUDIO_BYTES:
@@ -165,6 +171,9 @@ def render_video(
             if transition == "fade":
                 # Fade each scene up from black; this avoids guessing source clip durations.
                 video_filters += ",fade=t=in:st=0:d=0.35"
+            scene_extension = float(scene_extension_seconds[index]) if scene_extension_seconds is not None else 0.0
+            if scene_extension > 0.05:
+                video_filters += f",tpad=stop_mode=clone:stop_duration={scene_extension:.3f}"
             command = [
                 ffmpeg, "-y", "-v", "error", "-i", str(source),
                 "-vf", video_filters,
@@ -182,6 +191,8 @@ def render_video(
             durations = list(map(float, clip_durations)) if clip_durations is not None else [
                 _probe_file_duration(ffmpeg, path) for path in normalized
             ]
+            if scene_extension_seconds is not None:
+                durations = [duration + float(extension) for duration, extension in zip(durations, scene_extension_seconds)]
             timeline = build_scene_timing(durations, "crossfade")
             overlap = timeline["transition_seconds"]
             command_join = [ffmpeg, "-y", "-v", "error"]
