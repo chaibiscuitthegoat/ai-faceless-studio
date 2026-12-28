@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Validate production environment files without printing secret values."""
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+from urllib.parse import urlsplit
+
+
+PLACEHOLDERS = {
+    "", "change-me", "changeme", "replace-me", "replace_with_a_long_unique_database_password",
+    "your-secret-key", "your-project-url", "your-anon-key", "example",
+}
+ROOT_REQUIRED = (
+    "POSTGRES_PASSWORD",
+    "NEXT_PUBLIC_API_BASE_URL",
+    "NEXT_PUBLIC_SUPABASE_URL",
+    "NEXT_PUBLIC_SUPABASE_ANON_KEY",
+    "CORS_ORIGINS",
+)
+API_REQUIRED = ("SUPABASE_URL",)
+ROOT_FORBIDDEN_SECRETS = (
+    "AI_API_KEY",
+    "IMAGE_API_KEY",
+    "AUDIO_API_KEY",
+    "RUNWAYML_API_SECRET",
+    "VIDEO_GATEWAY_API_KEY",
+    "ELEVENLABS_API_KEY",
+    "S3_ACCESS_KEY_ID",
+    "S3_SECRET_ACCESS_KEY",
+    "GOOGLE_CLIENT_SECRET",
+    "YOUTUBE_TOKEN_ENCRYPTION_KEY",
+    "YOUTUBE_OAUTH_STATE_SECRET",
+)
+
+
+def read_env(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        if "=" not in line:
+            raise ValueError(f"{path}:{number}: expected KEY=VALUE")
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip()
+        if not key or not key.replace("_", "").isalnum():
+            raise ValueError(f"{path}:{number}: invalid environment variable name")
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        values[key] = value
+    return values
+
+
+def usable(value: str | None) -> bool:
+    return value is not None and value.strip().lower() not in PLACEHOLDERS
+
+
+def https_url(value: str | None) -> bool:
+    if not usable(value):
+        return False
+    try:
+        parsed = urlsplit(value.strip())
+        return parsed.scheme == "https" and bool(parsed.hostname) and parsed.username is None and parsed.password is None
+    except ValueError:
+        return False
+
+
+def normalized_url(value: str) -> str:
+    return value.strip().rstrip("/").lower()
+
+
+def validate(root_env: dict[str, str], api_env: dict[str, str]) -> tuple[list[str], list[str]]:
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    for key in ROOT_REQUIRED:
+        if not usable(root_env.get(key)):
+            errors.append(f"root .env is missing a usable {key}")
+
+    for key in API_REQUIRED:
+        if not usable(api_env.get(key)):
+            errors.append(f"api/.env is missing a usable {key}")
+
+    password = root_env.get("POSTGRES_PASSWORD", "")
+    if usable(password) and len(password) < 24:
+        errors.append("POSTGRES_PASSWORD must contain at least 24 characters")
+
+    for key in ("NEXT_PUBLIC_API_BASE_URL", "NEXT_PUBLIC_SUPABASE_URL"):
+        value = root_env.get(key)
+        if usable(value) and not https_url(value):
+            errors.append(f"{key} must be an HTTPS URL with a hostname (no credentials)")
+
+    api_supabase = api_env.get("SUPABASE_URL")
+    if usable(api_supabase) and not https_url(api_supabase):
+        errors.append("api/.env SUPABASE_URL must be an HTTPS URL with a hostname")
+    public_supabase = root_env.get("NEXT_PUBLIC_SUPABASE_URL")
+    if usable(api_supabase) and usable(public_supabase) and normalized_url(api_supabase) != normalized_url(public_supabase):
+        errors.append("SUPABASE_URL and NEXT_PUBLIC_SUPABASE_URL must identify the same Supabase project")
+
+    origins = [item.strip() for item in root_env.get("CORS_ORIGINS", "").split(",") if item.strip()]
+    if usable(root_env.get("CORS_ORIGINS")):
+        if not origins:
+            errors.append("CORS_ORIGINS must contain at least one HTTPS origin")
+        for origin in origins:
+            try:
+                parsed = urlsplit(origin)
+                if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+                        or parsed.password is not None or parsed.path not in ("", "/")
+                        or parsed.query or parsed.fragment):
+                    errors.append("Every CORS_ORIGINS entry must be an HTTPS origin without a path, query or credentials")
+                    break
+            except ValueError:
+                errors.append("CORS_ORIGINS contains an invalid origin")
+                break
+
+    for key in ROOT_FORBIDDEN_SECRETS:
+        if usable(root_env.get(key)):
+            errors.append(f"{key} must be stored in api/.env, not the root .env")
+
+    storage_keys = ("S3_BUCKET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY")
+    storage_present = [usable(api_env.get(key)) for key in storage_keys]
+    if any(storage_present) and not all(storage_present):
+        errors.append("S3 storage configuration is partial; set S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY together")
+    elif not any(storage_present):
+        warnings.append("Private media storage is not configured; generated media will not have durable private archival.")
+
+    google_keys = ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI",
+                   "YOUTUBE_TOKEN_ENCRYPTION_KEY", "YOUTUBE_OAUTH_STATE_SECRET")
+    google_present = [usable(api_env.get(key)) for key in google_keys]
+    if any(google_present) and not all(google_present):
+        errors.append("Google/YouTube OAuth configuration is partial; configure all five required values together")
+    elif not any(google_present):
+        warnings.append("YouTube channel OAuth is not configured; channel intelligence cannot connect to a real channel.")
+
+    if api_env.get("AUTO_STUDIO_GENERATION_ENABLED", "false").strip().lower() == "true":
+        warnings.append("Auto Studio provider generation is enabled; confirm the account owner's billing approval before deployment.")
+    else:
+        warnings.append("Auto Studio provider generation remains disabled until explicitly approved and configured.")
+
+    return errors, warnings
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root-env", type=Path, default=Path(".env"))
+    parser.add_argument("--api-env", type=Path, default=Path("api/.env"))
+    args = parser.parse_args()
+
+    for path in (args.root_env, args.api_env):
+        if not path.is_file():
+            print(f"ERROR: required environment file is missing: {path}")
+            return 1
+    try:
+        root_env = read_env(args.root_env)
+        api_env = read_env(args.api_env)
+    except (OSError, UnicodeError, ValueError) as exc:
+        print(f"ERROR: could not safely read environment configuration ({type(exc).__name__}).")
+        return 1
+
+    errors, warnings = validate(root_env, api_env)
+    for warning in warnings:
+        print(f"WARNING: {warning}")
+    for error in errors:
+        print(f"ERROR: {error}")
+    if errors:
+        print(f"Production configuration check failed: {len(errors)} issue(s). Secret values were not displayed.")
+        return 1
+    print("Production configuration structure passed. Secret values were not displayed.")
+    print("This is a configuration preflight, not a connectivity, security or deployment test.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
