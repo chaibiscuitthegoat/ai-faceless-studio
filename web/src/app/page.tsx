@@ -66,7 +66,8 @@ export default function Home() {
   const [autoBusy, setAutoBusy] = useState(false);
   const [autoResult, setAutoResult] = useState<{ project: Project; board: ProductionBoard; status: string; media_generated: boolean; message: string } | null>(null);
   const [autoJob, setAutoJob] = useState<any>(null);
-  const [autoJobId, setAutoJobId] = useState<string | null>(null);\n  const [sceneRetryBusy, setSceneRetryBusy] = useState<number | null>(null);
+  const [autoJobId, setAutoJobId] = useState<string | null>(null);
+  const [sceneRetryBusy, setSceneRetryBusy] = useState<number | null>(null);
   const [idea, setIdea] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
