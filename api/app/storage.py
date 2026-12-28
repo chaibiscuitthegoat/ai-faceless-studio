@@ -220,6 +220,13 @@ def initialize() -> None:
             last_seen_at TEXT NOT NULL,
             lease_expires_at TEXT
         )""")
+        db.execute("""CREATE TABLE IF NOT EXISTS auto_job_rebuild_locks (
+            job_id TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL,
+            lock_token TEXT NOT NULL,
+            lease_expires_at TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )""")
         db.execute("CREATE INDEX IF NOT EXISTS idx_worker_heartbeats_seen ON worker_heartbeats(last_seen_at DESC)")
         db.execute("""CREATE TABLE IF NOT EXISTS auto_job_incidents (
             id TEXT PRIMARY KEY, job_id TEXT NOT NULL, owner_id TEXT NOT NULL,
@@ -998,3 +1005,30 @@ def owns_video_provider_task(provider: str, task_id: str, owner_id: str) -> bool
             (provider, task_id, owner_id),
         ).fetchone()
     return row is not None
+
+
+def acquire_final_rebuild_lock(job_id: str, owner_id: str, lock_token: str, lease_seconds: int = 1800) -> bool:
+    """Atomically acquire a cross-process lease for one job's final MP4 rebuild."""
+    now = datetime.now(timezone.utc)
+    lease = (now + timedelta(seconds=max(60, min(3600, lease_seconds)))).isoformat()
+    with connect() as db:
+        changed = db.execute(
+            """INSERT INTO auto_job_rebuild_locks (job_id,owner_id,lock_token,lease_expires_at,created_at)
+               VALUES (?,?,?,?,?)
+               ON CONFLICT(job_id) DO UPDATE SET owner_id=excluded.owner_id,
+               lock_token=excluded.lock_token,lease_expires_at=excluded.lease_expires_at,
+               created_at=excluded.created_at
+               WHERE auto_job_rebuild_locks.lease_expires_at < ?""",
+            (job_id, owner_id, lock_token, lease, now.isoformat(), now.isoformat()),
+        ).rowcount
+    return bool(changed)
+
+
+def release_final_rebuild_lock(job_id: str, owner_id: str, lock_token: str) -> bool:
+    """Release only the lease held by the matching owner and token."""
+    with connect() as db:
+        changed = db.execute(
+            "DELETE FROM auto_job_rebuild_locks WHERE job_id=? AND owner_id=? AND lock_token=?",
+            (job_id, owner_id, lock_token),
+        ).rowcount
+    return bool(changed)
