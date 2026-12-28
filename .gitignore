@@ -12,3 +12,6 @@ __pycache__/
 .DS_Store
 
 studio.db
+
+# Local database backups (keep out of Git)
+backups/
