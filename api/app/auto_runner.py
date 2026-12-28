@@ -16,7 +16,7 @@ from . import youtube_brain
 from .media_storage import upload_bytes, create_download_url, download_bytes
 from .runway_video import create_video_task, get_video_task
 from .video_archive import download_runway_output
-from .video_render import render_video, validate_rendered_mp4
+from .video_render import render_video, validate_rendered_mp4, extract_audio_track
 from .visual_review import review_scenes, visual_review_status
 from .audio_provider import audio_provider_status, synthesize_speech, create_srt
 from .sfx_provider import sound_effects_provider_status, generate_sound_effect
@@ -425,9 +425,69 @@ async def run_approved_scene_retry(job_id: str, owner_id: str, scene_number: int
                                            "previous_asset_id": original["id"], "completed_at": _now(),
                                            "final_video_rebuild_required": True}
         details["scene_retries"] = retry_state
-        update_auto_job(job_id, owner_id, {"details": details, "updated_at": _now(),
-            "message": f"Scene {scene_number} was regenerated and saved. Rebuild the final MP4 to include it.",
-            "stage": "scene_retry_complete"})
+        # Rebuild the final export from the updated board while preserving the original
+        # mixed soundtrack and editable subtitle file when those assets are available.
+        try:
+            ordered_items = sorted(board["items"], key=lambda row: row.get("scene_number", 0))
+            replacement_clips = []
+            for board_item in ordered_items:
+                linked = board_item.get("asset_ids") or []
+                if not linked:
+                    raise RuntimeError("A production scene is missing its archived video asset.")
+                scene_asset = get_asset(linked[0], owner_id)
+                scene_meta = (scene_asset or {}).get("metadata") or {}
+                scene_key = scene_meta.get("storage_key")
+                if not scene_asset or scene_asset.get("provider") != "runway" or not isinstance(scene_key, str) or not scene_key.startswith(expected_prefix) or scene_asset.get("source_url") != f"s3://{os.getenv('S3_BUCKET', '').strip()}/{scene_key}":
+                    raise RuntimeError("A production scene asset failed private-storage validation.")
+                replacement_clips.append(await asyncio.to_thread(download_bytes, scene_key))
+            old_final = details.get("final_asset") or {}
+            old_final_meta = old_final.get("metadata") or {}
+            old_final_key = old_final_meta.get("storage_key")
+            if not isinstance(old_final_key, str) or not old_final_key.startswith(f"projects/{project_id}/renders/") or old_final.get("source_url") != f"s3://{os.getenv('S3_BUCKET', '').strip()}/{old_final_key}":
+                raise RuntimeError("The previous final export could not be validated for soundtrack preservation.")
+            old_final_bytes = await asyncio.to_thread(download_bytes, old_final_key)
+            preserved_audio = await asyncio.to_thread(extract_audio_track, old_final_bytes)
+            subtitles_text = None
+            subtitle_asset = details.get("subtitle_asset") or {}
+            subtitle_key = (subtitle_asset.get("metadata") or {}).get("storage_key")
+            if isinstance(subtitle_key, str) and subtitle_key.startswith(f"projects/{project_id}/renders/") and subtitle_asset.get("source_url") == f"s3://{os.getenv('S3_BUCKET', '').strip()}/{subtitle_key}":
+                subtitles_text = (await asyncio.to_thread(download_bytes, subtitle_key)).decode("utf-8")
+            ratio = "720:1280" if job.get("output_format") in ("youtube-short", "social-reel", "story-video") else "1280:720"
+            rebuilt_bytes = await asyncio.to_thread(render_video, replacement_clips, ratio,
+                preserved_audio, subtitles_text, transition="fade")
+            quality_report = await asyncio.to_thread(validate_rendered_mp4, rebuilt_bytes, len(replacement_clips))
+            final_id = str(uuid4())
+            final_key = f"projects/{project_id}/renders/{final_id}.mp4"
+            await asyncio.to_thread(upload_bytes, final_key, rebuilt_bytes, "video/mp4")
+            old_name = str(old_final.get("name") or "Auto Studio — Final MP4")
+            rebuilt_asset = create_asset({
+                "id": final_id, "project_id": project_id, "name": old_name + " — updated",
+                "asset_type": "video", "source_url": f"s3://{os.getenv('S3_BUCKET').strip()}/{final_key}",
+                "provider": "auto-studio-render", "prompt": str(job.get("prompt") or ""), "created_at": _now(),
+                "metadata": {"storage_key": final_key, "content_type": "video/mp4", "size_bytes": len(rebuilt_bytes),
+                             "durable": True, "rendered": True,
+                             "source_asset_ids": [row["asset_ids"][0] for row in ordered_items]},
+                "owner_id": owner_id
+            })
+            rebuilt_url = await asyncio.to_thread(create_download_url, final_key)
+            details["final_asset"] = rebuilt_asset
+            details["download_url"] = rebuilt_url
+            details["size_bytes"] = len(rebuilt_bytes)
+            details["quality_report"] = quality_report
+            retry_state[str(scene_number)]["final_video_rebuild_required"] = False
+            retry_state[str(scene_number)]["final_asset_id"] = final_id
+            retry_state[str(scene_number)]["final_video_rebuilt_at"] = _now()
+            details["scene_retries"] = retry_state
+            update_auto_job(job_id, owner_id, {"details": details, "updated_at": _now(),
+                "message": f"Scene {scene_number} was regenerated and the final MP4 was rebuilt with the existing soundtrack.",
+                "stage": "scene_retry_complete"})
+        except Exception as render_error:
+            retry_state[str(scene_number)]["final_video_rebuild_required"] = True
+            retry_state[str(scene_number)]["final_video_error"] = str(render_error)[:240]
+            details["scene_retries"] = retry_state
+            update_auto_job(job_id, owner_id, {"details": details, "updated_at": _now(),
+                "message": f"Scene {scene_number} was regenerated, but the final MP4 could not be rebuilt automatically. The replacement scene is saved in the production board.",
+                "stage": "scene_retry_render_failed"})
     except Exception as exc:
         details = (get_auto_job(job_id, owner_id) or {}).get("details") or {}
         retry_state = details.get("scene_retries") or {}
