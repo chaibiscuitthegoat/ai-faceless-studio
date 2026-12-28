@@ -735,6 +735,7 @@ def request_auto_job_cancel(job_id: str, owner_id: str) -> dict[str, Any] | None
 
 
 def recover_stale_auto_jobs() -> dict[str, int]:
+    import json
     now = datetime.now(timezone.utc).isoformat()
     recovered = interrupted = 0
     with connect() as db:
