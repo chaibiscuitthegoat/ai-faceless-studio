@@ -234,7 +234,8 @@ def test_worker_stops_production_when_lease_renewal_is_lost(monkeypatch):
     }
     claim_count = {"value": 0}
 
-    def claim(_worker_id, _lease_seconds):
+    def claim(_worker_id, *, lease_seconds):
+        assert lease_seconds == 7200
         claim_count["value"] += 1
         if claim_count["value"] == 1:
             return claimed
