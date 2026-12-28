@@ -67,6 +67,7 @@ export default function Home() {
   const [autoResult, setAutoResult] = useState<{ project: Project; board: ProductionBoard; status: string; media_generated: boolean; message: string } | null>(null);
   const [autoJob, setAutoJob] = useState<any>(null);
   const [autoJobId, setAutoJobId] = useState<string | null>(null);
+  const [operationsOverview, setOperationsOverview] = useState<any>(null);
   const [sceneRetryBusy, setSceneRetryBusy] = useState<number | null>(null);
   const [idea, setIdea] = useState("");
   const [notice, setNotice] = useState("");
@@ -329,6 +330,20 @@ export default function Home() {
     }).catch(() => undefined);
     return () => { cancelled = true; };
   }, [active, userId, autoJobId]);
+  useEffect(() => {
+    if (active !== "Auto Studio" || !userId) return;
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        const response = await apiFetch(API + "/api/operations/overview");
+        const data = await response.json();
+        if (response.ok && !cancelled) setOperationsOverview(data);
+      } catch { /* Operations metrics are supplementary to production controls. */ }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 15000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [active, userId]);
   async function approveSceneRetry(sceneNumber: number) {
     if (!autoJob?.id || !window.confirm(`Approve regeneration of scene ${sceneNumber}? This submits one new video-generation request and may use provider credits. The final MP4 will need to be rebuilt afterward.`)) return;
     setSceneRetryBusy(sceneNumber); setNotice("");
@@ -1038,6 +1053,16 @@ export default function Home() {
           <p className="plan-footnote">Analytics and recent uploads require channel authorization. Public trend research requires a YouTube Data API key. Trend results are discovery signals, not proof that a topic will perform well. Daily monitoring runs only after the deployment owner configures a scheduler and its server-side secret. This feature does not publish or edit videos.</p>
         </section>}
         {active === "Auto Studio" && <section className="idea-panel production-panel auto-studio-panel">
+          <div className="operations-overview">
+            <div className="panel-top"><div><span className="eyebrow">PRODUCTION OPERATIONS</span><h2>Queue and worker health</h2><p>Live operational summary for your productions. Worker counts reflect recent server heartbeats.</p></div><span className="notice">{operationsOverview ? "Updated just now" : "Loading status…"}</span></div>
+            <div className="production-board-fields">
+              <div><span className="eyebrow">QUEUED</span><h3>{operationsOverview?.jobs?.queued ?? "—"}</h3></div>
+              <div><span className="eyebrow">RUNNING</span><h3>{operationsOverview?.jobs?.running ?? "—"}</h3></div>
+              <div><span className="eyebrow">COMPLETED</span><h3>{operationsOverview?.jobs?.completed ?? "—"}</h3></div>
+              <div><span className="eyebrow">FAILED</span><h3>{operationsOverview?.jobs?.failed ?? "—"}</h3></div>
+            </div>
+            <p className="plan-footnote">Workers online: {operationsOverview?.workers?.active ?? "—"} · Workers processing: {operationsOverview?.workers?.running ?? "—"} · Oldest queued job: {operationsOverview?.oldest_queued_age_seconds == null ? "None" : Math.floor(operationsOverview.oldest_queued_age_seconds / 60) + " min"}. Metrics refresh every 15 seconds.</p>
+          </div>
           <div className="panel-top"><div><span className="eyebrow">PHASE 8 · AUTO STUDIO</span><h2>One prompt. One finished creation journey.</h2><p>Describe your idea, choose a style and format, and Auto Studio will generate scenes, archive them, and assemble a final MP4 when the account owner has enabled the required providers. Manual editing stays optional.</p></div><div className="sparkle-icon"><WandSparkles size={21}/></div></div>
           <label className="production-notes-label">Your creative prompt<textarea value={autoPrompt} onChange={e => setAutoPrompt(e.target.value)} placeholder="A cinematic 60-second story about a tiny robot exploring an abandoned greenhouse…" rows={5} maxLength={4000}/></label>
           <div className="production-board-fields">
