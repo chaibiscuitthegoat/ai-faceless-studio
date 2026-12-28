@@ -121,8 +121,33 @@ def _parse_review(content: str, scene_count: int) -> dict:
             "findings": [str(x)[:240] for x in findings[:4]],
             "suggested_fix": str(row.get("suggested_fix") or "")[:400],
         })
+    overall_status = data.get("overall_status", "uncertain")
+    if overall_status not in {"pass", "needs_attention", "uncertain"}:
+        overall_status = "uncertain"
+    recommendation = data.get("export_recommendation")
+    if recommendation not in {"pass", "block", "human_review"}:
+        recommendation = "block" if any(row["status"] == "needs_attention" for row in normalized) else "human_review"
+    coverage = data.get("brief_coverage", [])
+    if not isinstance(coverage, list):
+        coverage = []
+    clean_coverage = []
+    for item in coverage[:20]:
+        if not isinstance(item, dict):
+            continue
+        coverage_status = item.get("status")
+        if coverage_status not in {"satisfied", "missing", "uncertain"}:
+            coverage_status = "uncertain"
+        clean_coverage.append({"requirement": str(item.get("requirement") or "")[:240],
+                               "status": coverage_status})
+    continuity = data.get("continuity_findings", [])
+    if not isinstance(continuity, list):
+        continuity = []
     return {
         "status": "completed",
+        "overall_status": overall_status,
+        "export_recommendation": recommendation,
+        "brief_coverage": clean_coverage,
+        "continuity_findings": [str(x)[:240] for x in continuity[:12]],
         "method": "three representative frames per scene at approximately 15%, 50%, and 85% of clip duration",
         "review_scope": "advisory; timestamp samples may still miss events between sampled moments",
         "scenes": normalized,
@@ -159,7 +184,13 @@ async def review_scenes(prompt: str, scenes: list[dict], clips: list[bytes]) -> 
             "but do not claim to have observed motion between them. Return ONLY JSON matching this schema: " +
             json.dumps({"scenes":[{"scene_number":1,"status":"looks_aligned","findings":["short observation"],"suggested_fix":"brief correction"}]}) + ". "
             "Use uncertain when the samples cannot establish the requested action. Do not infer unseen events. "
-            "Assess subject, setting, style, continuity clues, visible text, and obvious exclusions. "
+            "Assess subject, setting, style, continuity clues, visible text, required details, and obvious exclusions. "
+            "Also return overall_status (pass, needs_attention, or uncertain), export_recommendation (pass, block, or human_review), "
+            "brief_coverage as an array of objects with requirement and status (satisfied, missing, or uncertain), "
+            "and continuity_findings as an array of short observations about transitions/consistency between adjacent scenes. "
+            "Be conservative: pass only when the sampled evidence supports the brief; use block for a clear contradiction or missing critical requirement; "
+            "use human_review when samples cannot verify an important requirement. Do not treat a technically valid video as proof of semantic correctness. "
+            "Return JSON with top-level keys scenes, overall_status, export_recommendation, brief_coverage, continuity_findings. "
             "Brief: " + prompt[:4000] + "\\nScene directions: " +
             json.dumps([{"scene_number": i, "title": str(s.get("step", ""))[:120],
                          "direction": str(s.get("action", ""))[:700]}
