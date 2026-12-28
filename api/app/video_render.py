@@ -156,6 +156,39 @@ def render_video(
 
 
 
+
+def extract_audio_track(data: bytes) -> bytes | None:
+    """Extract the existing final mix so a scene replacement can preserve its soundtrack."""
+    if not isinstance(data, bytes) or len(data) < 1024 or b"ftyp" not in data[:32]:
+        raise VideoRenderError("Cannot preserve audio from an invalid source MP4.")
+    try:
+        import imageio_ffmpeg
+        ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception as exc:
+        raise VideoRenderError("FFmpeg is unavailable for audio preservation.") from exc
+    with tempfile.TemporaryDirectory(prefix="faceless-audio-") as directory:
+        root = Path(directory)
+        source = root / "source.mp4"
+        output = root / "mix.mp3"
+        source.write_bytes(data)
+        try:
+            subprocess.run(
+                [ffmpeg, "-y", "-v", "error", "-i", str(source), "-map", "0:a:0",
+                 "-vn", "-codec:a", "libmp3lame", "-q:a", "4", str(output)],
+                check=True, capture_output=True, timeout=300,
+            )
+        except subprocess.CalledProcessError as exc:
+            # A video with no audio stream is valid; it simply has no mix to preserve.
+            if b"matches no streams" in (exc.stderr or b"").lower() or b"does not contain any stream" in (exc.stderr or b"").lower():
+                return None
+            raise VideoRenderError("Could not preserve the existing final audio mix.") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise VideoRenderError("Audio preservation timed out.") from exc
+        if not output.exists() or output.stat().st_size == 0:
+            return None
+        return output.read_bytes()
+
+
 def validate_rendered_mp4(data: bytes, expected_scenes: int) -> dict:
     """Run a decode-level technical QC pass on the exported MP4.
 
