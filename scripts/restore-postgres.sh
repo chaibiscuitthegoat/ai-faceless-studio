@@ -18,7 +18,7 @@ if [[ ! -f "$backup_file.sha256" ]]; then
   echo "Expected checksum file not found: $backup_file.sha256" >&2
   exit 1
 fi
-sha256sum --check "$backup_file.sha256"
+(cd "$(dirname "$backup_file")" && sha256sum --check "$(basename "$backup_file").sha256")
 
 if ! docker compose ps --status running --services | grep -qx db; then
   echo "The Compose db service must be running." >&2
