@@ -54,16 +54,20 @@ async def _auto_job_worker(worker_id: str):
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     initialize()
-    recover_stale_auto_jobs()
-    worker = asyncio.create_task(_auto_job_worker(str(uuid4())))
+    embedded_worker_enabled = os.getenv("AUTO_STUDIO_EMBEDDED_WORKER", "true").strip().lower() == "true"
+    worker = None
+    if embedded_worker_enabled:
+        recover_stale_auto_jobs()
+        worker = asyncio.create_task(_auto_job_worker(str(uuid4())))
     try:
         yield
     finally:
-        worker.cancel()
-        try:
-            await worker
-        except asyncio.CancelledError:
-            pass
+        if worker is not None:
+            worker.cancel()
+            try:
+                await worker
+            except asyncio.CancelledError:
+                pass
 
 
 app = FastAPI(title="AI Faceless Studio API", version="0.3.0", lifespan=lifespan)
