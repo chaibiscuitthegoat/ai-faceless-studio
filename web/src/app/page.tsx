@@ -68,6 +68,7 @@ export default function Home() {
   const [autoJob, setAutoJob] = useState<any>(null);
   const [autoJobId, setAutoJobId] = useState<string | null>(null);
   const [operationsOverview, setOperationsOverview] = useState<any>(null);
+  const [operationsIncidents, setOperationsIncidents] = useState<any[]>([]);
   const [sceneRetryBusy, setSceneRetryBusy] = useState<number | null>(null);
   const [idea, setIdea] = useState("");
   const [notice, setNotice] = useState("");
@@ -338,6 +339,9 @@ export default function Home() {
         const response = await apiFetch(API + "/api/operations/overview");
         const data = await response.json();
         if (response.ok && !cancelled) setOperationsOverview(data);
+        const incidentResponse = await apiFetch(API + "/api/operations/incidents");
+        const incidentData = await incidentResponse.json();
+        if (incidentResponse.ok && !cancelled) setOperationsIncidents(incidentData.incidents || []);
       } catch { /* Operations metrics are supplementary to production controls. */ }
     };
     void refresh();
@@ -1066,6 +1070,7 @@ export default function Home() {
             <p className="plan-footnote">Queue: {String(operationsOverview?.queue_health || "checking").replaceAll("_", " ")} · Workers: {operationsOverview?.workers?.health || "checking"} ({operationsOverview?.workers?.active ?? "—"} online, {operationsOverview?.workers?.running ?? "—"} processing) · Oldest queued job: {operationsOverview?.oldest_queued_age_seconds == null ? "None" : Math.floor(operationsOverview.oldest_queued_age_seconds / 60) + " min"}. Refreshes every 15 seconds.</p>
             {!!operationsOverview?.alerts?.length && <div className="operations-alerts" aria-live="polite"><strong>Needs attention</strong>{operationsOverview.alerts.map((alert: any) => <div className={`operations-alert operations-alert-${alert.severity}`} key={alert.code}><span>{alert.severity === "critical" ? "ACTION" : "NOTICE"}</span><p>{alert.message}</p></div>)}</div>}
             {operationsOverview && !operationsOverview.alerts?.length && <p className="operations-clear" role="status">No queue or worker alerts. Production services are reporting normally.</p>}
+            {!!operationsIncidents.length && <div className="operations-incidents"><strong>Incident history</strong>{operationsIncidents.map((incident: any) => <div className="operations-incident" key={incident.id}><div><span className={incident.severity === "critical" ? "incident-critical" : "incident-info"}>{incident.severity === "critical" ? "REVIEW REQUIRED" : "RECOVERED"}</span><b>{incident.summary}</b><small>Job {incident.job_id} · {new Date(incident.created_at).toLocaleString()}</small><p>{incident.recommendation === "safe_to_resume" ? "Recommendation: safe to resume — this job was requeued before media generation." : "Recommendation: review provider task and saved assets before retrying; generation may already have started."}</p></div>{incident.status === "open" ? <button className="secondary-button" onClick={async () => { try { const response = await apiFetch(API + "/api/operations/incidents/" + encodeURIComponent(incident.id) + "/review", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ note: "Reviewed in Operations Centre." }) }); if (response.ok) setOperationsIncidents(items => items.map(item => item.id === incident.id ? { ...item, status: "reviewed" } : item)); } catch { setNotice("Could not update incident review status."); } }}>Mark reviewed</button> : <span className="incident-reviewed">Reviewed</span>}</div>)}</div>}
           </div>
           <div className="panel-top"><div><span className="eyebrow">PHASE 8 · AUTO STUDIO</span><h2>One prompt. One finished creation journey.</h2><p>Describe your idea, choose a style and format, and Auto Studio will generate scenes, archive them, and assemble a final MP4 when the account owner has enabled the required providers. Manual editing stays optional.</p></div><div className="sparkle-icon"><WandSparkles size={21}/></div></div>
           <label className="production-notes-label">Your creative prompt<textarea value={autoPrompt} onChange={e => setAutoPrompt(e.target.value)} placeholder="A cinematic 60-second story about a tiny robot exploring an abandoned greenhouse…" rows={5} maxLength={4000}/></label>
