@@ -30,6 +30,44 @@ def _now():
 
 
 
+def build_narration_pacing(scenes: list[dict], scene_timing: dict,
+                           words_per_second: float = 2.4,
+                           pause_seconds: float = 0.35) -> dict:
+    """Assess narration density scene by scene against measured visual durations."""
+    if not 0.5 <= words_per_second <= 5 or not 0 <= pause_seconds <= 2:
+        raise ValueError("Unsupported narration pacing parameters.")
+    timings = scene_timing.get("scenes", [])
+    rows = []
+    for index, scene in enumerate(scenes):
+        timing = timings[index] if index < len(timings) else {}
+        duration = max(0.1, float(timing.get("duration_seconds", 0.1)))
+        text = str(scene.get("narration") or scene.get("action") or scene.get("step") or "").strip()
+        word_count = len(text.split())
+        estimated_speech = word_count / words_per_second
+        required = estimated_speech + (pause_seconds if word_count else 0)
+        rate = word_count / duration
+        if not word_count:
+            status, recommendation = "no_narration", "Leave room for visual storytelling and ambience."
+        elif required > duration * 1.12:
+            status, recommendation = "dense", "Shorten this scene's narration or allow more visual time."
+        elif required < duration * 0.48:
+            status, recommendation = "visual_breathing_room", "Keep the remaining time for a deliberate visual pause."
+        else:
+            status, recommendation = "balanced", "Narration density fits the measured scene duration."
+        rows.append({
+            "scene_number": index + 1, "duration_seconds": round(duration, 3),
+            "word_count": word_count, "estimated_speech_seconds": round(estimated_speech, 3),
+            "estimated_words_per_second": round(rate, 3), "status": status,
+            "recommendation": recommendation,
+        })
+    return {
+        "status": "review_recommended" if any(row["status"] == "dense" for row in rows) else "balanced",
+        "assumptions": {"words_per_second": words_per_second, "pause_seconds": pause_seconds,
+                        "note": "Planning estimate only; measured narration duration and optional word alignment take precedence."},
+        "scenes": rows,
+    }
+
+
 async def _build_sound_design_cues(prompt: str, scenes: list[dict]) -> dict:
     """Create per-scene sound-design direction without claiming to generate audio."""
     rows = [{"scene_number": i, "title": str(s.get("step") or f"Scene {i}")[:120],
@@ -270,12 +308,15 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
              "narration": str(scene.get("action") or scene.get("step") or "").strip()[:1200]}
             for i, scene in enumerate(scenes, 1)
         ]
+        pacing_plan = build_narration_pacing(
+            [{"narration": item["narration"]} for item in scene_notes], scene_timing
+        )
         narration_text = ""
         if chat_provider_status()["configured"]:
             script_request = (
                 "Write an original, natural voiceover script for this video. "
                 "Return only the spoken narration, with no headings or production notes. Put one short narration paragraph on each line, one line per scene. "
-                "Keep it concise and aligned to these scenes. Creator brief: " + prompt +
+                "Keep it concise and aligned to these scenes. Aim for natural speech around 2.4 words per second, one short line per scene, and preserve pauses where visuals need breathing room. Avoid cramming narration into short scenes. Creator brief: " + prompt +
                 "\nScenes: " + "\n".join(
                     f"{item['scene_number']}. {item['title']}: {item['narration']}" for item in scene_notes
                 )
@@ -389,7 +430,7 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
         _progress(job_id, owner_id, "completed", "complete", 100, "Your final MP4 is rendered and saved in My Assets.", {
             "project_id": project_id, "project_title": title,
             "asset_ids": [a["id"] for a, _ in archived], "final_asset": final_asset,
-            "subtitle_asset": subtitle_asset, "sound_design_asset": sound_design_asset, "sound_design_status": sound_design.get("status"), "sound_effect_assets": sound_effect_assets, "sound_effects_generated": len(sound_effect_assets), "music_asset": music_asset, "music_generated": bool(music_info), "music_info": music_info, "audio_generated": bool(audio_info), "audio_info": audio_info, "subtitle_timing_mode": subtitle_timing_mode, "alignment_info": alignment_info, "narration_sync": narration_sync,
+            "subtitle_asset": subtitle_asset, "sound_design_asset": sound_design_asset, "sound_design_status": sound_design.get("status"), "sound_effect_assets": sound_effect_assets, "sound_effects_generated": len(sound_effect_assets), "music_asset": music_asset, "music_generated": bool(music_info), "music_info": music_info, "audio_generated": bool(audio_info), "audio_info": audio_info, "subtitle_timing_mode": subtitle_timing_mode, "alignment_info": alignment_info, "narration_sync": narration_sync, "narration_pacing": pacing_plan,
             "download_url": download_url, "size_bytes": len(final_bytes),
             "quality_report": quality_report
         })
