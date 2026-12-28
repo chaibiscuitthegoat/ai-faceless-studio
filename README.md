@@ -423,3 +423,14 @@ When sampled visual review is enabled, an explicitly approved scene retry is not
 - Only an explicit semantic `pass` recommendation proceeds to final MP4 rendering and the existing full-decode technical check.
 - The replacement scene remains saved to the project board if the semantic gate blocks export, so the creator can inspect the finding.
 - This is a sampled vision-model assessment, not proof of every frame or event. It runs only when `AUTO_STUDIO_VISUAL_REVIEW_ENABLED=true` and the separate `AI_VISION_MODEL` is configured. Vision-provider usage may incur charges; keep it disabled until the account owner approves configuration.
+
+
+## Adaptive scene editing proposals
+
+Auto Studio analyses measured scene durations alongside narration-density estimates and optional visual-review findings. It creates an advisory, scene-by-scene proposal with bounded hold suggestions, narration-shortening recommendations, review flags, rationale, and a recalculated crossfade timeline.
+
+- A suggested final-frame hold is capped at 1.25 seconds per scene by default.
+- The proposed total timeline is capped at 600 seconds; if a proposal would exceed that cap, the engine falls back to a narration-shortening recommendation.
+- Visual-review flags take priority and require human review.
+- The plan is saved in Auto Studio job details. It does not modify the rendered timeline or regenerate media; explicit approval and a later renderer integration are required before any proposed edit is applied.
+- Timing and narration estimates are advisory. Word-level subtitle alignment and measured audio duration remain the stronger synchronization signals.
