@@ -435,15 +435,15 @@ async def test_video_provider_tasks_are_private_to_creating_account(tmp_path, mo
 
     app.dependency_overrides[require_user] = lambda: {"sub": "video-alice"}
     with TestClient(app) as alice:
-        created = await alice.post("/api/video/generate", json={"prompt": "An original animated landscape"})
+        created = alice.post("/api/video/generate", json={"prompt": "An original animated landscape"})
         assert created.status_code == 200
         assert created.json()["id"] == "provider-task-alice"
-        status = await alice.get("/api/video/tasks/provider-task-alice")
+        status = alice.get("/api/video/tasks/provider-task-alice")
         assert status.status_code == 200
 
     app.dependency_overrides[require_user] = lambda: {"sub": "video-bob"}
     with TestClient(app) as bob:
-        denied = await bob.get("/api/video/tasks/provider-task-alice")
+        denied = bob.get("/api/video/tasks/provider-task-alice")
         assert denied.status_code == 404
 
     assert provider_calls == [("provider-task-alice", "runway")]
