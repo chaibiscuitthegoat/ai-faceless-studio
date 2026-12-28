@@ -88,10 +88,16 @@ def _parse_review(content: str, scene_count: int) -> dict:
         })
     return {
         "status": "completed",
-        "method": "one representative frame per scene",
-        "review_scope": "advisory; sampled frames may miss events elsewhere in each clip",
+        "method": "three representative frames per scene at approximately 15%, 50%, and 85% of clip duration",
+        "review_scope": "advisory; timestamp samples may still miss events between sampled moments",
         "scenes": normalized,
+        "targeted_retry_plan": [
+            {"scene_number": row["scene_number"], "reason": row["findings"],
+             "proposed_prompt_adjustment": row["suggested_fix"]}
+            for row in normalized if row["status"] == "needs_attention"
+        ],
         "regeneration_triggered": False,
+        "approval_required_for_regeneration": True,
     }
 
 
@@ -105,16 +111,23 @@ async def review_scenes(prompt: str, scenes: list[dict], clips: list[bytes]) -> 
         }
     if len(scenes) != len(clips) or not scenes:
         raise VisualReviewError("Visual review requires one generated clip for every planned scene.")
-    samples = await __import__("asyncio").gather(*[
-        __import__("asyncio").to_thread(extract_scene_frame, clip)
+    # Three time samples provide better coverage without pretending to inspect every frame.
+    fractions = (0.15, 0.50, 0.85)
+    sampled = await __import__("asyncio").gather(*[
+        __import__("asyncio").gather(*[
+            __import__("asyncio").to_thread(extract_scene_frame, clip, fraction * 8.0)
+            for fraction in fractions
+        ])
         for clip in clips
     ])
     content = [{
         "type": "text",
         "text": (
-            "Review these representative frames against the creator brief and ordered scene directions. "
-            "Return ONLY JSON matching this schema: " + json.dumps({"scenes":[{"scene_number":1,"status":"looks_aligned","findings":["short observation"],"suggested_fix":"brief correction"}]}) + ". "
-            "Use uncertain when a still frame cannot establish the requested action. Do not infer unseen events. "
+            "Review the following ordered groups of three sampled frames per scene against the creator brief. "
+            "Frames are labelled by scene and approximate clip fraction. Consider progression across samples, "
+            "but do not claim to have observed motion between them. Return ONLY JSON matching this schema: " +
+            json.dumps({"scenes":[{"scene_number":1,"status":"looks_aligned","findings":["short observation"],"suggested_fix":"brief correction"}]}) + ". "
+            "Use uncertain when the samples cannot establish the requested action. Do not infer unseen events. "
             "Assess subject, setting, style, continuity clues, visible text, and obvious exclusions. "
             "Brief: " + prompt[:4000] + "\\nScene directions: " +
             json.dumps([{"scene_number": i, "title": str(s.get("step", ""))[:120],
@@ -122,12 +135,14 @@ async def review_scenes(prompt: str, scenes: list[dict], clips: list[bytes]) -> 
                         for i, s in enumerate(scenes, 1)], ensure_ascii=False)
         ),
     }]
-    for index, frame in enumerate(samples, 1):
-        encoded = base64.b64encode(frame).decode("ascii")
-        content.append({
-            "type": "image_url",
-            "image_url": {"url": "data:image/jpeg;base64," + encoded, "detail": "low"},
-        })
+    for scene_index, frames in enumerate(sampled, 1):
+        for fraction, frame in zip(fractions, frames):
+            content.append({"type": "text", "text": f"Scene {scene_index}, approximate time {int(fraction * 100)}%."})
+            encoded = base64.b64encode(frame).decode("ascii")
+            content.append({
+                "type": "image_url",
+                "image_url": {"url": "data:image/jpeg;base64," + encoded, "detail": "low"},
+            })
     payload = {
         "model": os.getenv("AI_VISION_MODEL", "").strip(),
         "temperature": 0,
