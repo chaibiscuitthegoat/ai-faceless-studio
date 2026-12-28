@@ -20,6 +20,7 @@ def test_dedicated_worker_claims_and_runs_one_persisted_job(monkeypatch):
         stop.set()
 
     monkeypatch.setattr(worker, "claim_next_auto_job", claim)
+    monkeypatch.setattr(worker, "record_worker_heartbeat", lambda *args, **kwargs: calls.append(("heartbeat", *args)))
     monkeypatch.setattr(worker, "run_auto_job", run)
     asyncio.run(worker.worker_loop(stop, worker_id="worker-test"))
 
