@@ -78,3 +78,8 @@ def test_review_parser_does_not_create_retry_for_aligned_or_uncertain_scenes():
     assert result["targeted_retry_plan"] == []
     assert result["regeneration_triggered"] is False
     assert result["approval_required_for_regeneration"] is True
+
+
+def test_multi_timestamp_extraction_rejects_invalid_video():
+    with pytest.raises(visual_review.VisualReviewError):
+        visual_review.extract_scene_frames(b"not a video")
