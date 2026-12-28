@@ -95,7 +95,7 @@ def test_multi_timestamp_extraction_uses_actual_duration(monkeypatch):
         calls.append(command)
         if len(calls) == 1:
             return SimpleNamespace(stderr=b"Duration: 00:00:10.00", stdout=b"")
-        return SimpleNamespace(stdout=b"\\xff\\xd8" + b"x" * 300)
+        return SimpleNamespace(stdout=b"\xff\xd8" + b"x" * 300)
 
     monkeypatch.setattr(imageio_ffmpeg, "get_ffmpeg_exe", lambda: "ffmpeg")
     monkeypatch.setattr(visual_review.subprocess, "run", fake_run)
