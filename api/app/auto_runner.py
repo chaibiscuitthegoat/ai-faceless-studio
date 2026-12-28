@@ -18,7 +18,7 @@ from .runway_video import create_video_task, get_video_task
 from .video_archive import download_runway_output
 from .video_render import render_video, validate_rendered_mp4, extract_audio_track, probe_video_durations, build_scene_timing
 from .visual_review import review_scenes, visual_review_status
-from .audio_provider import audio_provider_status, synthesize_speech, create_srt, create_scene_aligned_srt
+from .audio_provider import audio_provider_status, synthesize_speech, create_srt, create_scene_aligned_srt, align_speech, create_word_aligned_srt
 from .sfx_provider import sound_effects_provider_status, generate_sound_effect
 from .music_provider import music_provider_status, generate_instrumental_music
 from .chat_studio import provider_status as chat_provider_status, reply as chat_reply
@@ -292,9 +292,23 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
             subtitles_srt = create_srt([{"narration": narration_text.strip()}])
         audio_bytes = None
         audio_info = None
+        subtitle_timing_mode = "scene-estimated"
+        alignment_info = {"available": False, "mode": subtitle_timing_mode}
         if narration_text.strip() and audio_provider_status()["configured"]:
             audio_bytes, audio_format = await synthesize_speech(narration_text[:5000], voice="alloy", response_format="mp3")
             audio_info = {"format": audio_format, "size_bytes": len(audio_bytes)}
+            if audio_provider_status().get("alignment_available"):
+                _progress(job_id, owner_id, "running", "aligning_narration", 75, "Aligning subtitle cues to the generated narration audio.")
+                try:
+                    aligned_words = await align_speech(audio_bytes)
+                    aligned_srt = create_word_aligned_srt(aligned_words)
+                    if aligned_srt:
+                        subtitles_srt = aligned_srt
+                        subtitle_timing_mode = "word-aligned"
+                        alignment_info = {"available": True, "mode": subtitle_timing_mode, "word_count": len(aligned_words)}
+                except Exception as alignment_error:
+                    alignment_info = {"available": True, "mode": "scene-estimated-fallback",
+                                      "reason": str(alignment_error)[:240]}
         music_bytes = None
         music_asset = None
         music_info = None
@@ -358,7 +372,7 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
         _progress(job_id, owner_id, "completed", "complete", 100, "Your final MP4 is rendered and saved in My Assets.", {
             "project_id": project_id, "project_title": title,
             "asset_ids": [a["id"] for a, _ in archived], "final_asset": final_asset,
-            "subtitle_asset": subtitle_asset, "sound_design_asset": sound_design_asset, "sound_design_status": sound_design.get("status"), "sound_effect_assets": sound_effect_assets, "sound_effects_generated": len(sound_effect_assets), "music_asset": music_asset, "music_generated": bool(music_info), "music_info": music_info, "audio_generated": bool(audio_info), "audio_info": audio_info,
+            "subtitle_asset": subtitle_asset, "sound_design_asset": sound_design_asset, "sound_design_status": sound_design.get("status"), "sound_effect_assets": sound_effect_assets, "sound_effects_generated": len(sound_effect_assets), "music_asset": music_asset, "music_generated": bool(music_info), "music_info": music_info, "audio_generated": bool(audio_info), "audio_info": audio_info, "subtitle_timing_mode": subtitle_timing_mode, "alignment_info": alignment_info,
             "download_url": download_url, "size_bytes": len(final_bytes),
             "quality_report": quality_report
         })
