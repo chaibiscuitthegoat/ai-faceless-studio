@@ -262,3 +262,37 @@ def test_worker_stops_production_when_lease_renewal_is_lost(monkeypatch):
 
     assert "production_cancelled" in calls
     assert claim_count["value"] == 2
+
+
+def test_persisted_auto_job_is_claimed_once_with_owner_and_lease(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    from app import storage
+
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "worker-queue-integration.db")
+    storage.initialize()
+    now = datetime.now(timezone.utc).isoformat()
+    created = storage.create_auto_job({
+        "id": "persisted-queue-job",
+        "owner_id": "queue-owner",
+        "prompt": "An original short story about a floating library.",
+        "style": "cinematic",
+        "output_format": "youtube-short",
+        "status": "queued",
+        "stage": "queued",
+        "created_at": now,
+        "updated_at": now,
+    })
+
+    assert created["status"] == "queued"
+    claimed = storage.claim_next_auto_job("integration-worker", lease_seconds=900)
+
+    assert claimed is not None
+    assert claimed["id"] == created["id"]
+    assert claimed["owner_id"] == "queue-owner"
+    assert claimed["status"] == "running"
+    assert claimed["stage"] == "starting"
+    assert claimed["worker_id"] == "integration-worker"
+    assert claimed["attempt_count"] == 1
+    assert datetime.fromisoformat(claimed["lease_expires_at"]) > datetime.now(timezone.utc)
+    assert storage.claim_next_auto_job("second-worker", lease_seconds=900) is None
+    assert storage.get_auto_job(created["id"], "another-owner") is None
