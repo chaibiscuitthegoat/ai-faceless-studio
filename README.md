@@ -395,9 +395,16 @@ scene prompt. Weak plans are rejected before any video-generation request is mad
 Before a job is marked complete, Auto Studio runs a final MP4 technical quality
 check: container signature, non-trivial file size, and a full FFmpeg decode pass.
 The result is saved in the job's `quality_report` metadata. A failed decode prevents
-the final asset from being marked complete. This is technical file-integrity QC;
-it does not yet use computer vision or a second AI review to prove that every
-generated frame semantically matches every instruction in the brief. Human review
-is still recommended for factual accuracy, visual details, captions, and creative
-fit. Automated scene-level semantic review and targeted regeneration remain
-future improvements.
+the final asset from being marked complete.
+
+An optional sampled visual review is available behind the separate server-side
+`AUTO_STUDIO_VISUAL_REVIEW_ENABLED=true` gate and requires `AI_VISION_MODEL` in
+addition to the existing AI provider settings. It extracts one representative frame
+per generated scene and asks the configured vision-capable model for advisory
+brief-alignment findings. The report is saved in the Auto Studio job's
+`visual_review` metadata. It is disabled by default, may incur provider charges
+when enabled, and must only be enabled after the account owner verifies image-input
+support and reviews billing. A single frame cannot verify all motion or events in a
+clip; uncertain findings are valid. Review never regenerates a scene or triggers
+additional video generation. Human review remains recommended for factual accuracy,
+visual details, captions, and creative fit.
