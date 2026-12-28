@@ -251,3 +251,24 @@ def test_final_quality_check_does_not_fail_on_advisory_warnings(monkeypatch):
     report = video_render.validate_rendered_mp4(b"\x00" * 8 + b"ftyp" + b"x" * 1100, 1)
     assert report["status"] == "passed_with_warnings"
     assert any("No audio track" in warning for warning in report["warnings"])
+
+
+def test_renderer_ducks_background_music_under_narration(monkeypatch):
+    calls = []
+    fake_ffmpeg = SimpleNamespace(get_ffmpeg_exe=lambda: "ffmpeg-test")
+    monkeypatch.setitem(sys.modules, "imageio_ffmpeg", fake_ffmpeg)
+
+    def fake_run(command, check, capture_output, timeout):
+        calls.append(command)
+        with open(command[-1], "wb") as output:
+            output.write(b"rendered")
+
+    monkeypatch.setattr(video_render.subprocess, "run", fake_run)
+    result = video_render.render_video(
+        [b"clip-bytes"], "1280:720", b"voice", None, b"music"
+    )
+    assert result == b"rendered"
+    command = " ".join(calls[-1])
+    assert "sidechaincompress=threshold=0.03:ratio=8:attack=20:release=350" in command
+    assert "[bg][1:a]sidechaincompress" in command
+    assert "[narr][ducked]amix=inputs=2" in command
