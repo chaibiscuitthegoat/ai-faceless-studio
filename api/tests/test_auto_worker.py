@@ -392,3 +392,40 @@ def test_reconcile_final_export_reuses_persisted_asset_after_url_failure(tmp_pat
     assert job["details"]["download_url"] == f"https://private.example/{final_key}"
     assert "final_export_pending" not in job["details"]
 
+def test_final_export_recovery_rejects_existing_asset_with_mismatched_storage_key(tmp_path, monkeypatch):
+    from app import auto_runner, storage
+
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "final-mismatch.db")
+    monkeypatch.setenv("S3_BUCKET", "private-test-bucket")
+    storage.initialize()
+    now = "2026-12-28T12:00:00+00:00"
+    storage.create_project("project-mismatch", "Mismatch", "brief", now, "owner-mismatch")
+    final_id = "expected-final-asset"
+    expected_key = f"projects/project-mismatch/renders/{final_id}.mp4"
+    storage.create_asset({
+        "id": final_id, "project_id": "project-mismatch", "owner_id": "owner-mismatch",
+        "name": "Mismatched asset", "asset_type": "video",
+        "source_url": f"s3://private-test-bucket/{expected_key}",
+        "provider": "auto-studio-render", "prompt": "brief", "created_at": now,
+        "metadata": {"storage_key": "projects/another-project/renders/other.mp4",
+                     "content_type": "video/mp4", "size_bytes": 123},
+    })
+    storage.create_auto_job({
+        "id": "job-mismatch", "owner_id": "owner-mismatch", "prompt": "brief",
+        "style": "cinematic", "output_format": "youtube-short",
+        "status": "failed", "stage": "failed", "created_at": now, "updated_at": now,
+        "details": {"project_id": "project-mismatch", "final_export_pending": {
+            "asset_id": final_id, "storage_key": expected_key, "project_id": "project-mismatch",
+            "title": "Expected final", "prompt": "brief", "source_asset_ids": [],
+        }},
+    })
+    monkeypatch.setattr(auto_runner, "create_download_url",
+                        lambda _key: (_ for _ in ()).throw(AssertionError("must not sign mismatched asset")))
+
+    with pytest.raises(ValueError, match="does not match"):
+        asyncio.run(auto_runner.reconcile_archived_provider_tasks("job-mismatch", "owner-mismatch"))
+
+    job = storage.get_auto_job("job-mismatch", "owner-mismatch")
+    assert job["status"] == "failed"
+    assert "final_export_pending" in job["details"]
+
