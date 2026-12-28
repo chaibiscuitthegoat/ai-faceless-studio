@@ -33,6 +33,7 @@ def test_audio_provider_status_does_not_expose_credentials(monkeypatch):
         "provider": "OpenAI-compatible",
         "model": "tts-model",
         "mode": "text-to-speech",
+        "alignment_available": False,
     }
     assert "private-audio-key" not in str(status)
 
