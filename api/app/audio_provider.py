@@ -15,6 +15,7 @@ def audio_provider_status() -> dict[str, Any]:
         "provider": "OpenAI-compatible" if configured else None,
         "model": os.getenv("AUDIO_TTS_MODEL", "").strip() if configured else None,
         "mode": "text-to-speech" if configured else "setup",
+        "alignment_available": bool(configured and os.getenv("AUDIO_ALIGNMENT_MODEL", "").strip()),
     }
 
 
@@ -41,6 +42,83 @@ async def synthesize_speech(text: str, voice: str = "alloy", response_format: st
     if not body or len(body) > 25 * 1024 * 1024:
         raise ValueError("Audio provider returned empty or oversized audio.")
     return body, selected_format
+
+
+
+async def align_speech(audio_bytes: bytes, filename: str = "narration.mp3") -> list[dict[str, Any]]:
+    """Request word timestamps from an explicitly configured OpenAI-compatible transcription model."""
+    status = audio_provider_status()
+    model = os.getenv("AUDIO_ALIGNMENT_MODEL", "").strip()
+    if not status["configured"] or not model:
+        raise AudioProviderNotConfigured("Word alignment is not configured.")
+    if not isinstance(audio_bytes, bytes) or not audio_bytes or len(audio_bytes) > 25 * 1024 * 1024:
+        raise ValueError("Narration audio is empty or exceeds the 25 MB alignment limit.")
+    base_url = os.getenv("AUDIO_API_BASE_URL", "").strip().rstrip("/")
+    api_key = os.getenv("AUDIO_API_KEY", "").strip()
+    async with httpx.AsyncClient(timeout=180) as client:
+        response = await client.post(
+            f"{base_url}/audio/transcriptions",
+            headers={"Authorization": f"Bearer {api_key}"},
+            data={"model": model, "response_format": "verbose_json",
+                  "timestamp_granularities[]": "word"},
+            files={"file": (filename[:120], audio_bytes, "audio/mpeg")},
+        )
+        response.raise_for_status()
+    payload = response.json()
+    words = payload.get("words") if isinstance(payload, dict) else None
+    if not isinstance(words, list) or not words:
+        raise ValueError("The alignment provider did not return word-level timestamps.")
+    result = []
+    for item in words[:2000]:
+        if not isinstance(item, dict):
+            continue
+        try:
+            start, end = float(item["start"]), float(item["end"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        word = " ".join(str(item.get("word") or "").split())[:80]
+        if word and 0 <= start < end <= 3600:
+            result.append({"word": word, "start": start, "end": end})
+    if not result:
+        raise ValueError("The alignment provider returned no valid word timestamps.")
+    return result
+
+
+def create_word_aligned_srt(words: list[dict[str, Any]], max_words: int = 7,
+                            max_characters: int = 42) -> str:
+    """Group real word timestamps into readable subtitle cues."""
+    def stamp(seconds: float) -> str:
+        total_ms = max(0, round(seconds * 1000))
+        hours, remainder = divmod(total_ms, 3_600_000)
+        minutes, remainder = divmod(remainder, 60_000)
+        whole_seconds, milliseconds = divmod(remainder, 1000)
+        return f"{hours:02d}:{minutes:02d}:{whole_seconds:02d},{milliseconds:03d}"
+
+    entries = []
+    group = []
+    last_end = 0.0
+    for item in words[:2000]:
+        try:
+            start, end = float(item["start"]), float(item["end"])
+            word = " ".join(str(item.get("word") or "").split())
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not word or start < 0 or end <= start or start < last_end:
+            continue
+        candidate = " ".join([row["word"] for row in group] + [word])
+        if group and (len(group) >= max_words or len(candidate) > max_characters):
+            entries.append(group)
+            group = []
+        group.append({"word": word, "start": start, "end": end})
+        last_end = end
+    if group:
+        entries.append(group)
+    return "\\n\\n".join(
+        f"{index}\\n{stamp(group[0]['start'])} --> {stamp(group[-1]['end'])}\\n"
+        + " ".join(row["word"] for row in group)
+        for index, group in enumerate(entries, 1)
+    ) + ("\\n" if entries else "")
+
 
 
 def create_srt(segments: list[dict[str, Any]], characters_per_second: float = 14.0) -> str:
