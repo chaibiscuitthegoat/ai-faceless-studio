@@ -559,3 +559,48 @@ YouTube Intelligence combines owner-authorized channel history, per-video YouTub
 - Private channel analytics are internal planning context only. Prompts explicitly prohibit exposing private metrics or private video-performance details in public-facing titles, hooks, scripts, and briefs.
 - AI-generated recommendations distinguish observed signals from hypotheses; retention and views-per-day are descriptive, not causal proof or guaranteed outcomes.
 - Google OAuth, YouTube Data API, Analytics access, and AI provider configuration must be provisioned by the account owner in server-side environment settings. No channel was connected or modified as part of this implementation.
+
+
+## Phase 10 — Professional export quality
+
+Auto Studio and manual exports now use a configurable FFmpeg encoder profile:
+
+- `draft`: faster encoding and smaller working files.
+- `balanced`: default quality/speed trade-off.
+- `high`: slower encoding with a higher-quality H.264 target.
+- Configure with `AUTO_STUDIO_RENDER_QUALITY=draft|balanced|high`.
+- Existing integrity, full-decode, black-frame, freeze-frame and audio-level checks remain in place. These checks are advisory where creative intent may include fades or still shots; they do not replace a human review or semantic scene validation.
+- The encoder profile cannot restore detail absent from source clips. Provider output resolution and source quality still matter.
+
+## Phase 11 — Natural-language production refinement
+
+The authenticated `POST /api/projects/{project_id}/refine` endpoint accepts an editing instruction and returns a structured production-board revision. It preserves scene count, scene order and existing asset links; validates durations and transition names; and previews changes without saving by default. Send `apply=true` to save the validated revision. The Production Pipeline includes a preview-first AI refinement panel. Approval currently asks the model to produce the same revision again before saving; review the returned result and saved board.
+
+## Phase 12 — Pluggable video-provider infrastructure
+
+Video Studio and Auto Studio route through `api/app/video_provider_router.py`.
+
+- `VIDEO_PROVIDER=runway` selects the existing Runway Developer API adapter.
+- `VIDEO_PROVIDER=gateway` selects the normalized gateway adapter.
+- The gateway contract is `POST /videos/generations` with `model`, `prompt`, and `ratio`, returning `task_id` or `id`; and `GET /videos/tasks/{task_id}`, returning `status` and an optional `output_url`.
+- Configure `VIDEO_GATEWAY_BASE_URL`, `VIDEO_GATEWAY_API_KEY`, and `VIDEO_GATEWAY_MODEL` on the API server. Remote gateway URLs must use HTTPS.
+- Configure exact trusted output hosts in `VIDEO_GATEWAY_OUTPUT_HOSTS`. Redirects are disabled and output hosts are allowlisted before download.
+- The gateway is a normalized integration point, not a direct built-in Kling/Higgsfield/Replicate adapter. A gateway service must implement the documented contract and wrap a provider whose own terms and billing have been reviewed. Runway remains the only direct vendor adapter currently included.
+
+## Phase 13 — YouTube publishing preparation
+
+The Production Pipeline can prepare a YouTube upload package from a privately archived final MP4, including a title, description, tags, privacy preference and optional thumbnail reference. `POST /api/youtube/publish-package` validates ownership and returns a signed download link and metadata package.
+
+**Actual publishing is intentionally disabled.** The current Google OAuth connection requests read-only scopes. Enabling upload would require explicit channel-owner approval, a separate OAuth consent flow for YouTube upload scope, updated token storage/consent handling, and a deliberate publish confirmation. This release does not request write access, upload media, change thumbnails, or modify channel metadata. A package marked prepared is not a published video.
+
+## Phase 14 — Mobile and accessibility polish
+
+The responsive workspace adds mobile-safe-area spacing, single-column layouts on narrow screens, larger touch controls, focus-visible keyboard outlines, overflow handling for generated text, and reduced-motion support. These CSS changes improve responsive behavior but do not constitute device-by-device QA; test supported browsers and real phones before launch.
+
+## Phase 15 — Production readiness
+
+- `GET /health/live` reports whether the API process is responding.
+- `GET /health/ready` checks database connectivity and core authentication configuration, and reports safe readiness metadata for optional AI, media-storage, video and audio services. It never returns credentials.
+- The readiness endpoint returns HTTP 503 when the database or Supabase authentication configuration is unavailable. Optional media-generation services may remain disabled.
+- Production launch still requires the deployment owner to configure Supabase, private object storage, a shared PostgreSQL database, worker processes, provider credentials, trusted output hosts, HTTPS, CORS origins, backups, monitoring and recovery procedures.
+- CI tests and builds do not prove a live deployment. No production database, cloud bucket, worker fleet, provider billing account or YouTube channel was provisioned by this repository change.
