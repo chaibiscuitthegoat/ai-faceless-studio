@@ -61,6 +61,26 @@ Readiness requires the database and Supabase URL configuration. Provider readine
 - Stop without deleting database data: `docker compose down`
 - Destructive database-volume removal (only after a verified backup): `docker compose down -v`
 
+### PostgreSQL backup and restore
+
+Run these commands from the repository root while the Compose database is running:
+
+```bash
+bash scripts/backup-postgres.sh
+```
+
+The script writes a custom-format `.dump` file under `backups/`, restricts local permissions, and writes a SHA-256 checksum beside it. Copy backups off the host to encrypted, access-controlled storage; a backup left only on the same machine does not protect against host loss. Retain multiple generations according to the deployment's recovery requirements.
+
+To restore, first stop API and worker writes, then supply the exact dump path and explicit confirmation:
+
+```bash
+docker compose stop api worker
+bash scripts/restore-postgres.sh backups/ai-faceless-studio-YYYYMMDDTHHMMSSZ.dump --confirm
+docker compose up -d api worker
+```
+
+Restore verifies the adjacent checksum and uses PostgreSQL custom-format restore with clean/if-exists options. It changes the configured database and can replace existing objects; only use a trusted backup during a planned recovery window. Verify API health, application records and media references before reopening traffic. The scripts do not upload backups off-host, encrypt backup files, schedule jobs, or prove a successful recovery test; configure those operational controls separately.
+
 Back up PostgreSQL regularly and test restoration. Configure external TLS termination, firewall rules, domain routing, log retention, alerting, object-storage lifecycle/backup policies, and secret rotation before public launch. Do not expose PostgreSQL publicly.
 
 ## Important limitations
