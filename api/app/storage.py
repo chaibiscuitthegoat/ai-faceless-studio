@@ -44,6 +44,24 @@ def connect():
         except ImportError as exc:
             raise RuntimeError("DATABASE_URL is configured but psycopg is not installed. Install api requirements.") from exc
         return PostgresConnection(psycopg.connect(database_url, row_factory=dict_row))
+    database_host = os.getenv("DATABASE_HOST", "").strip()
+    if database_host:
+        required = {
+            "dbname": os.getenv("DATABASE_NAME", "").strip(),
+            "user": os.getenv("DATABASE_USER", "").strip(),
+            "password": os.getenv("DATABASE_PASSWORD", ""),
+        }
+        if not all(required.values()):
+            raise RuntimeError("DATABASE_HOST requires DATABASE_NAME, DATABASE_USER, and DATABASE_PASSWORD.")
+        try:
+            port = int(os.getenv("DATABASE_PORT", "5432"))
+        except ValueError as exc:
+            raise RuntimeError("DATABASE_PORT must be a valid integer.") from exc
+        if not 1 <= port <= 65535:
+            raise RuntimeError("DATABASE_PORT must be between 1 and 65535.")
+        return PostgresConnection(psycopg.connect(
+            host=database_host, port=port, **required, row_factory=dict_row
+        ))
     connection = sqlite3.connect(Path(os.getenv('DATABASE_PATH', str(DB_PATH))))
     connection.row_factory = sqlite3.Row
     return connection
