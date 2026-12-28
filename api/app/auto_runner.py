@@ -362,7 +362,7 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
                 sound_effect_assets.append(effect_asset)
                 sound_effect_tracks.append({
                     "audio": effect_bytes, "start_seconds": scene_timing["scenes"][scene_index]["start_seconds"],
-                    "gain": 0.28,
+                    "scene_number": scene_index + 1, "gain": 0.28,
                 })
         review_status = visual_review_status()
         visual_review = {"status": "not_run", "reason": "Visual review is disabled or its separate vision model is not configured.", "regeneration_triggered": False}
@@ -411,8 +411,9 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
                 board_item["duration_seconds"] = timing["duration_seconds"]
                 board_item["timeline_start_seconds"] = timing["start_seconds"]
                 board_item["adaptive_hold_seconds"] = scene_extension_seconds[timing["scene_number"] - 1]
-            for effect_track, timing in zip(sound_effect_tracks, scene_timing["scenes"]):
-                effect_track["start_seconds"] = timing["start_seconds"]
+            for effect_track in sound_effect_tracks:
+                scene_number = int(effect_track.get("scene_number", 1))
+                effect_track["start_seconds"] = scene_timing["scenes"][scene_number - 1]["start_seconds"]
             save_production_board(project_id, owner_id, f"{title} — Auto Production", "in-production",
                 board_items, f"Style: {style}\\nOutput: {output_format}\\n\\n{plan.get('summary','')}", _now())
         narration_text = ""
