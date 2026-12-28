@@ -948,7 +948,7 @@ export default function Home() {
     if (!videoTask?.task_id) return;
     setVideoBusy(true);
     try {
-      const response = await apiFetch(API + `/api/video/tasks/${videoTask.task_id}`);
+      const response = await apiFetch(API + `/api/video/tasks/${videoTask.task_id}?provider=${encodeURIComponent(videoTask.provider)}`);
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Could not retrieve video task.");
       setVideoTask(current => current ? { ...current, ...data } : data);
@@ -960,7 +960,7 @@ export default function Home() {
     if (!videoTask?.task_id || videoTask.status !== "SUCCEEDED") return;
     setVideoBusy(true); setNotice("");
     try {
-      const response = await apiFetch(API + `/api/video/tasks/${videoTask.task_id}/archive`, {
+      const response = await apiFetch(API + `/api/video/tasks/${videoTask.task_id}/archive?provider=${encodeURIComponent(videoTask.provider)}`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ project_id: selectedProjectId || null })
       });
