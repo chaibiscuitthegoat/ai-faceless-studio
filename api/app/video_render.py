@@ -80,7 +80,7 @@ def probe_audio_duration(audio: bytes, suffix: str = "mp3") -> float:
         except subprocess.TimeoutExpired as exc:
             raise VideoRenderError("Narration duration measurement timed out.") from exc
         output = (result.stderr or b"").decode("utf-8", errors="replace")
-        match = re.search(r"Duration:\\s*(\\d+):(\\d+):(\\d+(?:\\.\\d+)?)", output)
+        match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", output)
         if not match:
             raise VideoRenderError("The narration audio duration could not be read.")
         hours, minutes, seconds = match.groups()
@@ -128,7 +128,10 @@ def render_video(
         raise ValueError("Unsupported render aspect ratio.")
     if transition not in {"cut", "fade", "crossfade"}:
         raise ValueError("Unsupported scene transition. Choose cut, fade, or crossfade.")
-    if clip_durations is not None and (len(clip_durations) != len(clips) or any(not 0.1 <= float(value) <= 600 for value in clip_durations)):\n        raise ValueError("Clip durations must contain one valid duration per source clip.")\n    if not math.isfinite(float(video_extension_seconds)) or not 0 <= float(video_extension_seconds) <= 600:\n        raise ValueError("Video extension must be between 0 and 600 seconds.")
+    if clip_durations is not None and (len(clip_durations) != len(clips) or any(not 0.1 <= float(value) <= 600 for value in clip_durations)):
+        raise ValueError("Clip durations must contain one valid duration per source clip.")
+    if not math.isfinite(float(video_extension_seconds)) or not 0 <= float(video_extension_seconds) <= 600:
+        raise ValueError("Video extension must be between 0 and 600 seconds.")
     if sum(map(len, clips)) > MAX_RENDER_INPUT_BYTES:
         raise ValueError("Combined video inputs exceed the 1 GB render limit.")
     if audio is not None and len(audio) > MAX_AUDIO_BYTES:
@@ -234,7 +237,12 @@ def render_video(
             subtitle_path.write_text(subtitles_srt, encoding="utf-8")
             command.extend(["-i", str(subtitle_path)])
             subtitle_index = input_index
-        command.extend(["-map", "0:v:0"])\n        if video_extension_seconds > 0.05:\n            command.extend(["-vf", f"tpad=stop_mode=clone:stop_duration={float(video_extension_seconds):.3f}",\n                            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"])\n        else:\n            command.extend(["-c:v", "copy"])
+        command.extend(["-map", "0:v:0"])
+        if video_extension_seconds > 0.05:
+            command.extend(["-vf", f"tpad=stop_mode=clone:stop_duration={float(video_extension_seconds):.3f}",
+                            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"])
+        else:
+            command.extend(["-c:v", "copy"])
         if effects:
             filters = []
             mix_labels = []
