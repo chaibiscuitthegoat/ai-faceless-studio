@@ -134,3 +134,12 @@ Check API readiness from inside the API container:
     docker compose -f docker-compose.yml -f docker-compose.production.yml exec api python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health/ready').read().decode())"
 
 The base docker-compose.yml remains available for local development without the production overlay. A successful Compose validation is not proof of a live deployment; DNS, certificates, server firewall, credentials and service health still require real-environment verification.
+
+
+### Public production smoke checks
+
+After DNS and HTTPS are working and the API reports ready, run the public smoke check from a machine outside the server:
+
+    BASE_URL=https://your-real-hostname.example bash scripts/smoke-production.sh
+
+The script checks the web root, API liveness, API readiness, and the public /api route. It requires an HTTPS origin only and does not disable certificate verification. A failed readiness check is a deployment blocker to investigate, not a reason to bypass TLS or ignore the status. The script does not authenticate, test paid providers, create media, or publish to YouTube.
