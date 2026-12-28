@@ -373,25 +373,73 @@ async def rebuild_final_after_scene_retry(job_id: str, owner_id: str, scene_numb
             and subtitle_asset.get("source_url") == f"s3://{bucket}/{subtitle_key}"):
         subtitles_text = (await asyncio.to_thread(download_bytes, subtitle_key)).decode("utf-8")
     ratio = "720:1280" if job.get("output_format") in ("youtube-short", "social-reel", "story-video") else "1280:720"
-    rebuilt = await asyncio.to_thread(render_video, replacement_clips, ratio, preserved_audio,
-        subtitles_text, transition="fade",
-        quality_profile=os.getenv("AUTO_STUDIO_RENDER_QUALITY", "balanced").strip().lower() or "balanced")
-    quality = await asyncio.to_thread(validate_rendered_mp4, rebuilt, len(replacement_clips))
-    final_id = str(uuid4())
+    source_fingerprint = hashlib.sha256("|".join(source_asset_ids).encode("utf-8")).hexdigest()
+    checkpoint = retry.get("final_rebuild_checkpoint") or {}
+    checkpoint_valid = (
+        isinstance(checkpoint, dict)
+        and checkpoint.get("source_fingerprint") == source_fingerprint
+        and checkpoint.get("project_id") == project_id
+        and isinstance(checkpoint.get("asset_id"), str)
+        and checkpoint.get("storage_key") == f"projects/{project_id}/renders/{checkpoint.get('asset_id')}.mp4"
+    )
+    final_id = checkpoint["asset_id"] if checkpoint_valid else str(uuid4())
     final_key = f"projects/{project_id}/renders/{final_id}.mp4"
-    await asyncio.to_thread(upload_bytes, final_key, rebuilt, "video/mp4")
-    final_asset = create_asset({
-        "id": final_id, "project_id": project_id,
-        "name": str(old_final.get("name") or "Auto Studio — Final MP4") + " — updated",
-        "asset_type": "video", "source_url": f"s3://{bucket}/{final_key}",
-        "provider": "auto-studio-render", "prompt": str(job.get("prompt") or ""),
-        "created_at": _now(),
-        "metadata": {"storage_key": final_key, "content_type": "video/mp4",
-                     "size_bytes": len(rebuilt), "durable": True, "rendered": True,
-                     "source_asset_ids": source_asset_ids,
-                     "sha256": hashlib.sha256(rebuilt).hexdigest()},
-        "owner_id": owner_id,
-    })
+    expected_source_url = f"s3://{bucket}/{final_key}"
+    final_asset = get_asset(final_id, owner_id) if checkpoint_valid else None
+    rebuilt = None
+    quality = None
+    expected_hash = str(checkpoint.get("sha256") or "") if checkpoint_valid else ""
+    if final_asset is not None:
+        metadata = final_asset.get("metadata") or {}
+        if (final_asset.get("project_id") != project_id
+                or final_asset.get("source_url") != expected_source_url
+                or metadata.get("storage_key") != final_key
+                or metadata.get("content_type") != "video/mp4"
+                or (expected_hash and metadata.get("sha256") != expected_hash)):
+            raise ValueError("Existing rebuilt final asset does not match its recovery checkpoint.")
+        quality = metadata.get("quality_report") or {"status": "passed", "recovered_existing_asset": True}
+    elif expected_hash:
+        # The upload may have completed before the process stopped. Reuse only
+        # bytes matching the persisted checksum; never create another render key.
+        rebuilt = await asyncio.to_thread(download_bytes, final_key)
+        if hashlib.sha256(rebuilt).hexdigest() != expected_hash:
+            raise ValueError("Stored rebuilt final MP4 does not match its recovery checkpoint.")
+        quality = await asyncio.to_thread(validate_rendered_mp4, rebuilt, len(replacement_clips))
+    else:
+        rebuilt = await asyncio.to_thread(render_video, replacement_clips, ratio, preserved_audio,
+            subtitles_text, transition="fade",
+            quality_profile=os.getenv("AUTO_STUDIO_RENDER_QUALITY", "balanced").strip().lower() or "balanced")
+        quality = await asyncio.to_thread(validate_rendered_mp4, rebuilt, len(replacement_clips))
+        expected_hash = hashlib.sha256(rebuilt).hexdigest()
+        checkpoint = {"asset_id": final_id, "storage_key": final_key, "project_id": project_id,
+                      "source_fingerprint": source_fingerprint, "sha256": expected_hash,
+                      "size_bytes": len(rebuilt), "quality_report": quality,
+                      "created_at": _now()}
+        retry["final_rebuild_checkpoint"] = checkpoint
+        retries[str(scene_number)] = retry
+        details["scene_retries"] = retries
+        update_auto_job(job_id, owner_id, {"details": details, "updated_at": _now(),
+            "message": "Final MP4 rebuild checkpoint saved; completing private export.",
+            "stage": "scene_retry_export_checkpointed"})
+    if final_asset is None:
+        if rebuilt is None:
+            # Recover uploaded bytes from the deterministic checkpoint above.
+            rebuilt = await asyncio.to_thread(download_bytes, final_key)
+        else:
+            await asyncio.to_thread(upload_bytes, final_key, rebuilt, "video/mp4")
+        final_asset = create_asset({
+            "id": final_id, "project_id": project_id,
+            "name": str(old_final.get("name") or "Auto Studio — Final MP4") + " — updated",
+            "asset_type": "video", "source_url": expected_source_url,
+            "provider": "auto-studio-render", "prompt": str(job.get("prompt") or ""),
+            "created_at": _now(),
+            "metadata": {"storage_key": final_key, "content_type": "video/mp4",
+                         "size_bytes": len(rebuilt), "durable": True, "rendered": True,
+                         "source_asset_ids": source_asset_ids,
+                         "sha256": expected_hash, "quality_report": quality,
+                         "auto_job_id": job_id, "recovered_scene_retry_export": True},
+            "owner_id": owner_id,
+        })
     download_url = await asyncio.to_thread(create_download_url, final_key)
     retry.update({"final_video_rebuild_required": False, "final_asset_id": final_id,
                   "final_video_rebuilt_at": _now()})
