@@ -1,0 +1,151 @@
+"""Opt-in, advisory visual review of generated scene samples.
+
+No provider call occurs unless AUTO_STUDIO_VISUAL_REVIEW_ENABLED=true and a
+separate AI_VISION_MODEL is configured. Findings never trigger regeneration.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+
+import httpx
+
+
+class VisualReviewError(Exception):
+    pass
+
+
+def visual_review_status() -> dict:
+    enabled = os.getenv("AUTO_STUDIO_VISUAL_REVIEW_ENABLED", "").strip().lower() == "true"
+    configured = all(os.getenv(k, "").strip() for k in ("AI_BASE_URL", "AI_API_KEY", "AI_VISION_MODEL"))
+    return {
+        "enabled": enabled,
+        "configured": configured,
+        "available": enabled and configured,
+        "mode": "sampled_advisory_review" if enabled and configured else "disabled_or_not_configured",
+    }
+
+
+def extract_scene_frame(video_bytes: bytes, timestamp_seconds: float = 1.0) -> bytes:
+    """Extract one scaled JPEG sample; never writes user media outside a temp directory."""
+    if not isinstance(video_bytes, bytes) or len(video_bytes) < 1024:
+        raise VisualReviewError("A scene sample is missing or too small.")
+    try:
+        import imageio_ffmpeg
+        ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception as exc:
+        raise VisualReviewError("FFmpeg is unavailable for visual review.") from exc
+    with tempfile.TemporaryDirectory(prefix="faceless-visual-review-") as directory:
+        source = Path(directory) / "scene.mp4"
+        source.write_bytes(video_bytes)
+        command = [
+            ffmpeg, "-v", "error", "-ss", str(max(0.0, timestamp_seconds)),
+            "-i", str(source), "-frames:v", "1", "-vf", "scale=512:-2",
+            "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
+        ]
+        try:
+            result = subprocess.run(command, check=True, capture_output=True, timeout=60)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+            raise VisualReviewError("Could not extract a visual sample from a generated scene.") from exc
+    frame = result.stdout
+    if not frame.startswith(b"\xff\xd8") or len(frame) < 256:
+        raise VisualReviewError("The generated scene did not produce a valid JPEG sample.")
+    return frame
+
+
+def _parse_review(content: str, scene_count: int) -> dict:
+    raw = content.strip()
+    if raw.startswith("```"):
+        raw = raw.split("\n", 1)[-1]
+        if raw.endswith("```"):
+            raw = raw[:-3].strip()
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, TypeError) as exc:
+        raise VisualReviewError("The visual review provider returned invalid JSON.") from exc
+    rows = data.get("scenes") if isinstance(data, dict) else None
+    if not isinstance(rows, list) or len(rows) != scene_count:
+        raise VisualReviewError("The visual review did not return one result per scene.")
+    normalized = []
+    for expected, row in enumerate(rows, 1):
+        if not isinstance(row, dict) or row.get("scene_number") != expected:
+            raise VisualReviewError("The visual review returned mismatched scene numbers.")
+        status = row.get("status")
+        if status not in {"looks_aligned", "needs_attention", "uncertain"}:
+            raise VisualReviewError("The visual review returned an unsupported scene status.")
+        findings = row.get("findings", [])
+        if not isinstance(findings, list):
+            findings = []
+        normalized.append({
+            "scene_number": expected,
+            "status": status,
+            "findings": [str(x)[:240] for x in findings[:4]],
+            "suggested_fix": str(row.get("suggested_fix") or "")[:400],
+        })
+    return {
+        "status": "completed",
+        "method": "one representative frame per scene",
+        "review_scope": "advisory; sampled frames may miss events elsewhere in each clip",
+        "scenes": normalized,
+        "regeneration_triggered": False,
+    }
+
+
+async def review_scenes(prompt: str, scenes: list[dict], clips: list[bytes]) -> dict:
+    status = visual_review_status()
+    if not status["available"]:
+        return {
+            "status": "not_run",
+            "reason": "Visual review is disabled or its separate vision model is not configured.",
+            "regeneration_triggered": False,
+        }
+    if len(scenes) != len(clips) or not scenes:
+        raise VisualReviewError("Visual review requires one generated clip for every planned scene.")
+    samples = await __import__("asyncio").gather(*[
+        __import__("asyncio").to_thread(extract_scene_frame, clip)
+        for clip in clips
+    ])
+    content = [{
+        "type": "text",
+        "text": (
+            "Review these representative frames against the creator brief and ordered scene directions. "
+            "Return ONLY JSON: {\\"scenes\\":[{\\"scene_number\\":1,\\"status\\":\\"looks_aligned|needs_attention|uncertain\\","
+            "\\"findings\\":[\\"short observation\\"],\\"suggested_fix\\":\\"brief correction\\\"}]}. "
+            "Use uncertain when a still frame cannot establish the requested action. Do not infer unseen events. "
+            "Assess subject, setting, style, continuity clues, visible text, and obvious exclusions. "
+            "Brief: " + prompt[:4000] + "\\nScene directions: " +
+            json.dumps([{"scene_number": i, "title": str(s.get("step", ""))[:120],
+                         "direction": str(s.get("action", ""))[:700]}
+                        for i, s in enumerate(scenes, 1)], ensure_ascii=False)
+        ),
+    }]
+    for index, frame in enumerate(samples, 1):
+        encoded = base64.b64encode(frame).decode("ascii")
+        content.append({
+            "type": "image_url",
+            "image_url": {"url": "data:image/jpeg;base64," + encoded, "detail": "low"},
+        })
+    payload = {
+        "model": os.getenv("AI_VISION_MODEL", "").strip(),
+        "temperature": 0,
+        "messages": [{"role": "user", "content": content}],
+    }
+    async with httpx.AsyncClient(timeout=90) as client:
+        response = await client.post(
+            os.getenv("AI_BASE_URL", "").strip().rstrip("/") + "/chat/completions",
+            headers={"Authorization": "Bearer " + os.getenv("AI_API_KEY", "").strip(),
+                     "Content-Type": "application/json"},
+            json=payload,
+        )
+        response.raise_for_status()
+    data = response.json()
+    answer = data.get("choices", [{}])[0].get("message", {}).get("content")
+    if isinstance(answer, list):
+        answer = "".join(part.get("text", "") for part in answer if isinstance(part, dict))
+    if not isinstance(answer, str) or not answer.strip():
+        raise VisualReviewError("The vision provider returned an empty review.")
+    return _parse_review(answer, len(scenes))
