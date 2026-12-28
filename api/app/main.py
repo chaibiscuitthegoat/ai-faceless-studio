@@ -38,7 +38,7 @@ load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 async def _auto_job_worker(worker_id: str):
     from .auto_runner import run_auto_job
     while True:
-        job = claim_next_auto_job(worker_id, lease_seconds=1800)
+        job = claim_next_auto_job(worker_id, lease_seconds=7200)
         if job is None:
             await asyncio.sleep(2)
             continue
