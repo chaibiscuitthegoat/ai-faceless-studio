@@ -135,13 +135,17 @@ async def health_ready():
         checks["database"] = True
     except Exception:
         checks["database"] = False
+    try:
+        video_status = video_provider_status()
+    except (ValueError, RuntimeError):
+        video_status = {"status": "misconfigured"}
     critical = checks["database"] and checks["authentication"]
     status = "ready" if critical else "not_ready"
     return JSONResponse(
         status_code=200 if critical else 503,
         content={"status": status, "service": "ai-faceless-studio-api",
                  "checks": checks,
-                 "optional_services": {"video": video_provider_status(),
+                 "optional_services": {"video": video_status,
                                        "audio": audio_provider_status()},
                  "note": "Provider and storage checks expose readiness only, never credentials. Optional generation services may remain disabled until the account owner configures them."}
     )
@@ -1466,6 +1470,8 @@ async def youtube_publish_package(payload: YouTubePublishPackageRequest,
         value = " ".join(str(tag).split())[:30]
         if value and value not in clean_tags:
             clean_tags.append(value)
+    if not storage_status().get("configured"):
+        raise HTTPException(status_code=503, detail="Private media storage is not configured for upload-package downloads.")
     connection = youtube.status(owner_id)
     download_url = create_download_url(key)
     return {
