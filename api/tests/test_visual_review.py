@@ -48,7 +48,7 @@ def test_review_parser_normalizes_valid_scene_results():
     assert result["status"] == "completed"
     assert result["scenes"][0]["status"] == "needs_attention"
     assert result["regeneration_triggered"] is False
-    assert "sampled frames" in result["review_scope"]
+    assert "timestamp samples" in result["review_scope"]
     assert result["targeted_retry_plan"][0]["scene_number"] == 1
     assert result["approval_required_for_regeneration"] is True
 
