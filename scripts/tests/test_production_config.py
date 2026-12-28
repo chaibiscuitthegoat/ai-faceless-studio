@@ -1,9 +1,13 @@
-import sys
+import importlib.util
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from check_production_config import validate
+
+SCRIPT = Path(__file__).resolve().parents[1] / "check-production-config.py"
+SPEC = importlib.util.spec_from_file_location("check_production_config", SCRIPT)
+MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(MODULE)
+validate = MODULE.validate
 
 
 class ProductionConfigTests(unittest.TestCase):
