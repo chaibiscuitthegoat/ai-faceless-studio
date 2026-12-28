@@ -1,4 +1,4 @@
-from fastapi.testclient import TestClient
+import pytest\nfrom fastapi.testclient import TestClient
 
 from app import storage
 from app import main as main_module
@@ -411,4 +411,40 @@ def test_cross_account_project_asset_and_folder_isolation(tmp_path, monkeypatch)
         assert bob.delete(f"/api/assets/{asset_id}").status_code == 404
         assert bob.patch(f"/api/asset-folders/{folder_id}", json={"name": "Stolen"}).status_code == 404
         assert bob.delete(f"/api/asset-folders/{folder_id}").status_code == 404
+\n
+
+@pytest.mark.asyncio
+async def test_video_provider_tasks_are_private_to_creating_account(tmp_path, monkeypatch):
+    import pytest
+    from app.auth import require_user
+
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "video-task-owners.db")
+    storage.initialize()
+    provider_calls = []
+
+    async def fake_create_video_task(prompt, ratio):
+        return {"id": "provider-task-alice", "provider": "runway", "status": "queued"}
+
+    async def fake_get_video_task(task_id, provider=None):
+        provider_calls.append((task_id, provider))
+        return {"id": task_id, "status": "running"}
+
+    monkeypatch.setattr(main_module, "create_video_task", fake_create_video_task)
+    monkeypatch.setattr(main_module, "get_video_task", fake_get_video_task)
+    monkeypatch.setattr(main_module, "selected_video_provider", lambda: "runway")
+
+    app.dependency_overrides[require_user] = lambda: {"sub": "video-alice"}
+    with TestClient(app) as alice:
+        created = await alice.post("/api/video/generate", json={"prompt": "An original animated landscape"})
+        assert created.status_code == 200
+        assert created.json()["id"] == "provider-task-alice"
+        status = await alice.get("/api/video/tasks/provider-task-alice")
+        assert status.status_code == 200
+
+    app.dependency_overrides[require_user] = lambda: {"sub": "video-bob"}
+    with TestClient(app) as bob:
+        denied = await bob.get("/api/video/tasks/provider-task-alice")
+        assert denied.status_code == 404
+
+    assert provider_calls == [("provider-task-alice", "runway")]
 \n
