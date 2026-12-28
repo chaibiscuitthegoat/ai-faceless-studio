@@ -61,3 +61,32 @@ def test_auth_verification_fails_closed_without_supabase_url(monkeypatch):
     with pytest.raises(HTTPException) as error:
         auth.verify_access_token("not-a-token")
     assert error.value.status_code == 503
+
+def test_api_routes_require_authentication_unless_explicitly_public():
+    from app.main import app
+
+    public_api_routes = {
+        ("/api", "GET"),
+        ("/api/chat/status", "GET"),
+        ("/api/animation/plan", "POST"),
+        ("/api/audio/plan", "POST"),
+        ("/api/character/profile", "POST"),
+        ("/api/world/profile", "POST"),
+        ("/api/youtube/oauth/callback", "GET"),
+        ("/api/internal/youtube-monitor/run", "POST"),
+    }
+
+    unprotected = []
+    for route in app.routes:
+        methods = getattr(route, "methods", set()) or set()
+        path = getattr(route, "path", "")
+        if not path.startswith("/api"):
+            continue
+        for method in methods - {"HEAD", "OPTIONS"}:
+            if (path, method) in public_api_routes:
+                continue
+            dependencies = getattr(getattr(route, "dependant", None), "dependencies", [])
+            if not any(dependency.call is auth.require_user for dependency in dependencies):
+                unprotected.append(f"{method} {path}")
+
+    assert unprotected == [], "API routes missing require_user: " + ", ".join(sorted(unprotected))
