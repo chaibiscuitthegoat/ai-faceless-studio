@@ -232,3 +232,135 @@ def test_reconcile_route_accepts_completed_job_with_pending_final_scene_export(m
 
     assert response.status_code == 200
     assert response.json()["reconciliation"]["status"] == "scene_retry_reconciled"
+
+
+def _prepare_final_rebuild_case(monkeypatch, tmp_path, *, semantic_available=False):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "final-rebuild.db")
+    storage.initialize()
+    job = _completed_job()
+    details = job["details"]
+    details["final_asset"] = {
+        "id": "old-final", "name": "Original final",
+        "project_id": "project-1",
+        "source_url": "s3://private-media/projects/project-1/renders/old-final.mp4",
+        "metadata": {"storage_key": "projects/project-1/renders/old-final.mp4"},
+    }
+    details["subtitle_asset"] = {
+        "id": "captions", "project_id": "project-1",
+        "source_url": "s3://private-media/projects/project-1/renders/captions.srt",
+        "metadata": {"storage_key": "projects/project-1/renders/captions.srt"},
+    }
+    details["scene_retries"] = {"1": {
+        "status": "completed", "final_video_rebuild_required": True
+    }}
+    storage.update_auto_job("retry-job", "test-user", {"details": details})
+    monkeypatch.setenv("S3_BUCKET", "private-media")
+    monkeypatch.setattr(auto_runner, "visual_review_status",
+                        lambda: {"available": semantic_available})
+    monkeypatch.setattr(auto_runner, "get_production_board", lambda project_id, owner_id: {
+        "items": [{"scene_number": 1, "title": "Floating library",
+                   "description": "A library floats above a quiet sea.",
+                   "asset_ids": ["scene-asset"]}]
+    })
+    scene_asset = {
+        "id": "scene-asset", "project_id": "project-1", "asset_type": "video",
+        "provider": "runway",
+        "source_url": "s3://private-media/projects/project-1/videos/scene-asset.mp4",
+        "metadata": {"storage_key": "projects/project-1/videos/scene-asset.mp4"},
+    }
+    monkeypatch.setattr(auto_runner, "get_asset", lambda asset_id, owner_id: scene_asset)
+
+
+def test_final_scene_rebuild_preserves_audio_and_subtitles_and_archives_valid_mp4(monkeypatch, tmp_path):
+    _prepare_final_rebuild_case(monkeypatch, tmp_path)
+    downloaded = []
+
+    def fake_download(key):
+        downloaded.append(key)
+        return {
+            "projects/project-1/videos/scene-asset.mp4": b"scene-clip",
+            "projects/project-1/renders/old-final.mp4": b"old-final-mp4",
+            "projects/project-1/renders/captions.srt": b"1\\n00:00:00,000 --> 00:00:01,000\\nHello there\\n",
+        }[key]
+
+    monkeypatch.setattr(auto_runner, "download_bytes", fake_download)
+    monkeypatch.setattr(auto_runner, "extract_audio_track", lambda data: b"preserved-audio")
+    rendered = {}
+
+    def fake_render(clips, ratio, audio, subtitles, **kwargs):
+        rendered.update(clips=clips, ratio=ratio, audio=audio, subtitles=subtitles, kwargs=kwargs)
+        return b"rebuilt-valid-mp4"
+
+    monkeypatch.setattr(auto_runner, "render_video", fake_render)
+    monkeypatch.setattr(auto_runner, "validate_rendered_mp4",
+                        lambda data, count: {"status": "passed", "scene_count": count})
+    uploaded = {}
+    monkeypatch.setattr(auto_runner, "upload_bytes",
+                        lambda key, data, content_type: uploaded.update(key=key, data=data, content_type=content_type))
+    created = {}
+    monkeypatch.setattr(auto_runner, "create_asset", lambda payload: created.update(payload) or payload)
+    monkeypatch.setattr(auto_runner, "create_download_url", lambda key: "https://media.example/final.mp4")
+
+    result = asyncio.run(auto_runner.rebuild_final_after_scene_retry("retry-job", "test-user", 1))
+
+    assert result["status"] == "completed"
+    assert rendered["clips"] == [b"scene-clip"]
+    assert rendered["audio"] == b"preserved-audio"
+    assert "Hello there" in rendered["subtitles"]
+    assert rendered["ratio"] == "720:1280"
+    assert downloaded == [
+        "projects/project-1/videos/scene-asset.mp4",
+        "projects/project-1/renders/old-final.mp4",
+        "projects/project-1/renders/captions.srt",
+    ]
+    assert uploaded["data"] == b"rebuilt-valid-mp4"
+    assert uploaded["content_type"] == "video/mp4"
+    assert created["metadata"]["sha256"]
+    updated = storage.get_auto_job("retry-job", "test-user")
+    assert updated["details"]["scene_retries"]["1"]["final_video_rebuild_required"] is False
+    assert updated["details"]["final_asset_id"] == result["final_asset_id"]
+
+
+def test_final_scene_rebuild_rejects_untrusted_previous_final_storage_key(monkeypatch, tmp_path):
+    _prepare_final_rebuild_case(monkeypatch, tmp_path)
+    job = storage.get_auto_job("retry-job", "test-user")
+    job["details"]["final_asset"]["metadata"]["storage_key"] = "projects/project-2/renders/old.mp4"
+    storage.update_auto_job("retry-job", "test-user", {"details": job["details"]})
+
+    with pytest.raises(ValueError, match="previous final export"):
+        asyncio.run(auto_runner.rebuild_final_after_scene_retry("retry-job", "test-user", 1))
+
+
+def test_final_scene_rebuild_blocks_export_when_semantic_review_does_not_pass(monkeypatch, tmp_path):
+    _prepare_final_rebuild_case(monkeypatch, tmp_path, semantic_available=True)
+
+    async def failed_review(*args, **kwargs):
+        return {"status": "completed", "export_recommendation": "human_review"}
+
+    monkeypatch.setattr(auto_runner, "review_scenes", failed_review)
+    monkeypatch.setattr(auto_runner, "download_bytes", lambda key: b"scene-clip")
+    monkeypatch.setattr(auto_runner, "render_video",
+                        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("render must be blocked")))
+
+    result = asyncio.run(auto_runner.rebuild_final_after_scene_retry("retry-job", "test-user", 1))
+
+    assert result["status"] == "blocked_pending_review"
+    updated = storage.get_auto_job("retry-job", "test-user")
+    assert updated["details"]["scene_retries"]["1"]["final_video_rebuild_required"] is True
+    assert updated["details"]["scene_retries"]["1"]["semantic_gate"] == "blocked_pending_review"
+
+
+def test_final_scene_rebuild_keeps_rebuild_pending_when_render_or_upload_fails(monkeypatch, tmp_path):
+    _prepare_final_rebuild_case(monkeypatch, tmp_path)
+    monkeypatch.setattr(auto_runner, "download_bytes", lambda key: b"scene-clip" if "/videos/" in key else b"old-final")
+    monkeypatch.setattr(auto_runner, "extract_audio_track", lambda data: b"audio")
+    monkeypatch.setattr(auto_runner, "render_video", lambda *args, **kwargs: b"rebuilt-mp4")
+    monkeypatch.setattr(auto_runner, "validate_rendered_mp4", lambda data, count: {"status": "passed"})
+    monkeypatch.setattr(auto_runner, "upload_bytes",
+                        lambda *args: (_ for _ in ()).throw(RuntimeError("storage temporarily unavailable")))
+
+    with pytest.raises(RuntimeError, match="storage temporarily unavailable"):
+        asyncio.run(auto_runner.rebuild_final_after_scene_retry("retry-job", "test-user", 1))
+
+    updated = storage.get_auto_job("retry-job", "test-user")
+    assert updated["details"]["scene_retries"]["1"]["final_video_rebuild_required"] is True
