@@ -240,8 +240,17 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
         review_status = visual_review_status()
         visual_review = {"status": "not_run", "reason": "Visual review is disabled or its separate vision model is not configured.", "regeneration_triggered": False}
         if review_status["available"]:
-            _progress(job_id, owner_id, "running", "visual_review", 72, "Reviewing representative frames against the original brief.")
-            visual_review = await review_scenes(prompt, scenes, clips)
+            _progress(job_id, owner_id, "running", "visual_review", 72, "Reviewing multiple timestamps from each scene against the original brief.")
+            try:
+                visual_review = await review_scenes(prompt, scenes, clips)
+            except Exception as review_error:
+                # Visual review is advisory: a provider outage must not discard a completed render.
+                visual_review = {
+                    "status": "failed",
+                    "reason": str(review_error)[:300] or "Visual review could not be completed.",
+                    "regeneration_triggered": False,
+                    "approval_required_for_regeneration": True,
+                }
         _progress(job_id, owner_id, "running", "sound_design", 74, "Planning scene-by-scene sound effects.", {
             "visual_review": visual_review
         })
