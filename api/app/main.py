@@ -1311,3 +1311,33 @@ async def youtube_content_performance(days: int = 28, limit: int = 20, user: dic
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail="YouTube per-video analytics are unavailable. Confirm the channel's Analytics permissions and try again.") from exc
+
+
+class YouTubeTrendBriefRequest(BaseModel):
+    query: str = Field(min_length=2, max_length=100)
+    region: str = Field(default="IN", pattern="^[A-Z]{2}$")
+
+
+@app.post("/api/youtube/trend-brief", tags=["youtube"])
+async def youtube_trend_brief(payload: YouTubeTrendBriefRequest, user: dict = Depends(require_user)):
+    try:
+        research = await youtube.trends(payload.query.strip(), payload.region)
+        evidence = research.get("videos", [])[:12]
+        prompt = (
+            "Create a concise YouTube opportunity brief from this public search sample. "
+            "Identify recurring subject angles and explain what is evidenced versus uncertain. "
+            "Then propose 5 original video concepts with distinct hooks and one-sentence premises. "
+            "Do not copy titles, scripts, thumbnails, or creators' distinctive expression. "
+            "Do not claim guaranteed performance or treat views-per-day as causal proof. "
+            "Mention sample limitations. Return clear headings.\n"
+            "SEARCH QUERY: " + payload.query.strip() + "\n"
+            "PUBLIC SAMPLE: " + json.dumps(evidence, ensure_ascii=False)
+        )
+        answer, provider = await chat_reply([{"role": "user", "content": prompt}])
+        return {"research": research, "brief": answer, "provider": provider,
+                "concept_count": 5, "originality": "concepts are newly written; source titles are evidence only"}
+    except youtube.YouTubeNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="YouTube trend research is temporarily unavailable.") from exc
+
