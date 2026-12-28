@@ -353,7 +353,7 @@ async def remove_asset(asset_id: str, user: dict = Depends(require_user)):
 
 
 @app.get("/api/storage/status", tags=["assets"])
-async def get_storage_status():
+async def get_storage_status(user: dict = Depends(require_user)):
     return storage_status()
 
 
@@ -501,7 +501,7 @@ class ImageRequest(BaseModel):
 
 
 @app.get("/api/image/status", tags=["image-studio"])
-async def get_image_status():
+async def get_image_status(user: dict = Depends(require_user)):
     configured = all(os.getenv(name, "").strip() for name in ("IMAGE_API_BASE_URL", "IMAGE_API_KEY", "IMAGE_MODEL"))
     return {"configured": configured, "provider": "OpenAI-compatible" if configured else None, "model": os.getenv("IMAGE_MODEL", "").strip() if configured else None}
 
@@ -689,7 +689,7 @@ class VideoGenerateRequest(BaseModel):
 
 
 @app.get("/api/video/providers", tags=["video-studio"])
-async def video_providers():
+async def video_providers(user: dict = Depends(require_user)):
     return video_provider_status()
 
 
@@ -1198,7 +1198,7 @@ class SubtitleRequest(BaseModel):
 
 
 @app.get("/api/audio/status", tags=["audio-studio"])
-async def get_audio_status():
+async def get_audio_status(user: dict = Depends(require_user)):
     return audio_provider_status()
 
 
