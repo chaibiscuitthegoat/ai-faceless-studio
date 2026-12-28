@@ -1008,7 +1008,7 @@ async def director_plan(payload: PlanRequest, user: dict = Depends(require_user)
         brain = youtube_brain.build_context(user["sub"])
         context = youtube_brain.prompt_context(brain)
         plan, provider = await create_plan(payload.brief.strip(), context)
-        return {"plan": plan, "provider": provider, "channel_brain_used": bool(context)}
+        return {"plan": plan, "provider": provider, "channel_brain_used": bool(context and provider != "starter-planner")}
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail="The configured AI provider could not complete the plan. Check provider settings and try again.") from exc
     except (ValueError, KeyError, TypeError) as exc:
@@ -1145,7 +1145,7 @@ async def youtube_title_ideas(payload: YouTubeTitleRequest, user: dict = Depends
             profile_context
         )
         answer, provider = await chat_reply([{"role":"user","content":prompt}])
-        return {"ideas":answer,"provider":provider,"channel":overview["channel"]["title"],"based_on_recent_videos":len(recent),"channel_brain_used":bool(profile_context)}
+        return {"ideas":answer,"provider":provider,"channel":overview["channel"]["title"],"based_on_recent_videos":len(recent),"channel_brain_used":bool(profile_context and provider != "starter-chat")}
     except youtube.YouTubeNotConfigured as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except httpx.HTTPError as exc:
