@@ -722,6 +722,7 @@ async def video_task_status(task_id: str, provider: str | None = None, user: dic
 class ProductionRefineRequest(BaseModel):
     instruction: str = Field(min_length=5, max_length=3000)
     apply: bool = False
+    revision: dict | None = None
 
 
 @app.post("/api/projects/{project_id}/refine", tags=["production"])
@@ -746,14 +747,18 @@ async def refine_production_board(project_id: str, payload: ProductionRefineRequ
         "CURRENT BOARD: " + json.dumps({"title": board.get("title"), "notes": board.get("notes"),
                                          "items": original_items}, ensure_ascii=False)
     )
-    try:
-        answer, provider = await chat_reply([{"role": "user", "content": prompt}])
-        cleaned = answer.strip()
-        if cleaned.startswith("```"):
-            cleaned = cleaned.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
-        proposed = json.loads(cleaned)
-    except (httpx.HTTPError, json.JSONDecodeError, TypeError, ValueError) as exc:
-        raise HTTPException(status_code=502, detail="The AI provider did not return a valid structured production revision.") from exc
+    if payload.apply and isinstance(payload.revision, dict):
+        proposed = payload.revision
+        provider = "approved-preview"
+    else:
+        try:
+            answer, provider = await chat_reply([{"role": "user", "content": prompt}])
+            cleaned = answer.strip()
+            if cleaned.startswith("```"):
+                cleaned = cleaned.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+            proposed = json.loads(cleaned)
+        except (httpx.HTTPError, json.JSONDecodeError, TypeError, ValueError) as exc:
+            raise HTTPException(status_code=502, detail="The AI provider did not return a valid structured production revision.") from exc
     revised_items = proposed.get("items") if isinstance(proposed, dict) else None
     if not isinstance(revised_items, list) or len(revised_items) != len(original_items):
         raise HTTPException(status_code=502, detail="The proposed revision changed the scene count; no changes were saved.")
