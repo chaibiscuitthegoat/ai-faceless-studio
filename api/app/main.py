@@ -878,11 +878,11 @@ class VideoArchiveRequest(BaseModel):
 
 
 @app.post("/api/video/tasks/{task_id}/archive", tags=["video-studio"])
-async def archive_video_task(task_id: str, payload: VideoArchiveRequest, user: dict = Depends(require_user)):
+async def archive_video_task(task_id: str, payload: VideoArchiveRequest, provider: str | None = None, user: dict = Depends(require_user)):
     try:
-        task = await get_video_task(task_id)
+        task = await get_video_task(task_id, provider)
         if task.get("status") != "SUCCEEDED" or not task.get("output_url"):
-            raise HTTPException(status_code=409, detail="Only completed Runway videos can be archived.")
+            raise HTTPException(status_code=409, detail="Only completed videos can be archived.")
         if not storage_status()["configured"]:
             raise HTTPException(status_code=503, detail="Private media storage is not configured.")
         if payload.project_id and get_project(payload.project_id, user["sub"]) is None:
@@ -894,9 +894,9 @@ async def archive_video_task(task_id: str, payload: VideoArchiveRequest, user: d
         await asyncio.to_thread(upload_bytes, key, video_bytes, "video/mp4")
         asset = create_asset({
             "id": asset_id, "project_id": payload.project_id,
-            "name": f"Runway video {task_id[:12]}", "asset_type": "video",
+            "name": f"{task.get('provider', 'video').title()} video {task_id[:12]}", "asset_type": "video",
             "source_url": f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}",
-            "provider": "runway", "prompt": "",
+            "provider": task.get("provider", "runway"), "prompt": "",
             "created_at": datetime.now(timezone.utc).isoformat(),
             "metadata": {"storage_key": key, "content_type": "video/mp4", "size_bytes": len(video_bytes), "durable": True, "task_id": task_id},
             "owner_id": user["sub"],
@@ -904,13 +904,13 @@ async def archive_video_task(task_id: str, payload: VideoArchiveRequest, user: d
         download_url = await asyncio.to_thread(create_download_url, key)
         return {"asset": asset, "download_url": download_url, "stored": True}
     except VideoProviderNotConfigured as exc:
-        raise HTTPException(status_code=503, detail="Runway API is not configured.") from exc
+        raise HTTPException(status_code=503, detail="The selected video provider is not configured.") from exc
     except MediaStorageNotConfigured as exc:
         raise HTTPException(status_code=503, detail="Private media storage is not configured.") from exc
     except httpx.HTTPStatusError as exc:
-        raise HTTPException(status_code=502, detail=f"Could not retrieve the Runway video (HTTP {exc.response.status_code}).") from exc
+        raise HTTPException(status_code=502, detail=f"Could not retrieve the video (HTTP {exc.response.status_code}).") from exc
     except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail="Could not download the completed Runway video.") from exc
+        raise HTTPException(status_code=502, detail="Could not download the completed video.") from exc
     except ValueError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
