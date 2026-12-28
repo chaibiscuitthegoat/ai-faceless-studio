@@ -24,8 +24,9 @@ def test_dedicated_worker_claims_and_runs_one_persisted_job(monkeypatch):
     monkeypatch.setattr(worker, "run_auto_job", run)
     asyncio.run(worker.worker_loop(stop, worker_id="worker-test"))
 
-    assert calls[0] == ("claim", "worker-test", 7200)
-    assert calls[1] == ("run", "job-123", "owner-1", "Original short film", "cinematic", "youtube-short")
+    assert ("claim", "worker-test", 7200) in calls
+    assert ("run", "job-123", "owner-1", "Original short film", "cinematic", "youtube-short") in calls
+    assert any(item[0] == "heartbeat" and item[1] == "worker-test" for item in calls)
 
 
 def test_worker_uses_bounded_poll_and_lease_configuration(monkeypatch):
