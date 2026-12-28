@@ -46,6 +46,7 @@ jobs:
           python3 -m unittest discover -s scripts/tests -v
           docker compose config --quiet
           APP_DOMAIN=studio.example.com POSTGRES_PASSWORD=ci-only-placeholder-password docker compose -f docker-compose.yml -f docker-compose.production.yml config --quiet
+          APP_DOMAIN=studio.example.com POSTGRES_PASSWORD=ci-only-placeholder-password docker compose -f docker-compose.yml -f docker-compose.production.yml run --no-deps --rm caddy caddy validate --config /etc/caddy/Caddyfile
 
   container-build:
     runs-on: ubuntu-latest
