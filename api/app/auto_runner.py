@@ -1021,7 +1021,7 @@ async def run_approved_scene_retry(job_id: str, owner_id: str, scene_number: int
                 "provider": "auto-studio-render", "prompt": str(job.get("prompt") or ""), "created_at": _now(),
                 "metadata": {"storage_key": final_key, "content_type": "video/mp4", "size_bytes": len(rebuilt_bytes),
                              "durable": True, "rendered": True,
-                             "source_asset_ids": [row["asset_ids"][0] for row in ordered_items]},
+                             "source_asset_ids": [row["asset_ids"][0] for row in ordered_items],\n                             "sha256": hashlib.sha256(rebuilt_bytes).hexdigest()},
                 "owner_id": owner_id
             })
             rebuilt_url = await asyncio.to_thread(create_download_url, final_key)
