@@ -59,6 +59,11 @@ def connect():
             raise RuntimeError("DATABASE_PORT must be a valid integer.") from exc
         if not 1 <= port <= 65535:
             raise RuntimeError("DATABASE_PORT must be between 1 and 65535.")
+        try:
+            import psycopg
+            from psycopg.rows import dict_row
+        except ImportError as exc:
+            raise RuntimeError("Structured PostgreSQL settings are configured but psycopg is not installed. Install api requirements.") from exc
         return PostgresConnection(psycopg.connect(
             host=database_host, port=port, **required, row_factory=dict_row
         ))
