@@ -1074,8 +1074,8 @@ async def approve_auto_scene_retry(job_id: str, payload: AutoSceneRetryApproval,
         raise HTTPException(status_code=404, detail="That scene is not flagged in this visual review.")
     retries = details.get("scene_retries") or {}
     previous = retries.get(str(payload.scene_number)) or {}
-    if previous.get("status") in {"queued", "running", "completed"}:
-        raise HTTPException(status_code=409, detail="This scene already has an approved retry request.")
+    if previous and not (previous.get("status") == "failed" and previous.get("safe_to_retry") is True):
+        raise HTTPException(status_code=409, detail="A previous retry attempt exists. Reconcile or review its provider state before approving another generation.")
     retries[str(payload.scene_number)] = {"status": "queued", "approved_at": datetime.now(timezone.utc).isoformat()}
     details["scene_retries"] = retries
     update_auto_job(job_id, user["sub"], {"details": details, "updated_at": datetime.now(timezone.utc).isoformat(),
