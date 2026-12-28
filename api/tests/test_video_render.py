@@ -318,25 +318,34 @@ def test_renderer_rejects_invalid_visual_extension():
 
 
 def test_renderer_applies_per_scene_holds_before_crossfade(monkeypatch):
-    commands = []
-    monkeypatch.setattr(video_render.subprocess, "run", lambda command, **kwargs: commands.append(command))
-    monkeypatch.setattr(video_render, "_probe_file_duration", lambda ffmpeg, path: 5.0)
-    monkeypatch.setattr(video_render, "_validate_output", lambda path: b"rendered")
+    calls = []
+    monkeypatch.setitem(sys.modules, "imageio_ffmpeg", SimpleNamespace(get_ffmpeg_exe=lambda: "ffmpeg-test"))
+
+    def fake_run(command, check, capture_output, timeout):
+        calls.append(command)
+        with open(command[-1], "wb") as output:
+            output.write(b"rendered")
+
+    monkeypatch.setattr(video_render.subprocess, "run", fake_run)
     video_render.render_video(
         [b"scene-one", b"scene-two"], transition="crossfade",
         clip_durations=[5.0, 5.0], scene_extension_seconds=[1.0, 0.0],
     )
-    normalize_commands = [command for command in commands if "-vf" in command]
+    normalize_commands = [command for command in calls if "-vf" in command]
     assert len(normalize_commands) == 2
     assert "tpad=stop_mode=clone:stop_duration=1.000" in normalize_commands[0][normalize_commands[0].index("-vf") + 1]
     assert "tpad=stop_mode=clone" not in normalize_commands[1][normalize_commands[1].index("-vf") + 1]
-    join = next(command for command in commands if "-filter_complex" in command and "xfade=" in command[command.index("-filter_complex") + 1])
+    join = next(command for command in calls if "-filter_complex" in command and "xfade=" in command[command.index("-filter_complex") + 1])
     assert "offset=5.550" in join[join.index("-filter_complex") + 1]
 
 
 def test_renderer_rejects_invalid_per_scene_holds():
-    with pytest.raises(ValueError, match="one value between 0 and 10"):
+    try:
         video_render.render_video(
             [b"one", b"two"], transition="crossfade",
             scene_extension_seconds=[1.0],
         )
+    except ValueError as exc:
+        assert "one value between 0 and 10" in str(exc)
+    else:
+        raise AssertionError("Expected invalid scene extension list to be rejected.")
