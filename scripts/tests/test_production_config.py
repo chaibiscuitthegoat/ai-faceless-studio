@@ -57,6 +57,20 @@ class ProductionConfigTests(unittest.TestCase):
         errors, _ = validate(self.root, self.api)
         self.assertTrue(any("SUPABASE_SERVICE_ROLE_KEY" in item for item in errors))
 
+    def test_common_provider_api_key_in_root_env_fails(self):
+        self.root["OPENAI_API_KEY"] = "not-for-root-env"
+        errors, _ = validate(self.root, self.api)
+        self.assertTrue(any("OPENAI_API_KEY" in item for item in errors))
+
+    def test_database_url_in_root_env_fails(self):
+        self.root["DATABASE_URL"] = "postgresql://user:secret@db.example.com/studio"
+        errors, _ = validate(self.root, self.api)
+        self.assertTrue(any("DATABASE_URL" in item for item in errors))
+
+    def test_public_supabase_anon_key_is_allowed(self):
+        errors, _ = validate(self.root, self.api)
+        self.assertEqual(errors, [])
+
     def test_partial_storage_configuration_fails(self):
         self.api["S3_BUCKET"] = "private-bucket"
         errors, _ = validate(self.root, self.api)
