@@ -1060,8 +1060,10 @@ export default function Home() {
               <div><span className="eyebrow">RUNNING</span><h3>{operationsOverview?.jobs?.running ?? "—"}</h3></div>
               <div><span className="eyebrow">COMPLETED</span><h3>{operationsOverview?.jobs?.completed ?? "—"}</h3></div>
               <div><span className="eyebrow">FAILED</span><h3>{operationsOverview?.jobs?.failed ?? "—"}</h3></div>
+              <div><span className="eyebrow">CANCELLED</span><h3>{operationsOverview?.jobs?.cancelled ?? "—"}</h3></div>
+              <div><span className="eyebrow">INTERRUPTED</span><h3>{operationsOverview?.jobs?.interrupted ?? "—"}</h3></div>
             </div>
-            <p className="plan-footnote">Workers online: {operationsOverview?.workers?.active ?? "—"} · Workers processing: {operationsOverview?.workers?.running ?? "—"} · Oldest queued job: {operationsOverview?.oldest_queued_age_seconds == null ? "None" : Math.floor(operationsOverview.oldest_queued_age_seconds / 60) + " min"}. Metrics refresh every 15 seconds.</p>
+            <p className="plan-footnote">Queue: {String(operationsOverview?.queue_health || "checking").replaceAll("_", " ")} · Workers: {operationsOverview?.workers?.health || "checking"} ({operationsOverview?.workers?.active ?? "—"} online, {operationsOverview?.workers?.running ?? "—"} processing) · Oldest queued job: {operationsOverview?.oldest_queued_age_seconds == null ? "None" : Math.floor(operationsOverview.oldest_queued_age_seconds / 60) + " min"}. Refreshes every 15 seconds.</p>
           </div>
           <div className="panel-top"><div><span className="eyebrow">PHASE 8 · AUTO STUDIO</span><h2>One prompt. One finished creation journey.</h2><p>Describe your idea, choose a style and format, and Auto Studio will generate scenes, archive them, and assemble a final MP4 when the account owner has enabled the required providers. Manual editing stays optional.</p></div><div className="sparkle-icon"><WandSparkles size={21}/></div></div>
           <label className="production-notes-label">Your creative prompt<textarea value={autoPrompt} onChange={e => setAutoPrompt(e.target.value)} placeholder="A cinematic 60-second story about a tiny robot exploring an abandoned greenhouse…" rows={5} maxLength={4000}/></label>
