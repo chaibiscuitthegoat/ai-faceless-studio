@@ -516,7 +516,7 @@ export default function Home() {
     try {
       const response = await apiFetch(API + "/api/projects/" + selectedProjectId + "/refine", {
         method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({instruction:refineInstruction.trim(),apply})
+        body:JSON.stringify({instruction:refineInstruction.trim(),apply,revision:apply ? refinePreview : undefined})
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Could not refine the production board.");
