@@ -50,3 +50,48 @@ def test_assets_cannot_link_to_another_users_project(tmp_path, monkeypatch):
         assert False, "Cross-account project assignment should be rejected"
     except ValueError as error:
         assert str(error) == "Project not found"
+
+
+def _create_test_auto_job(job_id, owner_id, created_at):
+    return storage.create_auto_job({
+        "id": job_id, "owner_id": owner_id, "prompt": "A detailed test production prompt",
+        "style": "cinematic", "output_format": "youtube-video",
+        "status": "queued", "stage": "queued", "progress": 0,
+        "message": "Queued", "details": {}, "created_at": created_at, "updated_at": created_at,
+    })
+
+
+def test_auto_job_queue_claim_is_atomic_and_owner_scoped(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "jobs.db")
+    storage.initialize()
+    _create_test_auto_job("job-a", "alice", "2026-12-28T10:00:00+00:00")
+    claimed = storage.claim_next_auto_job("worker-a")
+    assert claimed["id"] == "job-a"
+    assert claimed["status"] == "running"
+    assert claimed["attempt_count"] == 1
+    assert claimed["worker_id"] == "worker-a"
+    assert storage.claim_next_auto_job("worker-b") is None
+    assert storage.get_auto_job("job-a", "bob") is None
+
+
+def test_auto_job_cancel_is_owner_scoped_and_queued_jobs_cancel_immediately(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "cancel.db")
+    storage.initialize()
+    _create_test_auto_job("job-a", "alice", "2026-12-28T10:00:00+00:00")
+    assert storage.request_auto_job_cancel("job-a", "bob") is None
+    cancelled = storage.request_auto_job_cancel("job-a", "alice")
+    assert cancelled["status"] == "cancelled"
+
+
+def test_stale_auto_job_recovery_only_requeues_pre_generation_work(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "recovery.db")
+    storage.initialize()
+    _create_test_auto_job("job-safe", "alice", "2026-12-28T10:00:00+00:00")
+    _create_test_auto_job("job-paid", "alice", "2026-12-28T10:00:01+00:00")
+    with storage.connect() as db:
+        db.execute("UPDATE auto_studio_jobs SET status='running',stage='planning',lease_expires_at='2000-01-01T00:00:00+00:00' WHERE id='job-safe'")
+        db.execute("UPDATE auto_studio_jobs SET status='running',stage='generating_video',lease_expires_at='2000-01-01T00:00:00+00:00' WHERE id='job-paid'")
+    report = storage.recover_stale_auto_jobs()
+    assert report == {"requeued_before_generation": 1, "interrupted_after_generation_started": 1}
+    assert storage.get_auto_job("job-safe", "alice")["status"] == "queued"
+    assert storage.get_auto_job("job-paid", "alice")["status"] == "interrupted"
