@@ -1,0 +1,67 @@
+import json
+
+import pytest
+
+from app import visual_review
+
+
+def test_visual_review_is_disabled_by_default(monkeypatch):
+    monkeypatch.delenv("AUTO_STUDIO_VISUAL_REVIEW_ENABLED", raising=False)
+    monkeypatch.setenv("AI_BASE_URL", "https://provider.example/v1")
+    monkeypatch.setenv("AI_API_KEY", "test-key")
+    monkeypatch.setenv("AI_VISION_MODEL", "vision-model")
+    status = visual_review.visual_review_status()
+    assert status["enabled"] is False
+    assert status["configured"] is True
+    assert status["available"] is False
+
+
+def test_visual_review_requires_separate_vision_model(monkeypatch):
+    monkeypatch.setenv("AUTO_STUDIO_VISUAL_REVIEW_ENABLED", "true")
+    monkeypatch.setenv("AI_BASE_URL", "https://provider.example/v1")
+    monkeypatch.setenv("AI_API_KEY", "test-key")
+    monkeypatch.delenv("AI_VISION_MODEL", raising=False)
+    assert visual_review.visual_review_status()["available"] is False
+
+
+@pytest.mark.asyncio
+async def test_disabled_review_does_not_extract_frames_or_call_provider(monkeypatch):
+    monkeypatch.delenv("AUTO_STUDIO_VISUAL_REVIEW_ENABLED", raising=False)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("frame extraction must not run when review is disabled")
+
+    monkeypatch.setattr(visual_review, "extract_scene_frame", forbidden)
+    result = await visual_review.review_scenes("brief", [{"step": "one"}], [b"x" * 2048])
+    assert result["status"] == "not_run"
+    assert result["regeneration_triggered"] is False
+
+
+def test_review_parser_normalizes_valid_scene_results():
+    raw = json.dumps({"scenes": [{
+        "scene_number": 1,
+        "status": "needs_attention",
+        "findings": ["Requested subject is not visible"],
+        "suggested_fix": "Reinforce the subject in the scene direction",
+    }]})
+    result = visual_review._parse_review(raw, 1)
+    assert result["status"] == "completed"
+    assert result["scenes"][0]["status"] == "needs_attention"
+    assert result["regeneration_triggered"] is False
+    assert "representative frames" in result["review_scope"]
+
+
+@pytest.mark.parametrize("raw", [
+    "not json",
+    '{"scenes":[]}',
+    '{"scenes":[{"scene_number":2,"status":"looks_aligned"}]}',
+    '{"scenes":[{"scene_number":1,"status":"perfect"}]}',
+])
+def test_review_parser_rejects_invalid_or_mismatched_results(raw):
+    with pytest.raises(visual_review.VisualReviewError):
+        visual_review._parse_review(raw, 1)
+
+
+def test_frame_extraction_rejects_invalid_video():
+    with pytest.raises(visual_review.VisualReviewError):
+        visual_review.extract_scene_frame(b"not a video")
