@@ -30,9 +30,23 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=
 CORS_ORIGINS=http://localhost:3000
 ```
 
-Use a strong unique database password. The Compose stack passes it as a separate PostgreSQL connection parameter, so URI-reserved characters do not need manual percent-encoding. For a public deployment, replace localhost origins and URLs with the actual HTTPS domains. Browser-visible `NEXT_PUBLIC_*` values are public configuration, never secrets. Do not put service-role keys, provider API keys, OAuth client secrets, or S3 secret keys in the root web build environment.
+The values above are local-development examples. For production, use HTTPS URLs for the API, Supabase project and every CORS origin. Set `api/.env` `SUPABASE_URL` to the same Supabase project as `NEXT_PUBLIC_SUPABASE_URL`. Use a unique database password of at least 24 characters. The Compose stack passes it as a separate PostgreSQL connection parameter, so URI-reserved characters do not need manual percent-encoding.
+
+Browser-visible `NEXT_PUBLIC_*` values are public configuration, never secrets. Do not put service-role keys, provider API keys, OAuth client secrets, or S3 secret keys in the root web build environment. Keep server-side credentials in `api/.env` only.
 
 The API and worker share `api/.env` and the same PostgreSQL database. Keep generation flags disabled until the account owner has reviewed provider billing and explicitly enabled the required features.
+
+### Production configuration preflight
+
+After both environment files are populated with production values, run this from the repository root:
+
+```bash
+python3 scripts/check-production-config.py
+```
+
+The preflight checks required configuration, HTTPS public URLs and CORS origins, matching Supabase project URLs, minimum database-password length, misplaced provider secrets, and incomplete S3 or Google OAuth settings. It prints variable names and safe warnings only; it never prints secret values. Optional media storage and YouTube OAuth omissions are warnings, while partial configurations are errors.
+
+This check validates file structure and consistency only. It does not test credentials, provider connectivity, domain routing, TLS, database reachability, or security. Do not commit either environment file.
 
 ## Start
 
