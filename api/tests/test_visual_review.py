@@ -49,6 +49,8 @@ def test_review_parser_normalizes_valid_scene_results():
     assert result["scenes"][0]["status"] == "needs_attention"
     assert result["regeneration_triggered"] is False
     assert "sampled frames" in result["review_scope"]
+    assert result["targeted_retry_plan"][0]["scene_number"] == 1
+    assert result["approval_required_for_regeneration"] is True
 
 
 @pytest.mark.parametrize("raw", [
@@ -65,3 +67,14 @@ def test_review_parser_rejects_invalid_or_mismatched_results(raw):
 def test_frame_extraction_rejects_invalid_video():
     with pytest.raises(visual_review.VisualReviewError):
         visual_review.extract_scene_frame(b"not a video")
+
+
+def test_review_parser_does_not_create_retry_for_aligned_or_uncertain_scenes():
+    raw = json.dumps({"scenes": [
+        {"scene_number": 1, "status": "looks_aligned", "findings": []},
+        {"scene_number": 2, "status": "uncertain", "findings": ["Motion cannot be confirmed"]},
+    ]})
+    result = visual_review._parse_review(raw, 2)
+    assert result["targeted_retry_plan"] == []
+    assert result["regeneration_triggered"] is False
+    assert result["approval_required_for_regeneration"] is True
