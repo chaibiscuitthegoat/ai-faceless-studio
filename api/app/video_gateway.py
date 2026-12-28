@@ -50,6 +50,7 @@ async def get_video_task(task_id: str) -> dict[str, Any]:
         response.raise_for_status()
     data = response.json()
     status = str(data.get("status", "UNKNOWN")).upper()
+    status = {"COMPLETED": "SUCCEEDED", "SUCCESS": "SUCCEEDED", "ERROR": "FAILED"}.get(status, status)
     output_url = data.get("output_url")
     if output_url is not None and not isinstance(output_url, str):
         raise ValueError("Video gateway returned an invalid output URL.")
