@@ -84,7 +84,8 @@ def validate(root_env: dict[str, str], api_env: dict[str, str]) -> tuple[list[st
             parsed_domain = urlsplit("https://" + domain)
             valid_domain = (bool(parsed_domain.hostname) and parsed_domain.netloc == domain
                             and parsed_domain.path == "" and not parsed_domain.query
-                            and not parsed_domain.fragment and parsed_domain.username is None)
+                            and not parsed_domain.fragment and parsed_domain.username is None
+                            and parsed_domain.port is None)
         except ValueError:
             valid_domain = False
         if not valid_domain:
