@@ -189,3 +189,18 @@ def test_postgres_connection_uses_structured_settings_without_url_encoding(monke
     assert calls["dbname"] == "studio"
     assert calls["user"] == "studio-user"
     assert calls["password"] == "p@ss:/with?symbols#safe"
+
+
+
+def test_stale_auto_job_recovery_handles_missing_leases_conservatively(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "missing-lease-recovery.db")
+    storage.initialize()
+    _create_test_auto_job("job-no-lease-safe", "alice", "2026-12-28T10:00:00+00:00")
+    _create_test_auto_job("job-no-lease-paid", "alice", "2026-12-28T10:00:01+00:00")
+    with storage.connect() as db:
+        db.execute("UPDATE auto_studio_jobs SET status='running',stage='planning',lease_expires_at=NULL WHERE id='job-no-lease-safe'")
+        db.execute("UPDATE auto_studio_jobs SET status='running',stage='generating_video',lease_expires_at=NULL WHERE id='job-no-lease-paid'")
+    report = storage.recover_stale_auto_jobs()
+    assert report == {"requeued_before_generation": 1, "interrupted_after_generation_started": 1}
+    assert storage.get_auto_job("job-no-lease-safe", "alice")["status"] == "queued"
+    assert storage.get_auto_job("job-no-lease-paid", "alice")["status"] == "interrupted"
