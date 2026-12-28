@@ -83,3 +83,43 @@ def test_reconcile_archives_completed_provider_task_without_duplicate_asset(tmp_
     assert job["details"]["completed_scenes"] == 1
     assert board["items"][0]["status"] == "complete"
     assert len(board["items"][0]["asset_ids"]) == 1
+
+
+
+def test_reconcile_recovers_uploaded_final_export_without_rerender(tmp_path, monkeypatch):
+    from app import auto_runner, storage
+
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "final-export-recovery.db")
+    monkeypatch.setenv("S3_BUCKET", "private-test-bucket")
+    storage.initialize()
+    now = "2026-12-28T12:00:00+00:00"
+    storage.create_project("project-final", "Final Recovery", "brief", now, "owner-final")
+    storage.create_auto_job({
+        "id": "job-final", "owner_id": "owner-final", "prompt": "brief",
+        "style": "cinematic", "output_format": "youtube-short",
+        "status": "failed", "stage": "failed", "created_at": now, "updated_at": now,
+        "details": {"project_id": "project-final", "final_export_pending": {
+            "asset_id": "stable-final-asset", "storage_key": "projects/project-final/renders/stable-final-asset.mp4",
+            "project_id": "project-final", "title": "Recovered final", "prompt": "brief",
+            "size_bytes": 11, "source_asset_ids": ["scene-asset-1"],
+            "quality_report": {"status": "passed"}, "final_sync_report": {"warnings": []},
+        }},
+    })
+    downloads = []
+    monkeypatch.setattr(auto_runner, "download_bytes",
+                        lambda key: downloads.append(key) or b"already-rendered-mp4")
+    monkeypatch.setattr(auto_runner, "validate_rendered_mp4",
+                        lambda data, count: {"status": "passed", "scene_count": count})
+    monkeypatch.setattr(auto_runner, "create_download_url", lambda key: "https://private.example/download")
+    monkeypatch.setattr(auto_runner, "render_video",
+                        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must not rerender")))
+
+    result = asyncio.run(auto_runner.reconcile_archived_provider_tasks("job-final", "owner-final"))
+    job = storage.get_auto_job("job-final", "owner-final")
+    asset = storage.get_asset("stable-final-asset", "owner-final")
+
+    assert result == {"recovered": 0, "pending": 0, "status": "recovered_final_export"}
+    assert downloads == ["projects/project-final/renders/stable-final-asset.mp4"]
+    assert job["status"] == "completed"
+    assert job["details"]["recovered_final_export"] is True
+    assert asset["metadata"]["recovered_final_export"] is True
