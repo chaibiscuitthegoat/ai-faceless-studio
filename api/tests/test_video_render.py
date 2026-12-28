@@ -201,3 +201,53 @@ def test_renderer_rejects_clip_duration_count_mismatch():
         assert "one valid duration per source clip" in str(exc)
     else:
         raise AssertionError("Expected duration mismatch to be rejected.")
+
+
+
+def test_final_quality_check_reports_picture_and_audio_warnings(monkeypatch):
+    import subprocess
+
+    fake_ffmpeg = SimpleNamespace(get_ffmpeg_exe=lambda: "ffmpeg-test")
+    monkeypatch.setitem(sys.modules, "imageio_ffmpeg", fake_ffmpeg)
+
+    def fake_run(command, check, capture_output, timeout):
+        joined = " ".join(command)
+        if "blackdetect" in joined:
+            return SimpleNamespace(stderr=(
+                b"black_start:0.000 black_end:1.200 black_duration:1.200 "
+                b"freeze_start:4.000 freeze_duration:2.500"
+            ))
+        if "volumedetect" in joined:
+            return SimpleNamespace(stderr=b"mean_volume: -38.0 dB\nmax_volume: -0.2 dB")
+        return SimpleNamespace(stderr=b"")
+
+    monkeypatch.setattr(video_render.subprocess, "run", fake_run)
+    report = video_render.validate_rendered_mp4(b"\x00" * 8 + b"ftyp" + b"x" * 1100, 2)
+
+    assert report["status"] == "passed_with_warnings"
+    assert report["metrics"]["black_segments"][0]["duration_seconds"] == 1.2
+    assert report["metrics"]["freeze_segments"][0]["duration_seconds"] == 2.5
+    assert report["metrics"]["audio_peak_volume_db"] == -0.2
+    assert any("black gaps" in warning for warning in report["warnings"])
+    assert any("frozen sections" in warning for warning in report["warnings"])
+    assert any("clipping" in warning for warning in report["warnings"])
+    assert any("very quiet" in warning for warning in report["warnings"])
+
+
+def test_final_quality_check_does_not_fail_on_advisory_warnings(monkeypatch):
+    fake_ffmpeg = SimpleNamespace(get_ffmpeg_exe=lambda: "ffmpeg-test")
+    monkeypatch.setitem(sys.modules, "imageio_ffmpeg", fake_ffmpeg)
+
+    def fake_run(command, check, capture_output, timeout):
+        if "-map" in command and "0:a:0" in command:
+            raise video_render.subprocess.CalledProcessError(
+                1, command, stderr=b"Stream map '0:a:0' matches no streams"
+            )
+        if "blackdetect" in " ".join(command):
+            return SimpleNamespace(stderr=b"black_start:0.000 black_end:1.100 black_duration:1.100")
+        return SimpleNamespace(stderr=b"")
+
+    monkeypatch.setattr(video_render.subprocess, "run", fake_run)
+    report = video_render.validate_rendered_mp4(b"\x00" * 8 + b"ftyp" + b"x" * 1100, 1)
+    assert report["status"] == "passed_with_warnings"
+    assert any("No audio track" in warning for warning in report["warnings"])
