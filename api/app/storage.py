@@ -180,7 +180,16 @@ def initialize() -> None:
             channel_title TEXT NOT NULL,
             thumbnail_url TEXT,
             connected_at TEXT NOT NULL
+        )
+        db.execute("""CREATE TABLE IF NOT EXISTS worker_heartbeats (
+            worker_id TEXT PRIMARY KEY,
+            status TEXT NOT NULL,
+            current_job_id TEXT,
+            last_seen_at TEXT NOT NULL,
+            lease_expires_at TEXT
         )""")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_worker_heartbeats_seen ON worker_heartbeats(last_seen_at DESC)")
+""")
 
 
 def create_project(project_id: str, name: str, brief: str, created_at: str, owner_id: str | None = None) -> dict[str, Any]:
@@ -731,3 +740,58 @@ def recover_stale_auto_jobs() -> dict[str, int]:
                 db.execute("UPDATE auto_studio_jobs SET status='interrupted',stage='interrupted',message='Worker stopped after production began. Review before retrying to avoid duplicate provider charges.',worker_id=NULL,lease_expires_at=NULL,updated_at=? WHERE id=?", (now, row["id"]))
                 interrupted += 1
     return {"requeued_before_generation": recovered, "interrupted_after_generation_started": interrupted}
+
+
+def record_worker_heartbeat(worker_id: str, status: str = "idle", current_job_id: str | None = None, lease_expires_at: str | None = None) -> None:
+    if status not in {"idle", "running", "stopping"}:
+        raise ValueError("Unsupported worker status")
+    now = datetime.now(timezone.utc).isoformat()
+    with connect() as db:
+        db.execute(
+            """INSERT INTO worker_heartbeats (worker_id,status,current_job_id,last_seen_at,lease_expires_at)
+               VALUES (?,?,?,?,?)
+               ON CONFLICT(worker_id) DO UPDATE SET status=excluded.status,
+               current_job_id=excluded.current_job_id,last_seen_at=excluded.last_seen_at,
+               lease_expires_at=excluded.lease_expires_at""",
+            (worker_id, status, current_job_id, now, lease_expires_at),
+        )
+
+
+def get_owner_operations_summary(owner_id: str) -> dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    counts = {"queued": 0, "running": 0, "completed": 0, "failed": 0, "cancelled": 0, "interrupted": 0}
+    with connect() as db:
+        rows = db.execute(
+            "SELECT status,COUNT(*) AS total,MIN(created_at) AS oldest FROM auto_studio_jobs WHERE owner_id=? GROUP BY status",
+            (owner_id,),
+        ).fetchall()
+        active_workers = db.execute(
+            "SELECT COUNT(*) AS total FROM worker_heartbeats WHERE last_seen_at >= ?",
+            ((now - timedelta(seconds=90)).isoformat(),),
+        ).fetchone()
+        running_workers = db.execute(
+            "SELECT COUNT(*) AS total FROM worker_heartbeats WHERE last_seen_at >= ? AND status='running'",
+            ((now - timedelta(seconds=90)).isoformat(),),
+        ).fetchone()
+    oldest_queued = None
+    for row in rows:
+        status = row["status"]
+        total = int(row["total"])
+        if status in counts:
+            counts[status] = total
+        if status == "queued" and row["oldest"]:
+            try:
+                oldest_queued = max(0, int((now - datetime.fromisoformat(row["oldest"])).total_seconds()))
+            except (TypeError, ValueError):
+                oldest_queued = None
+    return {
+        "jobs": counts,
+        "total_jobs": sum(counts.values()),
+        "oldest_queued_age_seconds": oldest_queued,
+        "workers": {
+            "active": int(active_workers["total"] or 0) if active_workers else 0,
+            "running": int(running_workers["total"] or 0) if running_workers else 0,
+            "heartbeat_window_seconds": 90,
+        },
+        "checked_at": now.isoformat(),
+    }
