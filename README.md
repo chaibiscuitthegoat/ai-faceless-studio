@@ -439,3 +439,8 @@ Auto Studio analyses measured scene durations alongside narration-density estima
 ### Applying adaptive scene holds during Auto Studio rendering
 
 The adaptive planner can now pass approved-by-owner, render-only final-frame holds into the FFmpeg renderer. Set `AUTO_STUDIO_ADAPTIVE_EDITS_ENABLED=true` in the API server environment to enable this behavior; it is off by default. The renderer pads only the selected scene's final frame before crossfading, then recalculates the timeline so scene starts and sound-effect offsets stay aligned. Scene-estimated subtitles and generated music duration use the updated timeline; measured narration duration can still extend the final visual tail if needed. Scenes flagged for visual review are never automatically held. This setting does not trigger any additional paid provider generation.
+
+
+### Final synchronization report
+
+After MP4 integrity and full-decode validation, Auto Studio measures the rendered MP4 duration and compares it with the recalculated scene timeline, measured narration duration, and final subtitle cue. It records scene start/end boundaries and flags duration mismatches or subtitle tails that fall outside reasonable coverage. Synchronization findings are advisory warnings in the quality report; they do not silently alter the finished render.
