@@ -473,7 +473,7 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
             if not completed or completed.get("status") != "SUCCEEDED" or not completed.get("output_url"):
                 raise RuntimeError(f"Video provider did not complete scene {index}. Check the provider task and retry the production.")
             video_bytes = await download_runway_output(completed["output_url"])
-            asset_id = str(uuid4())
+            asset_id = str(uuid5(NAMESPACE_URL, f"auto-studio:{job_id}:{provider_name}:{task_id}"))
             key = f"projects/{project_id}/videos/{asset_id}.mp4"
             await asyncio.to_thread(upload_bytes, key, video_bytes, "video/mp4")
             asset = create_asset({
