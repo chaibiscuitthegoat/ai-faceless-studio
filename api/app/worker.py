@@ -7,7 +7,12 @@ import asyncio
 import logging
 import os
 import signal
+from pathlib import Path
 from uuid import uuid4
+
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 from .auto_runner import run_auto_job
 from .storage import claim_next_auto_job, heartbeat_auto_job, initialize, recover_stale_auto_jobs
