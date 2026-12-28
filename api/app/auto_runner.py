@@ -16,7 +16,7 @@ import httpx
 from .director import create_plan
 from . import youtube_brain
 from .media_storage import upload_bytes, create_download_url, download_bytes
-from .runway_video import create_video_task, get_video_task
+from .video_provider_router import create_video_task, get_video_task
 from .video_archive import download_runway_output
 from .video_render import render_video, validate_rendered_mp4, extract_audio_track, probe_video_durations, probe_audio_duration, probe_rendered_video_duration, build_scene_timing
 from .visual_review import review_scenes, visual_review_status
@@ -379,12 +379,13 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
             )
             task = await create_video_task(full_prompt[:1000], ratio)
             task_id = task["task_id"]
+            provider_name = task.get("provider", "runway")
             _progress(job_id, owner_id, "running", "generating_video", 10 + int((index - 1) / len(scenes) * 55),
                 f"Scene {index} of {len(scenes)} submitted to video provider.", {"current_task_id": task_id})
             completed = None
             for attempt in range(36):
                 await asyncio.sleep(10)
-                completed = await get_video_task(task_id)
+                completed = await get_video_task(task_id, provider_name)
                 if completed.get("status") in ("SUCCEEDED", "FAILED", "CANCELLED"):
                     break
                 _progress(job_id, owner_id, "running", "generating_video",
@@ -399,7 +400,7 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
             asset = create_asset({
                 "id": asset_id, "project_id": project_id, "name": f"Auto Studio scene {index}",
                 "asset_type": "video", "source_url": f"s3://{os.getenv('S3_BUCKET').strip()}/{key}",
-                "provider": "runway", "prompt": full_prompt, "created_at": _now(),
+                "provider": provider_name, "prompt": full_prompt, "created_at": _now(),
                 "metadata": {"storage_key": key, "content_type": "video/mp4", "size_bytes": len(video_bytes),
                              "durable": True, "task_id": task_id, "auto_job_id": job_id},
                 "owner_id": owner_id
