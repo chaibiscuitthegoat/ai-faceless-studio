@@ -349,3 +349,29 @@ def test_renderer_rejects_invalid_per_scene_holds():
         assert "one value between 0 and 10" in str(exc)
     else:
         raise AssertionError("Expected invalid scene extension list to be rejected.")
+
+
+
+def test_renderer_quality_profiles_select_encoder_tradeoffs(monkeypatch):
+    calls = []
+    monkeypatch.setitem(sys.modules, "imageio_ffmpeg", SimpleNamespace(get_ffmpeg_exe=lambda: "ffmpeg-test"))
+
+    def fake_run(command, check, capture_output, timeout):
+        calls.append(command)
+        with open(command[-1], "wb") as output:
+            output.write(b"rendered")
+
+    monkeypatch.setattr(video_render.subprocess, "run", fake_run)
+    video_render.render_video([b"clip"], quality_profile="high")
+    normalize = next(command for command in calls if "normalized-" in command[-1])
+    assert "slow" in normalize
+    assert "18" in normalize
+
+
+def test_renderer_rejects_unknown_quality_profile():
+    try:
+        video_render.render_video([b"clip"], quality_profile="ultra")
+    except ValueError as exc:
+        assert "Unsupported quality profile" in str(exc)
+    else:
+        raise AssertionError("Expected unknown render profile to be rejected.")

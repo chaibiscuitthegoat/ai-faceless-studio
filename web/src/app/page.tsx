@@ -132,6 +132,9 @@ export default function Home() {
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [productionBoard, setProductionBoard] = useState<ProductionBoard | null>(null);
   const [productionBusy, setProductionBusy] = useState(false);
+  const [refineInstruction, setRefineInstruction] = useState("");
+  const [refinePreview, setRefinePreview] = useState<any>(null);
+  const [refineBusy, setRefineBusy] = useState(false);
   const [productionTitle, setProductionTitle] = useState("");
   const [productionStatus, setProductionStatus] = useState("planning");
   const [productionNotes, setProductionNotes] = useState("");
@@ -146,6 +149,10 @@ export default function Home() {
   const [renderMusicId, setRenderMusicId] = useState("");
   const [renderBusy, setRenderBusy] = useState(false);
   const [renderResult, setRenderResult] = useState<{ download_url: string; asset: Asset; size_bytes: number } | null>(null);
+  const [youtubePackageTitle, setYoutubePackageTitle] = useState("");
+  const [youtubePackageDescription, setYoutubePackageDescription] = useState("");
+  const [youtubePackageBusy, setYoutubePackageBusy] = useState(false);
+  const [youtubePackageResult, setYoutubePackageResult] = useState<any>(null);
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
   const [projectNameDraft, setProjectNameDraft] = useState("");
   const [projectBriefDraft, setProjectBriefDraft] = useState("");
@@ -460,6 +467,21 @@ export default function Home() {
     } catch (error) { setNotice(error instanceof Error ? error.message : "Could not load production board."); }
     finally { setProductionBusy(false); }
   }
+  async function prepareYouTubePublishPackage() {
+    if (!renderResult?.asset?.id || !youtubePackageTitle.trim()) return;
+    setYoutubePackageBusy(true); setNotice("");
+    try {
+      const response = await apiFetch(API + "/api/youtube/publish-package", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({video_asset_id:renderResult.asset.id,title:youtubePackageTitle.trim(),description:youtubePackageDescription.trim(),privacy_status:"private"})
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not prepare the YouTube package.");
+      setYoutubePackageResult(data);
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not prepare the YouTube package."); }
+    finally { setYoutubePackageBusy(false); }
+  }
+
   async function renderProductionVideo() {
     if (!selectedProjectId || !renderSelectedIds.length) { setNotice("Choose at least one archived project video to render."); return; }
     setRenderBusy(true); setRenderResult(null); setNotice("");
@@ -488,6 +510,27 @@ export default function Home() {
     } catch (error) { setNotice(error instanceof Error ? error.message : "Could not save production board."); }
     finally { setProductionBusy(false); }
   }
+  async function refineProductionBoard(apply = false) {
+    if (!selectedProjectId || refineInstruction.trim().length < 5) return;
+    setRefineBusy(true); setNotice("");
+    try {
+      const response = await apiFetch(API + "/api/projects/" + selectedProjectId + "/refine", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({instruction:refineInstruction.trim(),apply,revision:apply ? refinePreview : undefined})
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not refine the production board.");
+      if (data.applied) {
+        const board = data.board;
+        setProductionBoard(board); setProductionTitle(board.title); setProductionStatus(board.status); setProductionNotes(board.notes);
+        setRefinePreview(null); setNotice("AI production revision saved.");
+      } else {
+        setRefinePreview(data.preview);
+      }
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not refine the production board."); }
+    finally { setRefineBusy(false); }
+  }
+
   function addProductionItem() {
     if (!productionItemTitle.trim()) { setNotice("Add a scene or task title first."); return; }
     const items = [...(productionBoard?.items || []), { id: crypto.randomUUID(), scene_number: (productionBoard?.items.length || 0) + 1, title: productionItemTitle.trim(), description: productionItemDescription.trim(), duration_seconds: Math.max(1, Math.min(3600, Number(productionItemDuration) || 10)), transition: productionItemTransition, status: "planned" as const, asset_ids: productionItemAssets, narration: productionItemNarration.trim() }];
@@ -924,7 +967,7 @@ export default function Home() {
     if (!videoTask?.task_id) return;
     setVideoBusy(true);
     try {
-      const response = await apiFetch(API + `/api/video/tasks/${videoTask.task_id}`);
+      const response = await apiFetch(API + `/api/video/tasks/${videoTask.task_id}?provider=${encodeURIComponent(videoTask.provider)}`);
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Could not retrieve video task.");
       setVideoTask(current => current ? { ...current, ...data } : data);
@@ -936,7 +979,7 @@ export default function Home() {
     if (!videoTask?.task_id || videoTask.status !== "SUCCEEDED") return;
     setVideoBusy(true); setNotice("");
     try {
-      const response = await apiFetch(API + `/api/video/tasks/${videoTask.task_id}/archive`, {
+      const response = await apiFetch(API + `/api/video/tasks/${videoTask.task_id}/archive?provider=${encodeURIComponent(videoTask.provider)}`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ project_id: selectedProjectId || null })
       });
@@ -1153,6 +1196,7 @@ export default function Home() {
           <label className="asset-project-label">Project<select className="profile-style" value={selectedProjectId} onChange={e => { setSelectedProjectId(e.target.value); void loadProductionBoard(e.target.value); }}><option value="">Choose a project…</option>{projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
           {!projects.length && <p className="subhead">Create a project first in My Projects to start a production pipeline.</p>}
           {selectedProjectId && <>
+            <div className="production-add-card"><span className="eyebrow">AI NATURAL-LANGUAGE EDITOR</span><h3>Refine the production plan</h3><p>Describe changes to pacing, scene direction, narration or transitions. The AI previews a revision without changing your saved board.</p><textarea className="image-prompt" value={refineInstruction} onChange={e=>setRefineInstruction(e.target.value)} placeholder="Make the opening more intriguing, add breathing room before the reveal, and tighten the ending."/><button onClick={()=>void refineProductionBoard(false)} disabled={refineBusy || refineInstruction.trim().length<5}>{refineBusy ? "Preparing revision…" : "Preview AI revision"}</button>{refinePreview && <div className="video-task-status"><strong>{refinePreview.title}</strong><p>{refinePreview.notes}</p>{(refinePreview.items||[]).map((item:any,index:number)=><article className="production-timeline-item" key={index}><strong>{index+1}. {item.title}</strong><p>{item.description}</p><span>{item.duration_seconds}s · {item.transition}</span>{item.narration && <blockquote>{item.narration}</blockquote>}</article>)}<button onClick={()=>void refineProductionBoard(true)} disabled={refineBusy}>{refineBusy ? "Saving revision…" : "Approve and save revision"}</button><p className="plan-footnote">Approval asks the AI to regenerate the same revision and then saves it. Existing asset links and scene order are preserved.</p></div>}</div>
             <div className="production-board-fields"><label>Production title<input value={productionTitle} onChange={e => setProductionTitle(e.target.value)} placeholder="Production title"/></label><label>Overall status<select className="profile-style" value={productionStatus} onChange={e => setProductionStatus(e.target.value)}><option value="planning">Planning</option><option value="in-production">In production</option><option value="review">Review</option><option value="complete">Complete</option><option value="on-hold">On hold</option></select></label></div>
             <div className="production-add-card"><h3>Add a scene or production task</h3><input value={productionItemTitle} onChange={e => setProductionItemTitle(e.target.value)} placeholder="Scene or task title"/><textarea className="image-prompt" value={productionItemDescription} onChange={e => setProductionItemDescription(e.target.value)} placeholder="Visual direction or production notes"/><div className="production-board-fields"><label>Duration (seconds)<input type="number" min="1" max="3600" value={productionItemDuration} onChange={e => setProductionItemDuration(e.target.value)}/></label><label>Transition<select className="profile-style" value={productionItemTransition} onChange={e => setProductionItemTransition(e.target.value)}><option value="cut">Cut</option><option value="fade">Fade</option><option value="dissolve">Dissolve</option><option value="wipe">Wipe</option><option value="match-cut">Match cut</option><option value="other">Other</option></select></label></div><textarea className="image-prompt" value={productionItemNarration} onChange={e => setProductionItemNarration(e.target.value)} placeholder="Narration or dialogue for this scene"/><div className="production-asset-picker"><strong>Attach saved assets</strong>{assets.length ? assets.map(asset => <label key={asset.id}><input type="checkbox" checked={productionItemAssets.includes(asset.id)} onChange={e => setProductionItemAssets(current => e.target.checked ? [...current, asset.id] : current.filter(id => id !== asset.id))}/>{asset.name} · {asset.asset_type}</label>) : <span>No saved assets yet. Generate and save media in the studios first.</span>}</div><button onClick={addProductionItem} disabled={!productionItemTitle.trim()}>Add to timeline</button></div>
             <div className="production-timeline-heading"><h3>Production timeline</h3><span>{productionBoard?.items.length || 0} items · {(productionBoard?.items || []).reduce((sum,item) => sum + item.duration_seconds,0)} sec total</span></div>
@@ -1165,7 +1209,7 @@ export default function Home() {
               <div className="production-asset-picker"><strong>Choose archived video clips (up to 20)</strong>{assets.filter(asset => asset.project_id === selectedProjectId && asset.asset_type === "video" && typeof asset.metadata.storage_key === "string" && asset.metadata.storage_key.toString().includes("/videos/")).map(asset => <label key={asset.id}><input type="checkbox" checked={renderSelectedIds.includes(asset.id)} onChange={e => setRenderSelectedIds(current => e.target.checked ? [...current, asset.id] : current.filter(id => id !== asset.id))} disabled={!renderSelectedIds.includes(asset.id) && renderSelectedIds.length >= 20}/>{asset.name}</label>)}{!assets.some(asset => asset.project_id === selectedProjectId && asset.asset_type === "video" && typeof asset.metadata.storage_key === "string" && asset.metadata.storage_key.toString().includes("/videos/")) && <span>No archived video clips for this project yet. Generate a clip and archive it first.</span>}</div>
               <label className="asset-project-label">Optional narration track<select className="profile-style" value={renderAudioId} onChange={e => setRenderAudioId(e.target.value)}><option value="">No separate narration track</option>{assets.filter(asset => asset.project_id === selectedProjectId && asset.asset_type === "audio" && typeof asset.metadata.storage_key === "string").map(asset => <option key={asset.id} value={asset.id}>{asset.name}</option>)}</select></label><label className="asset-project-label">Optional background music<select className="profile-style" value={renderMusicId} onChange={e => setRenderMusicId(e.target.value)}><option value="">No background music</option>{assets.filter(asset => asset.project_id === selectedProjectId && asset.asset_type === "audio" && typeof asset.metadata.storage_key === "string" && asset.id !== renderAudioId).map(asset => <option key={asset.id} value={asset.id}>{asset.name}</option>)}</select></label><p className="notice">Background music is mixed at a lower level under narration and looped to cover the video duration. Only use audio you have permission to use.</p>
               <div className="video-controls"><select className="profile-style" value={videoRatio} onChange={e => setVideoRatio(e.target.value)}><option value="1280:720">Landscape 16:9</option><option value="720:1280">Portrait 9:16</option></select><button onClick={() => void renderProductionVideo()} disabled={renderBusy || !userId || !renderSelectedIds.length}>{renderBusy ? "Rendering MP4…" : "Render final MP4"}</button></div>
-              {renderResult && <div className="video-task-status"><strong>Final MP4 ready</strong><span>{(renderResult.size_bytes / (1024 * 1024)).toFixed(1)} MB · Saved to My Assets</span><a href={renderResult.download_url} target="_blank" rel="noreferrer">Download rendered video</a></div>}
+              {renderResult && <div className="video-task-status"><strong>Final MP4 ready</strong><span>{(renderResult.size_bytes / (1024 * 1024)).toFixed(1)} MB · Saved to My Assets</span><a href={renderResult.download_url} target="_blank" rel="noreferrer">Download rendered video</a><span className="eyebrow">YOUTUBE UPLOAD PACKAGE</span><input value={youtubePackageTitle} onChange={e=>setYoutubePackageTitle(e.target.value)} maxLength={100} placeholder="YouTube video title"/><textarea className="image-prompt" value={youtubePackageDescription} onChange={e=>setYoutubePackageDescription(e.target.value)} maxLength={5000} placeholder="Video description and credits"/><button onClick={()=>void prepareYouTubePublishPackage()} disabled={youtubePackageBusy || !youtubePackageTitle.trim()}>{youtubePackageBusy ? "Preparing package…" : "Prepare YouTube upload package"}</button>{youtubePackageResult && <div className="video-task-status"><strong>Package prepared — not published</strong><p>{youtubePackageResult.blocked_reason}</p><p className="plan-footnote">No upload or channel change was made. Publishing requires the channel owner's separate authorization for upload access.</p></div>}</div>}
             </div>
           </>}
         </section>}

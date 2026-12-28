@@ -64,3 +64,44 @@
 
 
 .operations-analytics{display:grid;gap:12px;margin:18px 0;padding:16px;border:1px solid var(--line);border-radius:12px;background:rgba(17,24,38,.35)}.operations-analytics .panel-top{margin:0}.operations-analytics .panel-top h3{margin:4px 0;font-size:16px}.operations-analytics .panel-top p{margin:0;color:var(--muted);font-size:12px;line-height:1.5}.analytics-breakdown{display:grid;gap:7px}.analytics-breakdown>strong{font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}.analytics-breakdown>div{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);font-size:12px}.analytics-breakdown>div span:last-child{color:var(--muted);text-align:right}@media(max-width:600px){.analytics-breakdown>div{align-items:flex-start;flex-direction:column}.analytics-breakdown>div span:last-child{text-align:left}}
+
+
+/* Phase 14 — touch-first layout, safe areas and accessibility polish */
+html{scroll-padding-top:76px;overflow-x:hidden}
+body{overflow-x:hidden}
+button,a,input,select,textarea{touch-action:manipulation}
+button,a{min-height:36px}
+:focus-visible{outline:2px solid var(--cyan);outline-offset:3px}
+img,video,canvas{max-width:100%}
+pre{max-width:100%;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:700px){
+  .topbar{padding-left:max(14px,env(safe-area-inset-left));padding-right:max(14px,env(safe-area-inset-right))}
+  .content{padding-left:max(15px,env(safe-area-inset-left));padding-right:max(15px,env(safe-area-inset-right));padding-bottom:calc(24px + env(safe-area-inset-bottom))}
+  .idea-panel{padding:17px 15px;margin:22px 0 30px}
+  .idea-input{flex-direction:column}
+  .idea-input input,.idea-input button{width:100%;min-height:46px}
+  .module-grid{grid-template-columns:minmax(0,1fr)}
+  .module-card{min-width:0}
+  .panel-top{gap:12px;flex-wrap:wrap}
+  .panel-top>div{min-width:0;flex:1 1 100%}
+  .panel-top button{min-height:42px}
+  .asset-edit-row{display:flex;flex-direction:column;gap:9px}
+  .asset-edit-row input,.asset-edit-row button{width:100%;min-height:44px}
+  .video-output-preview{max-height:54vh}
+  .operations-overview,.operations-analytics{padding:13px}
+  .operations-overview .production-board-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .audio-control-grid{grid-template-columns:minmax(0,1fr)}
+  .production-board-fields{grid-template-columns:minmax(0,1fr)}
+  .production-timeline-item{grid-template-columns:28px minmax(0,1fr)}
+  .production-item-actions{justify-content:stretch}
+  .production-item-actions button{width:100%;min-height:42px}
+  .profile-reference-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:390px){
+  .welcome-row h1{font-size:36px;letter-spacing:-1.7px}
+  .profile-reference-grid{grid-template-columns:minmax(0,1fr)}
+  .operations-overview .production-board-fields{grid-template-columns:minmax(0,1fr)}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+}

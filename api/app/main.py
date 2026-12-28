@@ -11,7 +11,7 @@ from uuid import uuid4
 from dotenv import load_dotenv
 import httpx
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException
-from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, HttpUrl
 
@@ -28,10 +28,10 @@ from .character_studio import create_character_profile, create_world_profile
 from .audio_studio import create_audio_plan
 from .audio_provider import AudioProviderNotConfigured, audio_provider_status, create_srt, synthesize_speech
 from .animation_studio import create_animation_plan
-from .runway_video import VideoProviderNotConfigured, create_video_task, get_video_task, video_provider_status
+from .video_provider_router import VideoProviderNotConfigured, create_video_task, get_video_task, video_provider_status
 from .image_studio import ImageProviderNotConfigured, generate_image
 from .media_storage import MediaStorageNotConfigured, create_download_url, delete_object, download_bytes, storage_status, upload_bytes
-from .storage import create_chat_conversation, list_chat_conversations, get_chat_conversation, list_chat_messages, add_chat_message, update_chat_title, delete_chat_conversation, asset_library_stats, create_asset, create_asset_folder, create_project, delete_asset, delete_asset_folder, delete_project, get_asset, get_project, initialize, list_asset_folders, list_assets, list_projects, save_project_reference, update_asset, update_asset_folder, update_assets_bulk, update_project, get_production_board, save_production_board, create_auto_job, get_auto_job, list_auto_jobs, update_auto_job, claim_next_auto_job, request_auto_job_cancel, recover_stale_auto_jobs, get_owner_operations_summary, record_worker_heartbeat, list_owner_auto_incidents, review_auto_incident, get_owner_auto_analytics
+from .storage import create_chat_conversation, list_chat_conversations, get_chat_conversation, list_chat_messages, add_chat_message, update_chat_title, delete_chat_conversation, asset_library_stats, create_asset, create_asset_folder, create_project, delete_asset, delete_asset_folder, delete_project, get_asset, get_project, initialize, list_asset_folders, list_assets, list_projects, save_project_reference, update_asset, update_asset_folder, update_assets_bulk, update_project, get_production_board, save_production_board, create_auto_job, get_auto_job, list_auto_jobs, update_auto_job, claim_next_auto_job, request_auto_job_cancel, recover_stale_auto_jobs, get_owner_operations_summary, record_worker_heartbeat, list_owner_auto_incidents, review_auto_incident, get_owner_auto_analytics, connect
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -117,6 +117,38 @@ class ProjectCreate(BaseModel):
 @app.get("/health", tags=["system"])
 async def health():
     return {"status": "ok", "service": "ai-faceless-studio-api", "version": "0.3.0"}
+
+
+@app.get("/health/live", tags=["system"])
+async def health_live():
+    return {"status": "ok", "service": "ai-faceless-studio-api"}
+
+
+@app.get("/health/ready", tags=["system"])
+async def health_ready():
+    checks = {"database": False, "authentication": bool(os.getenv("SUPABASE_URL", "").strip()),
+              "ai_provider": bool(chat_provider_status().get("configured")),
+              "private_media_storage": bool(storage_status().get("configured"))}
+    try:
+        with connect() as db:
+            db.execute("SELECT 1").fetchone()
+        checks["database"] = True
+    except Exception:
+        checks["database"] = False
+    try:
+        video_status = video_provider_status()
+    except (ValueError, RuntimeError):
+        video_status = {"status": "misconfigured"}
+    critical = checks["database"] and checks["authentication"]
+    status = "ready" if critical else "not_ready"
+    return JSONResponse(
+        status_code=200 if critical else 503,
+        content={"status": status, "service": "ai-faceless-studio-api",
+                 "checks": checks,
+                 "optional_services": {"video": video_status,
+                                       "audio": audio_provider_status()},
+                 "note": "Provider and storage checks expose readiness only, never credentials. Optional generation services may remain disabled until the account owner configures them."}
+    )
 
 
 @app.get("/api", tags=["system"])
@@ -666,25 +698,102 @@ async def video_generate(payload: VideoGenerateRequest, user: dict = Depends(req
     try:
         return await create_video_task(payload.prompt, payload.ratio)
     except VideoProviderNotConfigured as exc:
-        raise HTTPException(status_code=503, detail="Runway API is not configured. Add RUNWAYML_API_SECRET to the API server environment; ChatGPT app authorization is separate.") from exc
+        raise HTTPException(status_code=503, detail="The selected video provider is not configured on the API server.") from exc
     except httpx.HTTPStatusError as exc:
-        raise HTTPException(status_code=502, detail=f"Runway rejected the video request (HTTP {exc.response.status_code}). Check model access, credits, and prompt requirements.") from exc
+        raise HTTPException(status_code=502, detail=f"The selected video provider rejected the request (HTTP {exc.response.status_code}). Check model access, usage limits, and prompt requirements.") from exc
     except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail="Could not reach the Runway video API. Check server connectivity and try again.") from exc
+        raise HTTPException(status_code=502, detail="Could not reach the selected video provider. Check server connectivity and try again.") from exc
     except (ValueError, KeyError, TypeError) as exc:
-        raise HTTPException(status_code=502, detail="Runway returned an unsupported task response.") from exc
+        raise HTTPException(status_code=502, detail="The selected video provider returned an unsupported task response.") from exc
 
 
 @app.get("/api/video/tasks/{task_id}", tags=["video-studio"])
-async def video_task_status(task_id: str, user: dict = Depends(require_user)):
+async def video_task_status(task_id: str, provider: str | None = None, user: dict = Depends(require_user)):
     try:
-        return await get_video_task(task_id)
+        return await get_video_task(task_id, provider)
     except VideoProviderNotConfigured as exc:
-        raise HTTPException(status_code=503, detail="Runway API is not configured.") from exc
+        raise HTTPException(status_code=503, detail="The selected video provider is not configured.") from exc
     except httpx.HTTPStatusError as exc:
-        raise HTTPException(status_code=502, detail=f"Could not retrieve the Runway task (HTTP {exc.response.status_code}).") from exc
+        raise HTTPException(status_code=502, detail=f"Could not retrieve the video task (HTTP {exc.response.status_code}).") from exc
     except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail="Could not reach the Runway task service.") from exc
+        raise HTTPException(status_code=502, detail="Could not reach the selected video provider task service.") from exc
+
+
+class ProductionRefineRequest(BaseModel):
+    instruction: str = Field(min_length=5, max_length=3000)
+    apply: bool = False
+    revision: dict | None = None
+
+
+@app.post("/api/projects/{project_id}/refine", tags=["production"])
+async def refine_production_board(project_id: str, payload: ProductionRefineRequest,
+                                  user: dict = Depends(require_user)):
+    owner_id = user["sub"]
+    project = get_project(project_id, owner_id)
+    board = get_production_board(project_id, owner_id)
+    if project is None or board is None:
+        raise HTTPException(status_code=404, detail="Project or production board not found.")
+    original_items = board.get("items") or []
+    if not original_items:
+        raise HTTPException(status_code=409, detail="Add scenes to the production board before refining it.")
+    prompt = (
+        "You are a professional video editor and production planner. Refine the supplied production board "
+        "according to the user's instruction. Return JSON only with keys title, notes, items. "
+        "Keep exactly the same number and order of scenes. Each item may contain title, description, "
+        "duration_seconds, transition, narration, and notes. Do not invent asset IDs or modify ownership. "
+        "Keep scene durations between 1 and 600 seconds; transition must be cut, fade, or crossfade. "
+        "Preserve scene intent and continuity unless explicitly asked to change them.\n"
+        "USER INSTRUCTION: " + payload.instruction.strip() + "\n"
+        "CURRENT BOARD: " + json.dumps({"title": board.get("title"), "notes": board.get("notes"),
+                                         "items": original_items}, ensure_ascii=False)
+    )
+    if payload.apply and isinstance(payload.revision, dict):
+        proposed = payload.revision
+        provider = "approved-preview"
+    else:
+        try:
+            answer, provider = await chat_reply([{"role": "user", "content": prompt}])
+            cleaned = answer.strip()
+            if cleaned.startswith("```"):
+                cleaned = cleaned.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+            proposed = json.loads(cleaned)
+        except (httpx.HTTPError, json.JSONDecodeError, TypeError, ValueError) as exc:
+            raise HTTPException(status_code=502, detail="The AI provider did not return a valid structured production revision.") from exc
+    revised_items = proposed.get("items") if isinstance(proposed, dict) else None
+    if not isinstance(revised_items, list) or len(revised_items) != len(original_items):
+        raise HTTPException(status_code=502, detail="The proposed revision changed the scene count; no changes were saved.")
+    allowed_transitions = {"cut", "fade", "crossfade"}
+    safe_items = []
+    for original, revision in zip(original_items, revised_items):
+        if not isinstance(revision, dict):
+            raise HTTPException(status_code=502, detail="The proposed scene revision is malformed.")
+        item = dict(original)
+        for key in ("title", "description", "narration", "notes"):
+            if key in revision:
+                item[key] = str(revision[key])[:2000]
+        if "duration_seconds" in revision:
+            try:
+                duration = float(revision["duration_seconds"])
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=502, detail="A revised scene duration is invalid.") from exc
+            if not 1 <= duration <= 600:
+                raise HTTPException(status_code=502, detail="A revised scene duration is outside the supported range.")
+            item["duration_seconds"] = duration
+        if "transition" in revision:
+            if revision["transition"] not in allowed_transitions:
+                raise HTTPException(status_code=502, detail="A revised scene transition is unsupported.")
+            item["transition"] = revision["transition"]
+        safe_items.append(item)
+    title = str(proposed.get("title") or board.get("title") or project["name"])[:120]
+    notes = str(proposed.get("notes") or board.get("notes") or "")[:12000]
+    result = {"title": title, "status": board.get("status", "planning"),
+              "notes": notes, "items": safe_items}
+    if payload.apply:
+        saved = save_production_board(project_id, owner_id, title, result["status"],
+                                      safe_items, notes, datetime.now(timezone.utc).isoformat())
+        return {"applied": True, "provider": provider, "board": saved}
+    return {"applied": False, "provider": provider, "preview": result,
+            "message": "Review this proposed revision. Send apply=true to save it."}
 
 
 class VideoRenderRequest(BaseModel):
@@ -778,11 +887,11 @@ class VideoArchiveRequest(BaseModel):
 
 
 @app.post("/api/video/tasks/{task_id}/archive", tags=["video-studio"])
-async def archive_video_task(task_id: str, payload: VideoArchiveRequest, user: dict = Depends(require_user)):
+async def archive_video_task(task_id: str, payload: VideoArchiveRequest, provider: str | None = None, user: dict = Depends(require_user)):
     try:
-        task = await get_video_task(task_id)
+        task = await get_video_task(task_id, provider)
         if task.get("status") != "SUCCEEDED" or not task.get("output_url"):
-            raise HTTPException(status_code=409, detail="Only completed Runway videos can be archived.")
+            raise HTTPException(status_code=409, detail="Only completed videos can be archived.")
         if not storage_status()["configured"]:
             raise HTTPException(status_code=503, detail="Private media storage is not configured.")
         if payload.project_id and get_project(payload.project_id, user["sub"]) is None:
@@ -794,9 +903,9 @@ async def archive_video_task(task_id: str, payload: VideoArchiveRequest, user: d
         await asyncio.to_thread(upload_bytes, key, video_bytes, "video/mp4")
         asset = create_asset({
             "id": asset_id, "project_id": payload.project_id,
-            "name": f"Runway video {task_id[:12]}", "asset_type": "video",
+            "name": f"{task.get('provider', 'video').title()} video {task_id[:12]}", "asset_type": "video",
             "source_url": f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}",
-            "provider": "runway", "prompt": "",
+            "provider": task.get("provider", "runway"), "prompt": "",
             "created_at": datetime.now(timezone.utc).isoformat(),
             "metadata": {"storage_key": key, "content_type": "video/mp4", "size_bytes": len(video_bytes), "durable": True, "task_id": task_id},
             "owner_id": user["sub"],
@@ -804,13 +913,13 @@ async def archive_video_task(task_id: str, payload: VideoArchiveRequest, user: d
         download_url = await asyncio.to_thread(create_download_url, key)
         return {"asset": asset, "download_url": download_url, "stored": True}
     except VideoProviderNotConfigured as exc:
-        raise HTTPException(status_code=503, detail="Runway API is not configured.") from exc
+        raise HTTPException(status_code=503, detail="The selected video provider is not configured.") from exc
     except MediaStorageNotConfigured as exc:
         raise HTTPException(status_code=503, detail="Private media storage is not configured.") from exc
     except httpx.HTTPStatusError as exc:
-        raise HTTPException(status_code=502, detail=f"Could not retrieve the Runway video (HTTP {exc.response.status_code}).") from exc
+        raise HTTPException(status_code=502, detail=f"Could not retrieve the video (HTTP {exc.response.status_code}).") from exc
     except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail="Could not download the completed Runway video.") from exc
+        raise HTTPException(status_code=502, detail="Could not download the completed video.") from exc
     except ValueError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -1329,6 +1438,61 @@ async def youtube_content_performance(days: int = 28, limit: int = 20, user: dic
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail="YouTube per-video analytics are unavailable. Confirm the channel's Analytics permissions and try again.") from exc
+
+
+class YouTubePublishPackageRequest(BaseModel):
+    video_asset_id: str = Field(min_length=1, max_length=80)
+    title: str = Field(min_length=1, max_length=100)
+    description: str = Field(default="", max_length=5000)
+    tags: list[str] = Field(default_factory=list, max_length=30)
+    privacy_status: str = Field(default="private", pattern="^(private|unlisted|public)$")
+    thumbnail_asset_id: str | None = Field(default=None, max_length=80)
+
+
+@app.post("/api/youtube/publish-package", tags=["youtube"])
+async def youtube_publish_package(payload: YouTubePublishPackageRequest,
+                                  user: dict = Depends(require_user)):
+    owner_id = user["sub"]
+    video = get_asset(payload.video_asset_id, owner_id)
+    if video is None or video.get("asset_type") != "video":
+        raise HTTPException(status_code=404, detail="Owned final video asset not found.")
+    metadata = video.get("metadata") or {}
+    project_id = video.get("project_id")
+    key = metadata.get("storage_key")
+    expected_prefix = f"projects/{project_id}/renders/" if project_id else ""
+    expected_source = f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}" if key else ""
+    if (not project_id or not isinstance(key, str) or not key.startswith(expected_prefix)
+            or "/" in key[len(expected_prefix):] or not key.endswith(".mp4")
+            or video.get("source_url") != expected_source or not expected_source.startswith("s3://")):
+        raise HTTPException(status_code=409, detail="Only a privately archived final MP4 can be packaged for YouTube.")
+    thumbnail = None
+    if payload.thumbnail_asset_id:
+        thumbnail = get_asset(payload.thumbnail_asset_id, owner_id)
+        if thumbnail is None or thumbnail.get("asset_type") != "image" or thumbnail.get("project_id") != project_id:
+            raise HTTPException(status_code=404, detail="Owned project thumbnail image not found.")
+    clean_tags = []
+    for tag in payload.tags:
+        value = " ".join(str(tag).split())[:30]
+        if value and value not in clean_tags:
+            clean_tags.append(value)
+    if not storage_status().get("configured"):
+        raise HTTPException(status_code=503, detail="Private media storage is not configured for upload-package downloads.")
+    connection = youtube.status(owner_id)
+    download_url = create_download_url(key)
+    return {
+        "package": {
+            "title": payload.title.strip(), "description": payload.description.strip(),
+            "tags": clean_tags, "privacy_status": payload.privacy_status,
+            "video_asset_id": video["id"], "project_id": project_id,
+            "video_download_url": download_url,
+            "thumbnail_asset_id": thumbnail["id"] if thumbnail else None,
+        },
+        "channel_connected": bool(connection.get("connected")),
+        "upload_enabled": False,
+        "blocked_reason": "The current YouTube OAuth connection is read-only. Channel-owner approval and a separately authorized upload scope are required before any upload can be enabled.",
+        "published": False,
+        "message": "Publish package prepared only. No video, thumbnail, or channel metadata was uploaded or changed."
+    }
 
 
 class YouTubeStrategyRequest(BaseModel):

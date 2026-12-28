@@ -137,14 +137,23 @@ def render_video(
     clip_durations: Sequence[float] | None = None,
     video_extension_seconds: float = 0.0,
     scene_extension_seconds: Sequence[float] | None = None,
+    quality_profile: str = "balanced",
 ) -> bytes:
-    """Normalize owned source clips and assemble a downloadable MP4."""
+    """Normalize owned source clips and assemble a downloadable MP4.
+
+    quality_profile controls encoder speed/size trade-offs; it does not invent
+    source detail or replace semantic review.
+    """
     if not clips or len(clips) > MAX_RENDER_CLIPS:
         raise ValueError("A render requires between 1 and 20 video clips.")
     if ratio not in {"1280:720", "720:1280"}:
         raise ValueError("Unsupported render aspect ratio.")
     if transition not in {"cut", "fade", "crossfade"}:
         raise ValueError("Unsupported scene transition. Choose cut, fade, or crossfade.")
+    profiles = {"draft": ("veryfast", "26"), "balanced": ("fast", "21"), "high": ("slow", "18")}
+    if quality_profile not in profiles:
+        raise ValueError("Unsupported quality profile. Choose draft, balanced, or high.")
+    encode_preset, encode_crf = profiles[quality_profile]
     if clip_durations is not None and (len(clip_durations) != len(clips) or any(not 0.1 <= float(value) <= 600 for value in clip_durations)):
         raise ValueError("Clip durations must contain one valid duration per source clip.")
     if not math.isfinite(float(video_extension_seconds)) or not 0 <= float(video_extension_seconds) <= 600:
@@ -193,7 +202,7 @@ def render_video(
             command = [
                 ffmpeg, "-y", "-v", "error", "-i", str(source),
                 "-vf", video_filters,
-                "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+                "-an", "-c:v", "libx264", "-preset", encode_preset, "-crf", encode_crf,
                 "-movflags", "+faststart", str(output),
             ]
             try:
@@ -225,7 +234,7 @@ def render_video(
                 previous = output_label
             command_join.extend([
                 "-filter_complex", ";".join(graph), "-map", previous,
-                "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+                "-an", "-c:v", "libx264", "-preset", encode_preset, "-crf", encode_crf,
                 "-pix_fmt", "yuv420p", "-r", "30", "-movflags", "+faststart", str(joined)
             ])
         else:

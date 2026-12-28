@@ -16,7 +16,7 @@ import httpx
 from .director import create_plan
 from . import youtube_brain
 from .media_storage import upload_bytes, create_download_url, download_bytes
-from .runway_video import create_video_task, get_video_task
+from .video_provider_router import create_video_task, get_video_task, video_provider_status
 from .video_archive import download_runway_output
 from .video_render import render_video, validate_rendered_mp4, extract_audio_track, probe_video_durations, probe_audio_duration, probe_rendered_video_duration, build_scene_timing
 from .visual_review import review_scenes, visual_review_status
@@ -317,10 +317,14 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
     try:
         if os.getenv("AUTO_STUDIO_GENERATION_ENABLED", "").strip().lower() != "true":
             raise RuntimeError("Automatic generation is disabled. The account owner must enable AUTO_STUDIO_GENERATION_ENABLED after reviewing provider costs.")
-        required = ("RUNWAYML_API_SECRET", "S3_BUCKET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "RUNWAY_OUTPUT_HOSTS")
+        provider_status = video_provider_status()
+        active_provider = provider_status["active_provider"]
+        provider_config = provider_status["providers"][active_provider]
+        output_host_setting = "RUNWAY_OUTPUT_HOSTS" if active_provider == "runway" else "VIDEO_GATEWAY_OUTPUT_HOSTS"
+        required = ("S3_BUCKET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", output_host_setting)
         missing = [key for key in required if not os.getenv(key, "").strip()]
-        if missing:
-            raise RuntimeError("Auto Studio setup is incomplete. Configure the video provider, private storage, and trusted Runway output hosts on the API server.")
+        if not provider_config.get("configured") or missing:
+            raise RuntimeError("Auto Studio setup is incomplete. Configure the selected video provider, private storage, and its exact output-host allowlist on the API server.")
         if output_format == "image-set":
             raise RuntimeError("Image-set auto production is not supported by this video workflow yet.")
         _progress(job_id, owner_id, "running", "planning", 5, "Checking the brief and creating a production plan.")
@@ -379,12 +383,13 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
             )
             task = await create_video_task(full_prompt[:1000], ratio)
             task_id = task["task_id"]
+            provider_name = task.get("provider", "runway")
             _progress(job_id, owner_id, "running", "generating_video", 10 + int((index - 1) / len(scenes) * 55),
                 f"Scene {index} of {len(scenes)} submitted to video provider.", {"current_task_id": task_id})
             completed = None
             for attempt in range(36):
                 await asyncio.sleep(10)
-                completed = await get_video_task(task_id)
+                completed = await get_video_task(task_id, provider_name)
                 if completed.get("status") in ("SUCCEEDED", "FAILED", "CANCELLED"):
                     break
                 _progress(job_id, owner_id, "running", "generating_video",
@@ -399,7 +404,7 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
             asset = create_asset({
                 "id": asset_id, "project_id": project_id, "name": f"Auto Studio scene {index}",
                 "asset_type": "video", "source_url": f"s3://{os.getenv('S3_BUCKET').strip()}/{key}",
-                "provider": "runway", "prompt": full_prompt, "created_at": _now(),
+                "provider": provider_name, "prompt": full_prompt, "created_at": _now(),
                 "metadata": {"storage_key": key, "content_type": "video/mp4", "size_bytes": len(video_bytes),
                              "durable": True, "task_id": task_id, "auto_job_id": job_id},
                 "owner_id": owner_id
@@ -613,7 +618,8 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
             render_video, clips, ratio, audio_bytes, subtitles_srt or None,
             music=music_bytes, sound_effects=sound_effect_tracks, transition="crossfade",
             clip_durations=clip_durations, video_extension_seconds=video_extension_seconds,
-            scene_extension_seconds=scene_extension_seconds
+            scene_extension_seconds=scene_extension_seconds,
+            quality_profile=os.getenv("AUTO_STUDIO_RENDER_QUALITY", "balanced").strip().lower() or "balanced"
         )
         _progress(job_id, owner_id, "running", "quality_check", 92, "Running final MP4 integrity and full-decode checks.")
         quality_report = await asyncio.to_thread(validate_rendered_mp4, final_bytes, len(scenes))
@@ -631,7 +637,8 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
                 render_video, clips, ratio, audio_bytes, subtitles_srt or None,
                 music=music_bytes, sound_effects=sound_effect_tracks, transition="crossfade",
                 clip_durations=clip_durations, video_extension_seconds=repaired_extension,
-                scene_extension_seconds=scene_extension_seconds
+                scene_extension_seconds=scene_extension_seconds,
+                quality_profile=os.getenv("AUTO_STUDIO_RENDER_QUALITY", "balanced").strip().lower() or "balanced"
             )
             repaired_quality = await asyncio.to_thread(validate_rendered_mp4, repaired_bytes, len(scenes))
             repaired_duration = await asyncio.to_thread(probe_rendered_video_duration, repaired_bytes)
@@ -817,7 +824,8 @@ async def run_approved_scene_retry(job_id: str, owner_id: str, scene_number: int
                 subtitles_text = (await asyncio.to_thread(download_bytes, subtitle_key)).decode("utf-8")
             ratio = "720:1280" if job.get("output_format") in ("youtube-short", "social-reel", "story-video") else "1280:720"
             rebuilt_bytes = await asyncio.to_thread(render_video, replacement_clips, ratio,
-                preserved_audio, subtitles_text, transition="fade")
+                preserved_audio, subtitles_text, transition="fade",
+                quality_profile=os.getenv("AUTO_STUDIO_RENDER_QUALITY", "balanced").strip().lower() or "balanced")
             quality_report = await asyncio.to_thread(validate_rendered_mp4, rebuilt_bytes, len(replacement_clips))
             final_id = str(uuid4())
             final_key = f"projects/{project_id}/renders/{final_id}.mp4"
