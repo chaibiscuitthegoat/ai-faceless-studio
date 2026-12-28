@@ -30,7 +30,7 @@ from .animation_studio import create_animation_plan
 from .runway_video import VideoProviderNotConfigured, create_video_task, get_video_task, video_provider_status
 from .image_studio import ImageProviderNotConfigured, generate_image
 from .media_storage import MediaStorageNotConfigured, create_download_url, delete_object, download_bytes, storage_status, upload_bytes
-from .storage import create_chat_conversation, list_chat_conversations, get_chat_conversation, list_chat_messages, add_chat_message, update_chat_title, delete_chat_conversation, asset_library_stats, create_asset, create_asset_folder, create_project, delete_asset, delete_asset_folder, delete_project, get_asset, get_project, initialize, list_asset_folders, list_assets, list_projects, save_project_reference, update_asset, update_asset_folder, update_assets_bulk, update_project, get_production_board, save_production_board, create_auto_job, get_auto_job, list_auto_jobs
+from .storage import create_chat_conversation, list_chat_conversations, get_chat_conversation, list_chat_messages, add_chat_message, update_chat_title, delete_chat_conversation, asset_library_stats, create_asset, create_asset_folder, create_project, delete_asset, delete_asset_folder, delete_project, get_asset, get_project, initialize, list_asset_folders, list_assets, list_projects, save_project_reference, update_asset, update_asset_folder, update_assets_bulk, update_project, get_production_board, save_production_board, create_auto_job, get_auto_job, list_auto_jobs, update_auto_job
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -797,6 +797,50 @@ async def get_auto_job_status(job_id: str, user: dict = Depends(require_user)):
     job = get_auto_job(job_id,user["sub"])
     if job is None: raise HTTPException(status_code=404,detail="Auto Studio job not found.")
     return {"job":job}
+
+
+class AutoSceneRetryApproval(BaseModel):
+    scene_number: int = Field(ge=1, le=8)
+    approved: bool
+
+
+@app.post("/api/auto/jobs/{job_id}/scene-retry", status_code=202, tags=["auto-studio"])
+async def approve_auto_scene_retry(job_id: str, payload: AutoSceneRetryApproval,
+                                   background_tasks: BackgroundTasks,
+                                   user: dict = Depends(require_user)):
+    """Explicitly approve one visual-review retry; never retries scenes automatically."""
+    if not payload.approved:
+        raise HTTPException(status_code=422, detail="Explicit approval is required before a scene retry can be submitted.")
+    if os.getenv("AUTO_STUDIO_GENERATION_ENABLED", "").strip().lower() != "true":
+        raise HTTPException(status_code=503, detail="Scene regeneration is disabled until the account owner enables provider usage.")
+    if not storage_status()["configured"] or not video_provider_status()["runway"]["configured"]:
+        raise HTTPException(status_code=503, detail="Runway and private media storage must both be configured.")
+    job = get_auto_job(job_id, user["sub"])
+    if job is None:
+        raise HTTPException(status_code=404, detail="Auto Studio job not found.")
+    if job.get("status") != "completed":
+        raise HTTPException(status_code=409, detail="A scene retry is available only after the original production is complete.")
+    details = job.get("details") or {}
+    review = details.get("visual_review") or {}
+    if review.get("status") != "completed":
+        raise HTTPException(status_code=409, detail="This production has no completed visual review to approve.")
+    retry_plan = review.get("targeted_retry_plan") or []
+    target = next((row for row in retry_plan if row.get("scene_number") == payload.scene_number), None)
+    if not target:
+        raise HTTPException(status_code=404, detail="That scene is not flagged in this visual review.")
+    retries = details.get("scene_retries") or {}
+    previous = retries.get(str(payload.scene_number)) or {}
+    if previous.get("status") in {"queued", "running", "completed"}:
+        raise HTTPException(status_code=409, detail="This scene already has an approved retry request.")
+    retries[str(payload.scene_number)] = {"status": "queued", "approved_at": datetime.now(timezone.utc).isoformat()}
+    details["scene_retries"] = retries
+    update_auto_job(job_id, user["sub"], {"details": details, "updated_at": datetime.now(timezone.utc).isoformat(),
+        "message": f"Approved retry for scene {payload.scene_number} is queued.", "stage": "scene_retry_queued"})
+    from .auto_runner import run_approved_scene_retry
+    background_tasks.add_task(run_approved_scene_retry, job_id, user["sub"], payload.scene_number)
+    return {"accepted": True, "scene_number": payload.scene_number,
+            "message": "Only the approved scene has been submitted for regeneration."}
+
 
 @app.post("/api/auto/create", tags=["auto-studio"])
 async def auto_create(payload: AutoCreateRequest, user: dict = Depends(require_user)):
