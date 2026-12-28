@@ -841,7 +841,8 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
             "asset_type": "video", "source_url": f"s3://{os.getenv('S3_BUCKET').strip()}/{final_key}",
             "provider": "auto-studio-render", "prompt": prompt, "created_at": _now(),
             "metadata": {"storage_key": final_key, "content_type": "video/mp4", "size_bytes": len(final_bytes),
-                         "durable": True, "rendered": True, "source_asset_ids": [a["id"] for a, _ in archived]},
+                         "durable": True, "rendered": True, "source_asset_ids": [a["id"] for a, _ in archived],
+                          "sha256": hashlib.sha256(final_bytes).hexdigest()},
             "owner_id": owner_id
         })
         download_url = await asyncio.to_thread(create_download_url, final_key)
