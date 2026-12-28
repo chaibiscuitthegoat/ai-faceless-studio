@@ -303,8 +303,8 @@ a YouTube Data API key and consumes that project's quota.
 
 Endpoints: `GET /api/youtube/status`, `GET /api/youtube/connect`,
 `GET /api/youtube/oauth/callback`, `GET /api/youtube/overview`,
-`POST /api/youtube/trends`, `POST /api/youtube/title-ideas`, and
-`DELETE /api/youtube/connection`. All user data endpoints are owner-scoped.
+`POST /api/youtube/trends`, `POST /api/youtube/title-ideas`,
+`GET /api/youtube/content-performance`, and `DELETE /api/youtube/connection`. All user data endpoints are owner-scoped.
 The integration remains read-only. Owners can now explicitly opt in to daily
 monitoring from the YouTube Intelligence screen. The deployment must configure
 `YOUTUBE_MONITOR_CRON_SECRET` and call
@@ -323,7 +323,12 @@ checks will not run until the account owner configures one. The authenticated
 per-video changes, top-viewed videos, and a descriptive title-style profile based
 on the owner's own top-viewed titles. The dashboard displays this history and
 profile. This is a snapshot-based view, not a complete lifetime export from
-YouTube Analytics; alerts/notifications remain follow-up work.
+YouTube Analytics. The `GET /api/youtube/content-performance?days=28&limit=20`
+endpoint adds per-video views, watch minutes, average view duration, average
+view percentage, subscribers gained, likes, comments and shares. It uses the
+connected channel owner’s Analytics report and owner-scoped snapshot titles;
+unsupported or unavailable report access is reported without exposing tokens.
+These metrics are descriptive and do not establish why a video performed well.
 
 
 ## AI Channel Brain
