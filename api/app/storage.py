@@ -683,6 +683,7 @@ def create_auto_job(job: dict[str, Any]) -> dict[str, Any]:
     """Create a queued job once per owner-provided idempotency key."""
     import json
     key = job.get("idempotency_key") or None
+    result_id = job["id"]
     with connect() as db:
         db.execute(
             """INSERT INTO auto_studio_jobs
@@ -700,8 +701,8 @@ def create_auto_job(job: dict[str, Any]) -> dict[str, Any]:
                 (job["owner_id"], key),
             ).fetchone()
             if row is not None:
-                return get_auto_job(row["id"], job["owner_id"])
-    return get_auto_job(job['id'],job['owner_id'])
+                result_id = row["id"]
+    return get_auto_job(result_id, job["owner_id"])
 
 def get_auto_job(job_id: str, owner_id: str) -> dict[str, Any] | None:
     import json
