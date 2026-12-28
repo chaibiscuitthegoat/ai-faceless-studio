@@ -834,10 +834,28 @@ async def start_auto_job(payload: AutoCreateRequest, user: dict = Depends(requir
         raise HTTPException(status_code=503, detail="Runway API is not configured.")
     if not os.getenv("RUNWAY_OUTPUT_HOSTS", "").strip():
         raise HTTPException(status_code=503, detail="Configure the exact trusted Runway output hosts before starting Auto Studio.")
+    channel_feedback = None
+    production_prompt = payload.prompt.strip()
+    try:
+        if youtube.status(user["sub"]).get("connected"):
+            channel_feedback = await youtube_brain.build_feedback_context(user["sub"])
+            channel_prompt = youtube_brain.prompt_context(channel_feedback)
+            if channel_prompt:
+                production_prompt += "\\n\\n" + channel_prompt
+    except (youtube.YouTubeNotConfigured, LookupError, httpx.HTTPError):
+        channel_feedback = {"available": False}
     job_id = str(uuid4())
     now = datetime.now(timezone.utc).isoformat()
-    job = create_auto_job({"id":job_id,"owner_id":user["sub"],"prompt":payload.prompt.strip(),"style":payload.style,"output_format":payload.output_format,"status":"queued","stage":"queued","progress":0,"message":"Production is queued.","created_at":now,"updated_at":now,"details":{}})
-    return {"job":job,"message":"Auto Studio production started."}
+    details = {
+        "channel_feedback_used": bool(channel_feedback and channel_feedback.get("ready")),
+        "channel_feedback_video_count": channel_feedback.get("tracked_video_count", 0) if channel_feedback else 0,
+        "channel_feedback_sample_count": channel_feedback.get("performance_sample_count", 0) if channel_feedback else 0,
+        "channel_feedback_note": "Retention and watch-time patterns are descriptive guidance, not predictions."
+            if channel_feedback and channel_feedback.get("ready")
+            else "No usable channel performance history was available; the supplied prompt and style will guide production."
+    }
+    job = create_auto_job({"id":job_id,"owner_id":user["sub"],"prompt":production_prompt,"style":payload.style,"output_format":payload.output_format,"status":"queued","stage":"queued","progress":0,"message":"Production is queued.","created_at":now,"updated_at":now,"details":details})
+    return {"job":job,"channel_feedback":details,"message":"Auto Studio production started."}
 
 @app.get("/api/auto/jobs", tags=["auto-studio"])
 async def get_auto_jobs(user: dict = Depends(require_user)):
