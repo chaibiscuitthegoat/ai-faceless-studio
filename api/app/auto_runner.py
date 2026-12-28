@@ -637,7 +637,8 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
                 render_video, clips, ratio, audio_bytes, subtitles_srt or None,
                 music=music_bytes, sound_effects=sound_effect_tracks, transition="crossfade",
                 clip_durations=clip_durations, video_extension_seconds=repaired_extension,
-                scene_extension_seconds=scene_extension_seconds
+                scene_extension_seconds=scene_extension_seconds,
+                quality_profile=os.getenv("AUTO_STUDIO_RENDER_QUALITY", "balanced").strip().lower() or "balanced"
             )
             repaired_quality = await asyncio.to_thread(validate_rendered_mp4, repaired_bytes, len(scenes))
             repaired_duration = await asyncio.to_thread(probe_rendered_video_duration, repaired_bytes)
