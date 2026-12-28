@@ -22,7 +22,7 @@ from .audio_provider import audio_provider_status, synthesize_speech, create_srt
 from .sfx_provider import sound_effects_provider_status, generate_sound_effect
 from .music_provider import music_provider_status, generate_instrumental_music
 from .chat_studio import provider_status as chat_provider_status, reply as chat_reply
-from .storage import create_asset, get_auto_job, update_auto_job, create_project, save_production_board
+from .storage import create_asset, get_asset, get_production_board, get_auto_job, update_auto_job, create_project, save_production_board
 
 
 def _now():
@@ -351,3 +351,88 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
     except Exception as exc:
         safe_message = str(exc)[:500] or "Auto Studio production failed."
         _progress(job_id, owner_id, "failed", "failed", 0, safe_message, {"project_id": project_id})
+
+
+async def run_approved_scene_retry(job_id: str, owner_id: str, scene_number: int):
+    """Regenerate one flagged scene only after an authenticated explicit approval."""
+    job = get_auto_job(job_id, owner_id)
+    if not job:
+        return
+    details = job.get("details") or {}
+    review = details.get("visual_review") or {}
+    plan = review.get("targeted_retry_plan") or []
+    target = next((row for row in plan if row.get("scene_number") == scene_number), None)
+    project_id = details.get("project_id")
+    asset_ids = details.get("asset_ids") or []
+    if not target or not project_id or scene_number < 1 or scene_number > len(asset_ids):
+        return
+    board = get_production_board(project_id, owner_id)
+    if not board:
+        return
+    item = next((row for row in board.get("items", []) if row.get("scene_number") == scene_number), None)
+    if not item or not item.get("asset_ids"):
+        return
+    original = get_asset(item["asset_ids"][0], owner_id)
+    if not original or original.get("provider") != "runway":
+        return
+    metadata = original.get("metadata") or {}
+    key = metadata.get("storage_key")
+    expected_prefix = f"projects/{project_id}/videos/"
+    if not isinstance(key, str) or not key.startswith(expected_prefix) or original.get("source_url") != f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}":
+        return
+    retry_state = details.get("scene_retries") or {}
+    retry_state[str(scene_number)] = {"status": "running", "approved_at": _now()}
+    details["scene_retries"] = retry_state
+    update_auto_job(job_id, owner_id, {"details": details, "updated_at": _now(),
+        "message": f"Regenerating approved scene {scene_number} only.", "stage": "scene_retry"})
+    try:
+        adjustment = str(target.get("proposed_prompt_adjustment") or "").strip()
+        retry_prompt = (str(original.get("prompt") or "") + " Targeted creator-approved correction: " + adjustment +
+            ". Preserve all original creator requirements and continuity; change only what is necessary to address this scene review finding.")[:1000]
+        ratio = "720:1280" if job.get("output_format") in ("youtube-short", "social-reel", "story-video") else "1280:720"
+        task = await create_video_task(retry_prompt, ratio)
+        completed = None
+        for _ in range(36):
+            await asyncio.sleep(10)
+            completed = await get_video_task(task["task_id"])
+            if completed.get("status") in ("SUCCEEDED", "FAILED", "CANCELLED"):
+                break
+        if not completed or completed.get("status") != "SUCCEEDED" or not completed.get("output_url"):
+            raise RuntimeError("The approved scene retry did not complete at the video provider.")
+        video_bytes = await download_runway_output(completed["output_url"])
+        new_id = str(uuid4())
+        new_key = f"projects/{project_id}/videos/{new_id}.mp4"
+        await asyncio.to_thread(upload_bytes, new_key, video_bytes, "video/mp4")
+        new_asset = create_asset({
+            "id": new_id, "project_id": project_id, "name": f"Auto Studio scene {scene_number} — approved retry",
+            "asset_type": "video", "source_url": f"s3://{os.getenv('S3_BUCKET').strip()}/{new_key}",
+            "provider": "runway", "prompt": retry_prompt, "created_at": _now(),
+            "metadata": {"storage_key": new_key, "content_type": "video/mp4", "size_bytes": len(video_bytes),
+                         "durable": True, "task_id": task["task_id"], "auto_job_id": job_id,
+                         "scene_number": scene_number, "retry_of_asset_id": original["id"]},
+            "owner_id": owner_id
+        })
+        for row in board["items"]:
+            if row.get("scene_number") == scene_number:
+                row["asset_ids"] = [new_id]
+                row["status"] = "review"
+                break
+        save_production_board(project_id, owner_id, board["title"], board["status"], board["items"],
+                              board.get("notes", ""), _now())
+        details = (get_auto_job(job_id, owner_id) or {}).get("details") or {}
+        retry_state = details.get("scene_retries") or {}
+        retry_state[str(scene_number)] = {"status": "completed", "asset_id": new_id,
+                                           "previous_asset_id": original["id"], "completed_at": _now(),
+                                           "final_video_rebuild_required": True}
+        details["scene_retries"] = retry_state
+        update_auto_job(job_id, owner_id, {"details": details, "updated_at": _now(),
+            "message": f"Scene {scene_number} was regenerated and saved. Rebuild the final MP4 to include it.",
+            "stage": "scene_retry_complete"})
+    except Exception as exc:
+        details = (get_auto_job(job_id, owner_id) or {}).get("details") or {}
+        retry_state = details.get("scene_retries") or {}
+        retry_state[str(scene_number)] = {"status": "failed", "message": str(exc)[:240], "failed_at": _now()}
+        details["scene_retries"] = retry_state
+        update_auto_job(job_id, owner_id, {"details": details, "updated_at": _now(),
+            "message": f"Approved retry for scene {scene_number} failed; the original scene remains available.",
+            "stage": "scene_retry_failed"})
