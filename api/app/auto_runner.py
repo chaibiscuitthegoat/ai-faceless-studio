@@ -365,7 +365,7 @@ async def reconcile_archived_provider_tasks(job_id: str, owner_id: str) -> dict:
                                            "progress": 100,
                                            "message": "Recovered the already-rendered final MP4 from private storage.",
                                            "details": details, "updated_at": _now()})
-        recovered_final = True
+        return {"recovered": 0, "pending": 0, "status": "recovered_final_export"}
     tasks = list(details.get("provider_tasks") or [])
     if not project_id or not tasks:
         return {"recovered": 0, "pending": 0,
@@ -394,6 +394,10 @@ async def reconcile_archived_provider_tasks(job_id: str, owner_id: str) -> dict:
         existing = get_asset(asset_id, owner_id)
         if existing is None:
             video_bytes = await download_runway_output(result["output_url"])
+            expected_hash = str(record.get("sha256") or "")
+            actual_hash = hashlib.sha256(video_bytes).hexdigest()
+            if expected_hash and actual_hash != expected_hash:
+                raise ValueError("Recovered scene checksum does not match its provider-task checkpoint.")
             key = f"projects/{project_id}/videos/{asset_id}.mp4"
             await asyncio.to_thread(upload_bytes, key, video_bytes, "video/mp4")
             existing = create_asset({
@@ -523,13 +527,25 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
             video_bytes = await download_runway_output(completed["output_url"])
             asset_id = str(uuid5(NAMESPACE_URL, f"auto-studio:{job_id}:{provider_name}:{task_id}"))
             key = f"projects/{project_id}/videos/{asset_id}.mp4"
+            current_job = get_auto_job(job_id, owner_id) or {}
+            details = current_job.get("details") or {}
+            provider_tasks = list(details.get("provider_tasks") or [])
+            scene_hash = hashlib.sha256(video_bytes).hexdigest()
+            for record in provider_tasks:
+                if record.get("provider") == provider_name and record.get("task_id") == task_id:
+                    record.update({"status": "archiving", "storage_key": key, "sha256": scene_hash})
+                    break
+            _progress(job_id, owner_id, "running", "archiving_scene",
+                      10 + int(index / len(scenes) * 60),
+                      f"Scene {index} downloaded; saving durable archive checkpoint.",
+                      {"provider_tasks": provider_tasks})
             await asyncio.to_thread(upload_bytes, key, video_bytes, "video/mp4")
             asset = create_asset({
                 "id": asset_id, "project_id": project_id, "name": f"Auto Studio scene {index}",
                 "asset_type": "video", "source_url": f"s3://{os.getenv('S3_BUCKET').strip()}/{key}",
                 "provider": provider_name, "prompt": full_prompt, "created_at": _now(),
                 "metadata": {"storage_key": key, "content_type": "video/mp4", "size_bytes": len(video_bytes),
-                             "durable": True, "task_id": task_id, "auto_job_id": job_id},
+                             "sha256": scene_hash, "durable": True, "task_id": task_id, "auto_job_id": job_id},
                 "owner_id": owner_id
             })
             archived.append((asset, key))
