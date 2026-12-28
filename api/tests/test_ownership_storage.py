@@ -156,3 +156,36 @@ def test_postgres_queue_claim_uses_skip_locked(monkeypatch):
     claimed = storage.claim_next_auto_job("worker-pg")
     assert claimed["id"] == "job-pg"
     assert any("FOR UPDATE SKIP LOCKED" in query for query in raw.queries)
+
+
+
+def test_postgres_connection_uses_structured_settings_without_url_encoding(monkeypatch):
+    calls = {}
+
+    class FakePsycopg:
+        @staticmethod
+        def connect(**kwargs):
+            calls.update(kwargs)
+            return object()
+
+    class FakeRows:
+        dict_row = object()
+
+    import sys
+    monkeypatch.setitem(sys.modules, "psycopg", FakePsycopg)
+    monkeypatch.setitem(sys.modules, "psycopg.rows", FakeRows)
+    monkeypatch.setenv("DATABASE_URL", "")
+    monkeypatch.setenv("DATABASE_HOST", "db")
+    monkeypatch.setenv("DATABASE_PORT", "5432")
+    monkeypatch.setenv("DATABASE_NAME", "studio")
+    monkeypatch.setenv("DATABASE_USER", "studio-user")
+    monkeypatch.setenv("DATABASE_PASSWORD", "p@ss:/with?symbols#safe")
+
+    connection = storage.connect()
+
+    assert isinstance(connection, storage.PostgresConnection)
+    assert calls["host"] == "db"
+    assert calls["port"] == 5432
+    assert calls["dbname"] == "studio"
+    assert calls["user"] == "studio-user"
+    assert calls["password"] == "p@ss:/with?symbols#safe"
