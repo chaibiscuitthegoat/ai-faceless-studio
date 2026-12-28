@@ -182,3 +182,53 @@ def test_scene_retry_asset_validation_rejects_wrong_bucket_or_asset_type(monkeyp
         "metadata": {"storage_key": "projects/project-1/videos/asset-1.mp4"},
     }
     assert auto_runner._is_archived_project_video_asset(asset, "project-1") is False
+
+
+def test_scene_retry_reconciliation_retries_export_without_polling_provider(monkeypatch, tmp_path):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "retry-export-only.db")
+    storage.initialize()
+    job = _completed_job()
+    details = job["details"]
+    details["scene_retries"] = {"1": {
+        "status": "completed", "asset_id": "replacement-asset",
+        "final_video_rebuild_required": True
+    }}
+    storage.update_auto_job("retry-job", "test-user", {"details": details})
+    rebuilt = []
+
+    async def fake_rebuild(job_id, owner_id, scene_number):
+        rebuilt.append((job_id, owner_id, scene_number))
+        return {"status": "completed", "final_asset_id": "new-final"}
+
+    async def forbidden_provider_poll(*args, **kwargs):
+        raise AssertionError("A completed scene retry must not poll or resubmit a provider task.")
+
+    monkeypatch.setattr(auto_runner, "rebuild_final_after_scene_retry", fake_rebuild)
+    monkeypatch.setattr(auto_runner, "get_video_task", forbidden_provider_poll)
+    result = asyncio.run(auto_runner.reconcile_archived_provider_tasks("retry-job", "test-user"))
+
+    assert rebuilt == [("retry-job", "test-user", 1)]
+    assert result["final_exports"] == [{"status": "completed", "final_asset_id": "new-final"}]
+    assert result["status"] == "scene_retry_reconciled"
+
+
+def test_reconcile_route_accepts_completed_job_with_pending_final_scene_export(monkeypatch, tmp_path):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "retry-export-route.db")
+    storage.initialize()
+    job = _completed_job()
+    details = job["details"]
+    details["scene_retries"] = {"1": {
+        "status": "completed", "asset_id": "replacement-asset",
+        "final_video_rebuild_required": True
+    }}
+    storage.update_auto_job("retry-job", "test-user", {"details": details})
+
+    async def fake_reconcile(job_id, owner_id):
+        return {"status": "scene_retry_reconciled", "final_exports": [{"status": "completed"}]}
+
+    monkeypatch.setattr(auto_runner, "reconcile_archived_provider_tasks", fake_reconcile)
+    with TestClient(app) as client:
+        response = client.post("/api/auto/jobs/retry-job/reconcile")
+
+    assert response.status_code == 200
+    assert response.json()["reconciliation"]["status"] == "scene_retry_reconciled"
