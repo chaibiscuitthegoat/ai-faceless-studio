@@ -210,6 +210,41 @@ def build_final_sync_report(scene_timing: dict, narration_sync: dict,
     }
 
 
+def plan_safe_export_repair(final_sync_report: dict, has_primary_audio: bool,
+                            has_subtitles: bool, max_tail_extension_seconds: float = 5.0) -> dict:
+    """Plan only a bounded video-tail extension when captions exceed the picture."""
+    limit = float(max_tail_extension_seconds)
+    if not math.isfinite(limit) or not 0 <= limit <= 10:
+        raise ValueError("Automatic repair limit must be between 0 and 10 seconds.")
+    rendered = final_sync_report.get("rendered_duration_seconds")
+    subtitle_end = final_sync_report.get("subtitle_last_cue_end_seconds")
+    narration = final_sync_report.get("narration_duration_seconds")
+    if not has_subtitles or not has_primary_audio or rendered is None or subtitle_end is None:
+        return {"status": "no_safe_repair", "action": "none",
+                "reason": "A measured subtitle overhang and an existing audio track are required.",
+                "automatic": False}
+    rendered, subtitle_end = float(rendered), float(subtitle_end)
+    if narration is not None and subtitle_end > float(narration) + 0.25:
+        return {"status": "manual_review", "action": "none",
+                "reason": "Subtitle timing extends beyond measured narration; extending the picture alone would not repair caption timing.",
+                "automatic": False}
+    overhang = subtitle_end - rendered
+    if overhang <= 0.25:
+        return {"status": "no_repair_needed", "action": "none",
+                "reason": "Subtitle timing is within the allowed end tolerance.",
+                "automatic": False}
+    extension = overhang + 0.30
+    if extension > limit:
+        return {"status": "manual_review", "action": "none",
+                "reason": "The required picture extension exceeds the safe automatic repair limit.",
+                "required_extension_seconds": round(extension, 3),
+                "automatic": False}
+    return {"status": "repair_ready", "action": "extend_final_frame",
+            "extension_seconds": round(extension, 3),
+            "reason": "The final subtitle cue slightly exceeds the rendered picture; extend the final frame without changing source scenes or audio.",
+            "automatic": True, "provider_regeneration": False}
+
+
 async def _build_sound_design_cues(prompt: str, scenes: list[dict]) -> dict:
     """Create per-scene sound-design direction without claiming to generate audio."""
     rows = [{"scene_number": i, "title": str(s.get("step") or f"Scene {i}")[:120],
@@ -575,7 +610,34 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
         _progress(job_id, owner_id, "running", "final_sync_check", 95, "Comparing rendered duration, narration, subtitles and scene boundaries.")
         rendered_duration = await asyncio.to_thread(probe_rendered_video_duration, final_bytes)
         final_sync_report = build_final_sync_report(scene_timing, narration_sync, subtitles_srt, rendered_duration)
+        export_repair = plan_safe_export_repair(
+            final_sync_report, bool(audio_bytes or music_bytes), bool(subtitles_srt)
+        )
+        if export_repair["automatic"]:
+            _progress(job_id, owner_id, "running", "automatic_export_repair", 97,
+                      "Applying a bounded final-frame extension to cover the existing subtitle tail.")
+            repaired_extension = video_extension_seconds + export_repair["extension_seconds"]
+            repaired_bytes = await asyncio.to_thread(
+                render_video, clips, ratio, audio_bytes, subtitles_srt or None,
+                music=music_bytes, sound_effects=sound_effect_tracks, transition="crossfade",
+                clip_durations=clip_durations, video_extension_seconds=repaired_extension,
+                scene_extension_seconds=scene_extension_seconds
+            )
+            repaired_quality = await asyncio.to_thread(validate_rendered_mp4, repaired_bytes, len(scenes))
+            repaired_duration = await asyncio.to_thread(probe_rendered_video_duration, repaired_bytes)
+            repaired_sync = build_final_sync_report(
+                scene_timing, {**narration_sync, "video_extension_seconds": repaired_extension},
+                subtitles_srt, repaired_duration
+            )
+            export_repair["result"] = "repaired" if not repaired_sync["warnings"] else "repaired_with_warnings"
+            export_repair["rendered_duration_seconds"] = repaired_duration
+            export_repair["final_sync_warnings"] = repaired_sync["warnings"]
+            final_bytes, quality_report, final_sync_report = repaired_bytes, repaired_quality, repaired_sync
+            video_extension_seconds = repaired_extension
+            narration_sync["video_extension_seconds"] = round(repaired_extension, 3)
+            narration_sync["status"] = "visual_tail_extended_for_subtitles"
         quality_report["final_sync"] = final_sync_report
+        quality_report["automatic_repair"] = export_repair
         quality_report["warnings"].extend(final_sync_report["warnings"])
         if final_sync_report["warnings"]:
             quality_report["status"] = "passed_with_warnings"
@@ -607,7 +669,7 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
         _progress(job_id, owner_id, "completed", "complete", 100, "Your final MP4 is rendered and saved in My Assets.", {
             "project_id": project_id, "project_title": title,
             "asset_ids": [a["id"] for a, _ in archived], "final_asset": final_asset,
-            "subtitle_asset": subtitle_asset, "sound_design_asset": sound_design_asset, "sound_design_status": sound_design.get("status"), "sound_effect_assets": sound_effect_assets, "sound_effects_generated": len(sound_effect_assets), "music_asset": music_asset, "music_generated": bool(music_info), "music_info": music_info, "audio_generated": bool(audio_info), "audio_info": audio_info, "subtitle_timing_mode": subtitle_timing_mode, "alignment_info": alignment_info, "narration_sync": narration_sync, "narration_pacing": pacing_plan, "adaptive_edit_plan": adaptive_edit_plan, "final_sync_report": final_sync_report,
+            "subtitle_asset": subtitle_asset, "sound_design_asset": sound_design_asset, "sound_design_status": sound_design.get("status"), "sound_effect_assets": sound_effect_assets, "sound_effects_generated": len(sound_effect_assets), "music_asset": music_asset, "music_generated": bool(music_info), "music_info": music_info, "audio_generated": bool(audio_info), "audio_info": audio_info, "subtitle_timing_mode": subtitle_timing_mode, "alignment_info": alignment_info, "narration_sync": narration_sync, "narration_pacing": pacing_plan, "adaptive_edit_plan": adaptive_edit_plan, "final_sync_report": final_sync_report, "automatic_export_repair": export_repair,
             "download_url": download_url, "size_bytes": len(final_bytes),
             "quality_report": quality_report
         })
