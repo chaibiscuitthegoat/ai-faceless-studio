@@ -30,15 +30,40 @@ from .animation_studio import create_animation_plan
 from .runway_video import VideoProviderNotConfigured, create_video_task, get_video_task, video_provider_status
 from .image_studio import ImageProviderNotConfigured, generate_image
 from .media_storage import MediaStorageNotConfigured, create_download_url, delete_object, download_bytes, storage_status, upload_bytes
-from .storage import create_chat_conversation, list_chat_conversations, get_chat_conversation, list_chat_messages, add_chat_message, update_chat_title, delete_chat_conversation, asset_library_stats, create_asset, create_asset_folder, create_project, delete_asset, delete_asset_folder, delete_project, get_asset, get_project, initialize, list_asset_folders, list_assets, list_projects, save_project_reference, update_asset, update_asset_folder, update_assets_bulk, update_project, get_production_board, save_production_board, create_auto_job, get_auto_job, list_auto_jobs, update_auto_job
+from .storage import create_chat_conversation, list_chat_conversations, get_chat_conversation, list_chat_messages, add_chat_message, update_chat_title, delete_chat_conversation, asset_library_stats, create_asset, create_asset_folder, create_project, delete_asset, delete_asset_folder, delete_project, get_asset, get_project, initialize, list_asset_folders, list_assets, list_projects, save_project_reference, update_asset, update_asset_folder, update_assets_bulk, update_project, get_production_board, save_production_board, create_auto_job, get_auto_job, list_auto_jobs, update_auto_job, claim_next_auto_job, request_auto_job_cancel, recover_stale_auto_jobs
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+
+
+async def _auto_job_worker(worker_id: str):
+    from .auto_runner import run_auto_job
+    while True:
+        job = claim_next_auto_job(worker_id, lease_seconds=1800)
+        if job is None:
+            await asyncio.sleep(2)
+            continue
+        try:
+            await run_auto_job(job["id"], job["owner_id"], job["prompt"], job["style"], job["output_format"])
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # Runner persists a safe failure state; never blindly replay paid generation.
+            pass
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     initialize()
-    yield
+    recover_stale_auto_jobs()
+    worker = asyncio.create_task(_auto_job_worker(str(uuid4())))
+    try:
+        yield
+    finally:
+        worker.cancel()
+        try:
+            await worker
+        except asyncio.CancelledError:
+            pass
 
 
 app = FastAPI(title="AI Faceless Studio API", version="0.3.0", lifespan=lifespan)
@@ -769,7 +794,7 @@ class AutoCreateRequest(BaseModel):
 
 
 @app.post("/api/auto/jobs", status_code=202, tags=["auto-studio"])
-async def start_auto_job(payload: AutoCreateRequest, background_tasks: BackgroundTasks, user: dict = Depends(require_user)):
+async def start_auto_job(payload: AutoCreateRequest, user: dict = Depends(require_user)):
     """Start an owner-scoped asynchronous end-to-end video production job."""
     if os.getenv("AUTO_STUDIO_GENERATION_ENABLED", "").strip().lower() != "true":
         raise HTTPException(status_code=503, detail="Automatic generation is disabled until the account owner explicitly enables provider usage on the API server.")
@@ -784,13 +809,19 @@ async def start_auto_job(payload: AutoCreateRequest, background_tasks: Backgroun
     job_id = str(uuid4())
     now = datetime.now(timezone.utc).isoformat()
     job = create_auto_job({"id":job_id,"owner_id":user["sub"],"prompt":payload.prompt.strip(),"style":payload.style,"output_format":payload.output_format,"status":"queued","stage":"queued","progress":0,"message":"Production is queued.","created_at":now,"updated_at":now,"details":{}})
-    from .auto_runner import run_auto_job
-    background_tasks.add_task(run_auto_job, job_id, user["sub"], payload.prompt.strip(), payload.style, payload.output_format)
     return {"job":job,"message":"Auto Studio production started."}
 
 @app.get("/api/auto/jobs", tags=["auto-studio"])
 async def get_auto_jobs(user: dict = Depends(require_user)):
     return {"jobs":list_auto_jobs(user["sub"],20)}
+
+
+@app.post("/api/auto/jobs/{job_id}/cancel", tags=["auto-studio"])
+async def cancel_auto_job(job_id: str, user: dict = Depends(require_user)):
+    job = request_auto_job_cancel(job_id, user["sub"])
+    if job is None:
+        raise HTTPException(status_code=404, detail="Auto Studio job not found.")
+    return {"job": job, "message": "Cancellation requested."}
 
 @app.get("/api/auto/jobs/{job_id}", tags=["auto-studio"])
 async def get_auto_job_status(job_id: str, user: dict = Depends(require_user)):
