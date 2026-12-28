@@ -510,3 +510,8 @@ The operations overview derives actionable alerts from owner-scoped queue state:
 When a worker lease expires, startup recovery writes an owner-scoped incident record. Jobs still in the pre-generation planning stage are returned to the queue and receive a `safe_to_resume` recommendation. Jobs that may have started provider generation are marked interrupted and receive `review_before_retry`; the incident advises checking provider task state and saved assets before any new run. Incident creation is idempotent per job and incident type.
 
 The authenticated `GET /api/operations/incidents` endpoint lists the signed-in owner's latest incidents. Owners can mark an incident reviewed with `POST /api/operations/incidents/{incident_id}/review`. Review only updates the incident record; it does not restart a job, submit provider work, or spend credits. No automatic paid-generation retry is performed.
+
+
+### Auto Studio production analytics
+
+The authenticated `GET /api/operations/analytics` endpoint summarizes the signed-in owner's latest 100 Auto Studio jobs. It reports status counts, completed and failed jobs, failure rate among terminal jobs, average creation-to-last-update duration for terminal jobs with valid timestamps, and totals by visual style and output format. The Operations Centre displays these metrics alongside queue health and incident history. Analytics are descriptive operational measures only; they do not predict audience engagement or YouTube performance. Duration includes queue and processing time, not just provider render time.
