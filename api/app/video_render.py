@@ -58,6 +58,38 @@ def probe_video_durations(clips: Sequence[bytes]) -> list[float]:
     return durations
 
 
+
+def probe_audio_duration(audio: bytes, suffix: str = "mp3") -> float:
+    """Measure generated narration duration from media metadata using bundled FFmpeg."""
+    if not isinstance(audio, bytes) or not audio or len(audio) > MAX_AUDIO_BYTES:
+        raise ValueError("Audio duration probing requires a non-empty track within the audio size limit.")
+    extension = suffix if suffix in {"mp3", "wav", "opus", "aac", "flac", "m4a"} else "mp3"
+    try:
+        import imageio_ffmpeg
+        ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception as exc:
+        raise VideoRenderError("FFmpeg is unavailable for narration duration measurement.") from exc
+    with tempfile.TemporaryDirectory(prefix="faceless-audio-probe-") as directory:
+        source = Path(directory) / f"narration.{extension}"
+        source.write_bytes(audio)
+        try:
+            result = subprocess.run(
+                [ffmpeg, "-hide_banner", "-i", str(source), "-f", "null", "-"],
+                check=False, capture_output=True, timeout=90,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise VideoRenderError("Narration duration measurement timed out.") from exc
+        output = (result.stderr or b"").decode("utf-8", errors="replace")
+        match = re.search(r"Duration:\\s*(\\d+):(\\d+):(\\d+(?:\\.\\d+)?)", output)
+        if not match:
+            raise VideoRenderError("The narration audio duration could not be read.")
+        hours, minutes, seconds = match.groups()
+        duration = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+        if not math.isfinite(duration) or duration <= 0 or duration > 3600:
+            raise VideoRenderError("The measured narration duration is outside supported limits.")
+        return duration
+
+
 def build_scene_timing(durations: Sequence[float], transition: str = "crossfade", transition_seconds: float = 0.45) -> dict:
     """Return actual timeline starts after accounting for crossfade overlap."""
     if not durations or any(not math.isfinite(float(value)) or float(value) < 0.1 for value in durations):
@@ -87,6 +119,7 @@ def render_video(
     sound_effects: Sequence[dict] | None = None,
     transition: str = "cut",
     clip_durations: Sequence[float] | None = None,
+    video_extension_seconds: float = 0.0,
 ) -> bytes:
     """Normalize owned source clips and assemble a downloadable MP4."""
     if not clips or len(clips) > MAX_RENDER_CLIPS:
@@ -95,8 +128,7 @@ def render_video(
         raise ValueError("Unsupported render aspect ratio.")
     if transition not in {"cut", "fade", "crossfade"}:
         raise ValueError("Unsupported scene transition. Choose cut, fade, or crossfade.")
-    if clip_durations is not None and (len(clip_durations) != len(clips) or any(not 0.1 <= float(value) <= 600 for value in clip_durations)):
-        raise ValueError("Clip durations must contain one valid duration per source clip.")
+    if clip_durations is not None and (len(clip_durations) != len(clips) or any(not 0.1 <= float(value) <= 600 for value in clip_durations)):\n        raise ValueError("Clip durations must contain one valid duration per source clip.")\n    if not math.isfinite(float(video_extension_seconds)) or not 0 <= float(video_extension_seconds) <= 600:\n        raise ValueError("Video extension must be between 0 and 600 seconds.")
     if sum(map(len, clips)) > MAX_RENDER_INPUT_BYTES:
         raise ValueError("Combined video inputs exceed the 1 GB render limit.")
     if audio is not None and len(audio) > MAX_AUDIO_BYTES:
@@ -202,7 +234,7 @@ def render_video(
             subtitle_path.write_text(subtitles_srt, encoding="utf-8")
             command.extend(["-i", str(subtitle_path)])
             subtitle_index = input_index
-        command.extend(["-map", "0:v:0", "-c:v", "copy"])
+        command.extend(["-map", "0:v:0"])\n        if video_extension_seconds > 0.05:\n            command.extend(["-vf", f"tpad=stop_mode=clone:stop_duration={float(video_extension_seconds):.3f}",\n                            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"])\n        else:\n            command.extend(["-c:v", "copy"])
         if effects:
             filters = []
             mix_labels = []
