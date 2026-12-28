@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 PLACEHOLDERS = {
     "", "change-me", "changeme", "replace-me", "replace_with_a_long_unique_database_password",
-    "your-secret-key", "your-project-url", "your-anon-key", "example",
+    "your-secret-key", "your-project-url", "your-project.supabase.co", "your-anon-key",\n    "your-public-anon-key", "replace-with-a-long-unique-database-password", "example",
 }
 ROOT_REQUIRED = (
     "APP_DOMAIN",
