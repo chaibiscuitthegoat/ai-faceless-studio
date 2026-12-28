@@ -399,12 +399,14 @@ the final asset from being marked complete.
 
 An optional sampled visual review is available behind the separate server-side
 `AUTO_STUDIO_VISUAL_REVIEW_ENABLED=true` gate and requires `AI_VISION_MODEL` in
-addition to the existing AI provider settings. It extracts one representative frame
-per generated scene and asks the configured vision-capable model for advisory
-brief-alignment findings. The report is saved in the Auto Studio job's
-`visual_review` metadata. It is disabled by default, may incur provider charges
-when enabled, and must only be enabled after the account owner verifies image-input
-support and reviews billing. A single frame cannot verify all motion or events in a
-clip; uncertain findings are valid. Review never regenerates a scene or triggers
-additional video generation. Human review remains recommended for factual accuracy,
-visual details, captions, and creative fit.
+addition to the existing AI provider settings. It extracts three representative
+frames per generated scene (approximately 15%, 50%, and 85% of the clip) and asks
+the configured vision-capable model for advisory brief-alignment findings. The
+report is saved in the Auto Studio job's `visual_review` metadata and includes a
+targeted retry plan for scenes marked `needs_attention`. Review is disabled by
+default, may incur provider charges when enabled, and must only be enabled after
+the account owner verifies image-input support and reviews billing. Sparse samples
+cannot verify every moment or prove motion between frames; uncertain findings are
+valid. A retry plan is only a recommendation: this review stage never regenerates
+a scene or triggers additional video generation. Human review remains recommended
+for factual accuracy, visual details, captions, and creative fit.
