@@ -162,3 +162,42 @@ def test_renderer_rejects_unknown_scene_transition():
         assert "Unsupported scene transition" in str(exc)
     else:
         raise AssertionError("Expected unsupported transition to be rejected.")
+
+
+def test_scene_timing_accounts_for_crossfade_overlap():
+    timing = video_render.build_scene_timing([5.0, 6.0, 4.0], "crossfade", 0.5)
+    assert timing["transition_seconds"] == 0.5
+    assert timing["scenes"] == [
+        {"scene_number": 1, "duration_seconds": 5.0, "start_seconds": 0.0},
+        {"scene_number": 2, "duration_seconds": 6.0, "start_seconds": 4.5},
+        {"scene_number": 3, "duration_seconds": 4.0, "start_seconds": 10.0},
+    ]
+    assert timing["total_duration_seconds"] == 14.0
+
+
+def test_renderer_builds_real_crossfade_filter_graph(monkeypatch):
+    calls = []
+    fake_ffmpeg = SimpleNamespace(get_ffmpeg_exe=lambda: "ffmpeg-test")
+    monkeypatch.setitem(sys.modules, "imageio_ffmpeg", fake_ffmpeg)
+    monkeypatch.setattr(video_render, "_probe_file_duration", lambda ffmpeg, path: 5.0)
+
+    def fake_run(command, check, capture_output, timeout):
+        calls.append(command)
+        with open(command[-1], "wb") as output:
+            output.write(b"rendered")
+
+    monkeypatch.setattr(video_render.subprocess, "run", fake_run)
+    result = video_render.render_video([b"scene-one", b"scene-two"], transition="crossfade", clip_durations=[5.0, 5.0])
+    assert result == b"rendered"
+    crossfade = next(command for command in calls if "-filter_complex" in command)
+    graph = crossfade[crossfade.index("-filter_complex") + 1]
+    assert "xfade=transition=fade:duration=0.450:offset=4.550" in graph
+
+
+def test_renderer_rejects_clip_duration_count_mismatch():
+    try:
+        video_render.render_video([b"one", b"two"], transition="crossfade", clip_durations=[5.0])
+    except ValueError as exc:
+        assert "one valid duration per source clip" in str(exc)
+    else:
+        raise AssertionError("Expected duration mismatch to be rejected.")
