@@ -332,7 +332,7 @@ The Channel Brain does not claim causal performance insights: view changes are c
 ## Auto Studio asynchronous production runner
 
 The authenticated `POST /api/auto/jobs` endpoint starts an asynchronous production
-job. The job creates an owned project and production board, generates up to four
+job. The job creates an owned project and production board, generates 4–8
 video scenes through Runway, archives each completed MP4 in private project storage,
 and assembles a final MP4 using the existing FFmpeg renderer. The UI polls
 `GET /api/auto/jobs/{job_id}` and displays persisted stage/progress, completed
@@ -373,8 +373,8 @@ alongside ELEVENLABS_API_KEY after reviewing provider billing. The generated
 score is a single evolving track, not independently composed stems or
 frame-accurate adaptive music.
 
-Current scope: up to four video scenes, sequential provider polling, private
-archival, and hard-cut MP4 assembly. When the AI chat provider is configured,
+Current scope: 4–8 planned video scenes, sequential provider polling, private
+archival, and FFmpeg MP4 assembly with the configured fade-in scene treatment. When the AI chat provider is configured,
 Auto Studio drafts an original voiceover script. When the text-to-speech provider
 is also configured, it synthesizes narration and mixes it into the final MP4.
 Auto Studio creates an editable SRT file and embeds a soft subtitle track in the
@@ -382,3 +382,22 @@ MP4; subtitle timing is estimated from text and should be reviewed. If either
 optional provider is unavailable, the video can still complete without generated
 voice audio (and scene-description captions may be used). Transitions, caption burn-in, waveform-aligned subtitles, durable queue recovery,
 and YouTube publishing are not included. Image-set output is not supported.
+
+
+### Prompt fidelity and final-output quality checks
+
+AI Director treats the creator brief as a specification and validates the structure
+of its returned plan. Auto Studio requires a configured AI planner, checks for
+4–8 sufficiently detailed chronological scene directions before requesting video
+generation, and carries the original brief and continuity constraints into each
+scene prompt. Weak plans are rejected before any video-generation request is made.
+
+Before a job is marked complete, Auto Studio runs a final MP4 technical quality
+check: container signature, non-trivial file size, and a full FFmpeg decode pass.
+The result is saved in the job's `quality_report` metadata. A failed decode prevents
+the final asset from being marked complete. This is technical file-integrity QC;
+it does not yet use computer vision or a second AI review to prove that every
+generated frame semantically matches every instruction in the brief. Human review
+is still recommended for factual accuracy, visual details, captions, and creative
+fit. Automated scene-level semantic review and targeted regeneration remain
+future improvements.
