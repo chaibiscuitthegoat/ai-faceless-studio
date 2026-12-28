@@ -757,8 +757,18 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
                              "size_bytes": len(subtitles_srt.encode("utf-8")), "durable": True, "auto_job_id": job_id},
                 "owner_id": owner_id
             })
-        final_id = str(uuid4())
+        final_id = str(uuid5(NAMESPACE_URL, f"auto-studio-final:{job_id}"))
         final_key = f"projects/{project_id}/renders/{final_id}.mp4"
+        current_job = get_auto_job(job_id, owner_id) or {}
+        checkpoint = dict(current_job.get("details") or {})
+        checkpoint["final_export_pending"] = {
+            "asset_id": final_id, "storage_key": final_key, "project_id": project_id,
+            "title": f"{title} — Final MP4", "prompt": prompt,
+            "size_bytes": len(final_bytes), "source_asset_ids": [a["id"] for a, _ in archived],
+            "quality_report": quality_report, "final_sync_report": final_sync_report,
+        }
+        update_auto_job(job_id, owner_id, {"details": checkpoint, "stage": "archiving_final_export",
+                                           "message": "Final MP4 rendered; saving durable export.", "updated_at": _now()})
         await asyncio.to_thread(upload_bytes, final_key, final_bytes, "video/mp4")
         final_asset = create_asset({
             "id": final_id, "project_id": project_id, "name": f"{title} — Final MP4",
@@ -769,6 +779,25 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
             "owner_id": owner_id
         })
         download_url = await asyncio.to_thread(create_download_url, final_key)
+        current_job = get_auto_job(job_id, owner_id) or {}
+        completed_details = dict(current_job.get("details") or {})
+        completed_details.pop("final_export_pending", None)
+        completed_details.update({
+            "project_id": project_id, "project_title": title,
+            "asset_ids": [a["id"] for a, _ in archived], "final_asset": final_asset,
+            "subtitle_asset": subtitle_asset, "sound_design_asset": sound_design_asset,
+            "sound_design_status": sound_design.get("status"), "sound_effect_assets": sound_effect_assets,
+            "sound_effects_generated": len(sound_effect_assets), "music_asset": music_asset,
+            "music_generated": bool(music_info), "music_info": music_info,
+            "audio_generated": bool(audio_info), "audio_info": audio_info,
+            "subtitle_timing_mode": subtitle_timing_mode, "alignment_info": alignment_info,
+            "narration_sync": narration_sync, "narration_pacing": pacing_plan,
+            "adaptive_edit_plan": adaptive_edit_plan, "final_sync_report": final_sync_report,
+            "automatic_export_repair": export_repair, "download_url": download_url,
+            "size_bytes": len(final_bytes), "quality_report": quality_report,
+        })
+        _progress(job_id, owner_id, "completed", "complete", 100, "Your final MP4 is rendered and saved in My Assets.", completed_details)
+        return
         _progress(job_id, owner_id, "completed", "complete", 100, "Your final MP4 is rendered and saved in My Assets.", {
             "project_id": project_id, "project_title": title,
             "asset_ids": [a["id"] for a, _ in archived], "final_asset": final_asset,
