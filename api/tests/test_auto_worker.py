@@ -1,6 +1,8 @@
 import asyncio
 import hashlib
 
+import pytest
+
 from app import worker
 
 
