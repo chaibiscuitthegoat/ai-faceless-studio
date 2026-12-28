@@ -444,3 +444,8 @@ The adaptive planner can now pass approved-by-owner, render-only final-frame hol
 ### Final synchronization report
 
 After MP4 integrity and full-decode validation, Auto Studio measures the rendered MP4 duration and compares it with the recalculated scene timeline, measured narration duration, and final subtitle cue. It records scene start/end boundaries and flags duration mismatches or subtitle tails that fall outside reasonable coverage. Synchronization findings are advisory warnings in the quality report; they do not silently alter the finished render.
+
+
+### Bounded automatic export repair
+
+The final synchronization stage can automatically repair one narrow, deterministic issue: a subtitle tail that extends slightly beyond the rendered picture while a primary audio track exists and the subtitle tail remains within the measured narration duration. It extends the final frame by at most five seconds, rerenders from the already archived/generated scene clips and existing audio/subtitles, then repeats MP4 and synchronization validation. It does not call a media-generation provider, change scene content, or rewrite subtitle timing. Larger overhangs, captions beyond narration, missing audio, and other quality warnings remain manual-review items. The repair outcome and second-pass report are stored with the Auto Studio job.
