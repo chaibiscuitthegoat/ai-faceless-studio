@@ -180,6 +180,7 @@ export default function Home() {
   const [youtubeTrendQuery, setYoutubeTrendQuery] = useState("");
   const [youtubeTrendResults, setYoutubeTrendResults] = useState<any[]>([]);
   const [youtubeTrendBrief, setYoutubeTrendBrief] = useState<string>("");
+  const [youtubeStrategy, setYoutubeStrategy] = useState<string>("");
   const [youtubeTitleTopic, setYoutubeTitleTopic] = useState("");
   const [youtubeTitleIdeas, setYoutubeTitleIdeas] = useState("");
   useEffect(() => {
@@ -289,6 +290,27 @@ export default function Home() {
       setYoutubeTrendBrief(data.brief || "");
     } catch (error) { setNotice(error instanceof Error ? error.message : "Could not research YouTube trends."); }
     finally { setYoutubeBusy(false); }
+  }
+
+  async function buildYouTubeStrategy() {
+    setYoutubeBusy(true); setNotice("");
+    try {
+      const response = await apiFetch(API + "/api/youtube/strategy", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({topic:youtubeTrendQuery.trim(),region:"IN"})
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not build channel strategy.");
+      setYoutubeStrategy(data.strategy || "");
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not build channel strategy."); }
+    finally { setYoutubeBusy(false); }
+  }
+
+  function useYouTubeStrategyInAutoStudio() {
+    if (!youtubeStrategy) return;
+    setAutoPrompt(youtubeStrategy);
+    setActive("Auto Studio");
+    setNotice("Channel strategy copied into Auto Studio. Review the production brief, then start when ready.");
   }
 
   async function generateYouTubeTitles() {
@@ -1068,6 +1090,7 @@ export default function Home() {
               <h4>Your channel title-style profile</h4><p className="subhead">Patterns detected from your own top-viewed video titles—not copied scripts or guaranteed formulas.</p>{youtubeInsights?.style_profile?.based_on_top_videos ? <><div className="direction-grid"><article className="direction-card"><span>AVERAGE TITLE LENGTH</span><strong>{youtubeInsights.style_profile.average_title_words} words</strong></article><article className="direction-card"><span>TOP VIDEO SAMPLE</span><strong>{youtubeInsights.style_profile.based_on_top_videos}</strong></article></div><p><strong>Common terms:</strong> {(youtubeInsights.style_profile.common_title_terms||[]).map((item:any)=>item.term+" ("+item.count+")").join(" · ") || "Not enough repeated terms yet"}</p><p><strong>Title signals:</strong> {Object.entries(youtubeInsights.style_profile.title_patterns||{}).map(([key,value])=>key.replaceAll("_"," ")+": "+String(value)).join(" · ")}</p><ul>{youtubeInsights.style_profile.sample_titles.map((title:string)=><li key={title}>{title}</li>)}</ul></> : <p className="subhead">The profile will appear after videos have been sampled.</p>}
               <p className="plan-footnote">{youtubeInsights?.coverage_note || "Historical insights are based on refresh snapshots; this is not a complete lifetime analytics export."}</p>
             </div>
+            <div className="video-task-status"><div className="panel-top"><div><span className="eyebrow">CHANNEL-TO-CREATION FEEDBACK LOOP</span><h3>Build a unified channel strategy</h3><p>Combines your channel's observed title/style patterns, recent retention signals, and the optional public trend topic above. Private analytics remain internal guidance.</p></div><button className="text-button" onClick={() => void buildYouTubeStrategy()} disabled={youtubeBusy || !youtubeStatus?.connected}>Build strategy</button></div>{youtubeStrategy && <><pre className="production-notes-label">{youtubeStrategy}</pre><button onClick={useYouTubeStrategyInAutoStudio}>Use strategy in Auto Studio</button><p className="plan-footnote">Review the generated brief before starting production. The strategy is evidence-led guidance, not a performance prediction.</p></>}</div>
             <h3>Research YouTube trends</h3><div className="asset-edit-row"><input value={youtubeTrendQuery} onChange={e=>setYoutubeTrendQuery(e.target.value)} placeholder="e.g. beginner animation storytelling"/><button onClick={()=>void searchYouTubeTrends()} disabled={youtubeBusy || youtubeTrendQuery.trim().length<2}>Find trends</button></div><div className="module-grid">{youtubeTrendResults.map(video=><article className="module-card" key={video.id}>{video.thumbnail && <img className="asset-thumbnail" src={video.thumbnail} alt=""/>}<h3>{video.title}</h3><p>{video.channel}</p><strong>{video.views?.toLocaleString?.() ?? "—"} views · {video.views_per_day?.toLocaleString?.() ?? "—"} views/day</strong><span className="card-link">{new Date(video.published_at).toLocaleDateString()}</span></article>)}</div>{youtubeTrendBrief && <div className="video-task-status"><span className="eyebrow">AI TREND OPPORTUNITY BRIEF</span><pre className="production-notes-label">{youtubeTrendBrief}</pre><p className="plan-footnote">Ranked by observed views per day in a limited public search sample. This is a discovery signal, not a prediction. Concepts are original and do not copy source titles.</p></div>}
             <h3>Generate titles in your channel's style</h3><div className="asset-edit-row"><input value={youtubeTitleTopic} onChange={e=>setYoutubeTitleTopic(e.target.value)} placeholder="What is your next video about?"/><button onClick={()=>void generateYouTubeTitles()} disabled={youtubeBusy || youtubeTitleTopic.trim().length<3}>Suggest titles</button></div>{youtubeTitleIdeas && <pre className="production-notes-label">{youtubeTitleIdeas}</pre>}
           </>}
