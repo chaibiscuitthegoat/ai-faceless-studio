@@ -20,6 +20,7 @@ from . import youtube_integration as youtube
 from . import youtube_monitoring
 from . import youtube_insights
 from . import youtube_brain
+from . import youtube_content
 from .director import create_plan
 from .chat_studio import provider_status as chat_provider_status, reply as chat_reply
 
@@ -1279,3 +1280,19 @@ async def youtube_title_ideas(payload: YouTubeTitleRequest, user: dict = Depends
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail="Could not load channel context or generate title ideas.") from exc
+
+
+@app.get("/api/youtube/content-performance", tags=["youtube"])
+async def youtube_content_performance(days: int = 28, limit: int = 20, user: dict = Depends(require_user)):
+    if days < 7 or days > 90:
+        raise HTTPException(status_code=422, detail="days must be between 7 and 90.")
+    if limit < 1 or limit > 50:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 50.")
+    try:
+        return await youtube_content.content_performance(user["sub"], days, limit)
+    except LookupError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except youtube.YouTubeNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="YouTube per-video analytics are unavailable. Confirm the channel's Analytics permissions and try again.") from exc
