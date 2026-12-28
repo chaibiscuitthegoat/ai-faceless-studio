@@ -274,3 +274,44 @@ def test_renderer_ducks_background_music_under_narration(monkeypatch):
     assert "sidechaincompress=threshold=0.03:ratio=8:attack=20:release=350" in command
     assert "[bg][1:a]sidechaincompress" in command
     assert "[narr][ducked]amix=inputs=2" in command
+
+
+
+def test_probe_audio_duration_reads_ffmpeg_metadata(monkeypatch):
+    fake_ffmpeg = SimpleNamespace(get_ffmpeg_exe=lambda: "ffmpeg-test")
+    monkeypatch.setitem(sys.modules, "imageio_ffmpeg", fake_ffmpeg)
+
+    def fake_run(command, check, capture_output, timeout):
+        return SimpleNamespace(stderr=b"Duration: 00:00:12.340, start: 0.000000, bitrate: 128 kb/s")
+
+    monkeypatch.setattr(video_render.subprocess, "run", fake_run)
+    assert video_render.probe_audio_duration(b"audio-bytes", "mp3") == 12.34
+
+
+def test_renderer_extends_visual_tail_to_preserve_longer_narration(monkeypatch):
+    calls = []
+    fake_ffmpeg = SimpleNamespace(get_ffmpeg_exe=lambda: "ffmpeg-test")
+    monkeypatch.setitem(sys.modules, "imageio_ffmpeg", fake_ffmpeg)
+
+    def fake_run(command, check, capture_output, timeout):
+        calls.append(command)
+        with open(command[-1], "wb") as output:
+            output.write(b"rendered")
+
+    monkeypatch.setattr(video_render.subprocess, "run", fake_run)
+    result = video_render.render_video(
+        [b"clip-bytes"], audio=b"long-narration", video_extension_seconds=3.25
+    )
+    assert result == b"rendered"
+    command = " ".join(calls[-1])
+    assert "tpad=stop_mode=clone:stop_duration=3.250" in command
+    assert "-c:v libx264" in command
+
+
+def test_renderer_rejects_invalid_visual_extension():
+    try:
+        video_render.render_video([b"clip"], video_extension_seconds=601)
+    except ValueError as exc:
+        assert "between 0 and 600" in str(exc)
+    else:
+        raise AssertionError("Expected invalid visual extension to be rejected.")
