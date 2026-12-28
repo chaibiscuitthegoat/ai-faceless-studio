@@ -196,6 +196,14 @@ def initialize() -> None:
             observed_at TEXT NOT NULL
         )""")
         db.execute("CREATE INDEX IF NOT EXISTS idx_youtube_snapshots_owner_video_time ON youtube_video_snapshots(owner_id, video_id, observed_at DESC)")
+        db.execute("""CREATE TABLE IF NOT EXISTS video_provider_tasks (
+            provider TEXT NOT NULL,
+            task_id TEXT NOT NULL,
+            owner_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY(provider, task_id)
+        )""")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_video_tasks_owner ON video_provider_tasks(owner_id, created_at DESC)")
         db.execute("""CREATE TABLE IF NOT EXISTS youtube_connections (
             owner_id TEXT PRIMARY KEY,
             encrypted_token TEXT NOT NULL,
@@ -951,3 +959,23 @@ def get_owner_operations_summary(owner_id: str) -> dict[str, Any]:
         },
         "checked_at": now.isoformat(),
     }
+
+
+def register_video_provider_task(provider: str, task_id: str, owner_id: str) -> None:
+    """Bind an external provider task identifier to the authenticated account."""
+    if not provider or not task_id or not owner_id:
+        raise ValueError("Provider, task ID, and owner are required.")
+    with connect() as db:
+        db.execute(
+            "INSERT INTO video_provider_tasks (provider, task_id, owner_id, created_at) VALUES (?, ?, ?, ?)",
+            (provider, task_id, owner_id, datetime.now(timezone.utc).isoformat()),
+        )
+
+
+def owns_video_provider_task(provider: str, task_id: str, owner_id: str) -> bool:
+    with connect() as db:
+        row = db.execute(
+            "SELECT 1 FROM video_provider_tasks WHERE provider = ? AND task_id = ? AND owner_id = ?",
+            (provider, task_id, owner_id),
+        ).fetchone()
+    return row is not None
