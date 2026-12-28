@@ -340,3 +340,54 @@ def test_worker_graceful_shutdown_cancels_active_production(tmp_path, monkeypatc
 
     assert calls == ["production_cancelled"]
     assert claim_count["value"] == 1
+
+def test_reconcile_final_export_reuses_persisted_asset_after_url_failure(tmp_path, monkeypatch):
+    from app import auto_runner, storage
+
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "final-url-recovery.db")
+    monkeypatch.setenv("S3_BUCKET", "private-test-bucket")
+    storage.initialize()
+    now = "2026-12-28T12:00:00+00:00"
+    storage.create_project("project-url", "URL Recovery", "brief", now, "owner-url")
+    final_id = "stable-final-url-asset"
+    final_key = f"projects/project-url/renders/{final_id}.mp4"
+    existing = storage.create_asset({
+        "id": final_id, "project_id": "project-url", "owner_id": "owner-url",
+        "name": "Already archived final", "asset_type": "video",
+        "source_url": f"s3://private-test-bucket/{final_key}",
+        "provider": "auto-studio-render", "prompt": "brief", "created_at": now,
+        "metadata": {"storage_key": final_key, "content_type": "video/mp4",
+                     "size_bytes": 123, "durable": True, "rendered": True,
+                     "quality_report": {"status": "passed"}},
+    })
+    storage.create_auto_job({
+        "id": "job-url", "owner_id": "owner-url", "prompt": "brief",
+        "style": "cinematic", "output_format": "youtube-short",
+        "status": "failed", "stage": "failed", "created_at": now, "updated_at": now,
+        "details": {"project_id": "project-url", "final_export_pending": {
+            "asset_id": final_id, "storage_key": final_key, "project_id": "project-url",
+            "title": "Already archived final", "prompt": "brief",
+            "size_bytes": 123, "source_asset_ids": ["scene-1"],
+            "quality_report": {"status": "passed"},
+            "final_sync_report": {"warnings": []},
+        }},
+    })
+
+    monkeypatch.setattr(auto_runner, "download_bytes",
+                        lambda _key: (_ for _ in ()).throw(AssertionError("existing asset must be reused")))
+    monkeypatch.setattr(auto_runner, "create_download_url",
+                        lambda key: f"https://private.example/{key}")
+
+    result = asyncio.run(auto_runner.reconcile_archived_provider_tasks("job-url", "owner-url"))
+    job = storage.get_auto_job("job-url", "owner-url")
+    assets = storage.list_assets("project-url", "owner-url")
+
+    assert result == {"recovered": 0, "pending": 0, "status": "recovered_final_export"}
+    assert len(assets) == 1
+    assert assets[0]["id"] == existing["id"]
+    assert job["status"] == "completed"
+    assert job["stage"] == "complete"
+    assert job["details"]["final_asset"]["id"] == final_id
+    assert job["details"]["download_url"] == f"https://private.example/{final_key}"
+    assert "final_export_pending" not in job["details"]
+
