@@ -85,3 +85,30 @@ def test_auto_jobs_are_private_to_creating_account(tmp_path, monkeypatch):
             json={"scene_number": 1, "approved": True},
         ).status_code == 404
 
+
+
+def test_auto_job_endpoint_replays_same_idempotency_key_without_queuing_duplicate(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "auto-idempotency-api.db")
+    storage.initialize()
+    monkeypatch.setenv("AUTO_STUDIO_GENERATION_ENABLED", "true")
+    monkeypatch.setattr("app.main.storage_status", lambda: {"configured": True})
+    monkeypatch.setattr("app.main.video_provider_status", lambda: {"runway": {"configured": True}})
+    monkeypatch.setattr("app.main.youtube.status", lambda owner_id: {"connected": False})
+    app.dependency_overrides[require_user] = lambda: {"sub": "idempotent-owner"}
+    headers = {"Idempotency-Key": "client-request-12345"}
+    try:
+        with TestClient(app) as client:
+            first = client.post("/api/auto/jobs", headers=headers, json={
+                "prompt": "An original cinematic story about a floating library.",
+                "style": "cinematic", "output_format": "youtube-short",
+            })
+            replay = client.post("/api/auto/jobs", headers=headers, json={
+                "prompt": "A different prompt from a retried request.",
+                "style": "anime", "output_format": "youtube-video",
+            })
+            assert first.status_code == replay.status_code == 202
+            assert first.json()["job"]["id"] == replay.json()["job"]["id"]
+            assert replay.json()["job"]["prompt"] == first.json()["job"]["prompt"]
+            assert len(storage.list_auto_jobs("idempotent-owner")) == 1
+    finally:
+        app.dependency_overrides[require_user] = lambda: {"sub": "test-user"}
