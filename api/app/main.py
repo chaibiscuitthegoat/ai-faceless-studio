@@ -19,6 +19,7 @@ from .auth import require_user
 from . import youtube_integration as youtube
 from . import youtube_monitoring
 from . import youtube_insights
+from . import youtube_brain
 from .director import create_plan
 from .chat_studio import provider_status as chat_provider_status, reply as chat_reply
 
@@ -1002,10 +1003,12 @@ class PlanRequest(BaseModel):
 
 
 @app.post("/api/director/plan", tags=["ai-director"])
-async def director_plan(payload: PlanRequest):
+async def director_plan(payload: PlanRequest, user: dict = Depends(require_user)):
     try:
-        plan, provider = await create_plan(payload.brief.strip())
-        return {"plan": plan, "provider": provider}
+        brain = youtube_brain.build_context(user["sub"])
+        context = youtube_brain.prompt_context(brain)
+        plan, provider = await create_plan(payload.brief.strip(), context)
+        return {"plan": plan, "provider": provider, "channel_brain_used": bool(context)}
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail="The configured AI provider could not complete the plan. Check provider settings and try again.") from exc
     except (ValueError, KeyError, TypeError) as exc:
@@ -1048,6 +1051,11 @@ async def youtube_disconnect(user: dict = Depends(require_user)):
 @app.get("/api/youtube/tracking", tags=["youtube"])
 async def youtube_video_tracking(user: dict = Depends(require_user)):
     return {"videos": youtube.tracking(user["sub"])}
+
+
+@app.get("/api/youtube/brain", tags=["youtube"])
+async def get_youtube_brain(user: dict = Depends(require_user)):
+    return youtube_brain.build_context(user["sub"])
 
 
 @app.get("/api/youtube/insights", tags=["youtube"])
@@ -1124,6 +1132,8 @@ async def youtube_title_ideas(payload: YouTubeTitleRequest, user: dict = Depends
     try:
         overview = await youtube.overview(user["sub"])
         recent = overview.get("videos", [])[:12]
+        brain = youtube_brain.build_context(user["sub"])
+        profile_context = youtube_brain.prompt_context(brain)
         prompt = (
             "Act as a responsible YouTube channel strategist. Suggest 10 original, accurate, non-misleading titles. "
             "Use the channel's own title patterns as style guidance, but do not copy titles. Avoid fake urgency, "
@@ -1134,7 +1144,7 @@ async def youtube_title_ideas(payload: YouTubeTitleRequest, user: dict = Depends
             "\nRECENT CHANNEL TITLES: " + json.dumps([v["title"] for v in recent], ensure_ascii=False)
         )
         answer, provider = await chat_reply([{"role":"user","content":prompt}])
-        return {"ideas":answer,"provider":provider,"channel":overview["channel"]["title"],"based_on_recent_videos":len(recent)}
+        return {"ideas":answer,"provider":provider,"channel":overview["channel"]["title"],"based_on_recent_videos":len(recent),"channel_brain_used":bool(profile_context)}
     except youtube.YouTubeNotConfigured as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except httpx.HTTPError as exc:
