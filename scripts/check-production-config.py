@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -13,6 +12,7 @@ PLACEHOLDERS = {
     "your-secret-key", "your-project-url", "your-anon-key", "example",
 }
 ROOT_REQUIRED = (
+    "APP_DOMAIN",
     "POSTGRES_PASSWORD",
     "NEXT_PUBLIC_API_BASE_URL",
     "NEXT_PUBLIC_SUPABASE_URL",
@@ -21,17 +21,10 @@ ROOT_REQUIRED = (
 )
 API_REQUIRED = ("SUPABASE_URL",)
 ROOT_FORBIDDEN_SECRETS = (
-    "AI_API_KEY",
-    "IMAGE_API_KEY",
-    "AUDIO_API_KEY",
-    "RUNWAYML_API_SECRET",
-    "VIDEO_GATEWAY_API_KEY",
-    "ELEVENLABS_API_KEY",
-    "S3_ACCESS_KEY_ID",
-    "S3_SECRET_ACCESS_KEY",
-    "GOOGLE_CLIENT_SECRET",
-    "YOUTUBE_TOKEN_ENCRYPTION_KEY",
-    "YOUTUBE_OAUTH_STATE_SECRET",
+    "AI_API_KEY", "IMAGE_API_KEY", "AUDIO_API_KEY", "RUNWAYML_API_SECRET",
+    "VIDEO_GATEWAY_API_KEY", "ELEVENLABS_API_KEY", "S3_ACCESS_KEY_ID",
+    "S3_SECRET_ACCESS_KEY", "GOOGLE_CLIENT_SECRET", "YOUTUBE_DATA_API_KEY",
+    "YOUTUBE_TOKEN_ENCRYPTION_KEY", "YOUTUBE_OAUTH_STATE_SECRET",
 )
 
 
@@ -46,8 +39,7 @@ def read_env(path: Path) -> dict[str, str]:
         if "=" not in line:
             raise ValueError(f"{path}:{number}: expected KEY=VALUE")
         key, value = line.split("=", 1)
-        key = key.strip()
-        value = value.strip()
+        key, value = key.strip(), value.strip()
         if not key or not key.replace("_", "").isalnum():
             raise ValueError(f"{path}:{number}: invalid environment variable name")
         if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
@@ -81,10 +73,28 @@ def validate(root_env: dict[str, str], api_env: dict[str, str]) -> tuple[list[st
     for key in ROOT_REQUIRED:
         if not usable(root_env.get(key)):
             errors.append(f"root .env is missing a usable {key}")
-
     for key in API_REQUIRED:
         if not usable(api_env.get(key)):
             errors.append(f"api/.env is missing a usable {key}")
+
+    domain = root_env.get("APP_DOMAIN", "").strip()
+    if usable(domain):
+        try:
+            parsed_domain = urlsplit("https://" + domain)
+            valid_domain = (bool(parsed_domain.hostname) and parsed_domain.netloc == domain
+                            and parsed_domain.path == "" and not parsed_domain.query
+                            and not parsed_domain.fragment and parsed_domain.username is None)
+        except ValueError:
+            valid_domain = False
+        if not valid_domain:
+            errors.append("APP_DOMAIN must be a hostname only, without scheme, path, credentials or port")
+        else:
+            expected_url = f"https://{domain}"
+            if usable(root_env.get("NEXT_PUBLIC_API_BASE_URL")) and normalized_url(root_env["NEXT_PUBLIC_API_BASE_URL"]) != normalized_url(expected_url):
+                errors.append("NEXT_PUBLIC_API_BASE_URL must match https://APP_DOMAIN for the production reverse proxy")
+            origins = [item.strip() for item in root_env.get("CORS_ORIGINS", "").split(",") if item.strip()]
+            if usable(root_env.get("CORS_ORIGINS")) and expected_url not in [normalized_url(item) for item in origins]:
+                errors.append("CORS_ORIGINS must include the HTTPS APP_DOMAIN origin")
 
     password = root_env.get("POSTGRES_PASSWORD", "")
     if usable(password) and len(password) < 24:
@@ -103,20 +113,17 @@ def validate(root_env: dict[str, str], api_env: dict[str, str]) -> tuple[list[st
         errors.append("SUPABASE_URL and NEXT_PUBLIC_SUPABASE_URL must identify the same Supabase project")
 
     origins = [item.strip() for item in root_env.get("CORS_ORIGINS", "").split(",") if item.strip()]
-    if usable(root_env.get("CORS_ORIGINS")):
-        if not origins:
-            errors.append("CORS_ORIGINS must contain at least one HTTPS origin")
-        for origin in origins:
-            try:
-                parsed = urlsplit(origin)
-                if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
-                        or parsed.password is not None or parsed.path not in ("", "/")
-                        or parsed.query or parsed.fragment):
-                    errors.append("Every CORS_ORIGINS entry must be an HTTPS origin without a path, query or credentials")
-                    break
-            except ValueError:
-                errors.append("CORS_ORIGINS contains an invalid origin")
+    for origin in origins:
+        try:
+            parsed = urlsplit(origin)
+            if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+                    or parsed.password is not None or parsed.path not in ("", "/")
+                    or parsed.query or parsed.fragment):
+                errors.append("Every CORS_ORIGINS entry must be an HTTPS origin without a path, query or credentials")
                 break
+        except ValueError:
+            errors.append("CORS_ORIGINS contains an invalid origin")
+            break
 
     for key in ROOT_FORBIDDEN_SECRETS:
         if usable(root_env.get(key)):
@@ -136,6 +143,8 @@ def validate(root_env: dict[str, str], api_env: dict[str, str]) -> tuple[list[st
         errors.append("Google/YouTube OAuth configuration is partial; configure all five required values together")
     elif not any(google_present):
         warnings.append("YouTube channel OAuth is not configured; channel intelligence cannot connect to a real channel.")
+    elif not https_url(api_env.get("GOOGLE_REDIRECT_URI")):
+        errors.append("GOOGLE_REDIRECT_URI must use HTTPS in production")
 
     if api_env.get("AUTO_STUDIO_GENERATION_ENABLED", "false").strip().lower() == "true":
         warnings.append("Auto Studio provider generation is enabled; confirm the account owner's billing approval before deployment.")
@@ -156,8 +165,7 @@ def main() -> int:
             print(f"ERROR: required environment file is missing: {path}")
             return 1
     try:
-        root_env = read_env(args.root_env)
-        api_env = read_env(args.api_env)
+        root_env, api_env = read_env(args.root_env), read_env(args.api_env)
     except (OSError, UnicodeError, ValueError) as exc:
         print(f"ERROR: could not safely read environment configuration ({type(exc).__name__}).")
         return 1
