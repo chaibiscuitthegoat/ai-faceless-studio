@@ -342,7 +342,8 @@ export default function Home() {
       const refreshed = await apiFetch(API + "/api/auto/jobs/" + autoJob.id);
       const refreshedData = await refreshed.json();
       if (refreshed.ok) setAutoJob(refreshedData.job);
-      setAutoJobId(autoJob.id);\n      setNotice(data.message || "Approved scene retry queued.");
+      setAutoJobId(autoJob.id);
+      setNotice(data.message || "Approved scene retry queued.");
     } catch (error) { setNotice(error instanceof Error ? error.message : "Could not approve this scene retry."); }
     finally { setSceneRetryBusy(null); }
   }
