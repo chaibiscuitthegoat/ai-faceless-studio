@@ -104,3 +104,33 @@ Back up PostgreSQL regularly and test restoration. Configure external TLS termin
 - YouTube publishing remains unavailable until a separate owner-authorized upload OAuth flow is implemented and reviewed.
 - Provider generation can incur costs. Keep generation disabled until explicitly approved by the account owner.
 - Use HTTPS in production. The sample localhost browser API URL is only for local testing.
+
+
+## Production HTTPS reverse proxy
+
+The production overlay adds Caddy for automatic HTTPS, removes host-published ports from the API and web containers, and leaves PostgreSQL unpublished. Caddy is the only public application entry point. It routes /api paths to FastAPI and all other paths to Next.js. Docker Compose plugin v2.24 or newer is required for the port reset merge tag.
+
+Before starting, set APP_DOMAIN in the root .env to the real hostname only (no scheme, path or port), point its DNS A/AAAA record to the server, and allow inbound TCP 80/443 (plus UDP 443 for HTTP/3) through host/cloud firewalls. Set NEXT_PUBLIC_API_BASE_URL and CORS_ORIGINS to https:// followed by that same hostname. Set api/.env SUPABASE_URL to the same project as NEXT_PUBLIC_SUPABASE_URL.
+
+Run the production configuration preflight after both environment files are filled:
+
+    python3 scripts/check-production-config.py
+
+It checks required values, the production hostname and same-origin API URL, HTTPS CORS origins, matching Supabase URLs, database-password length, misplaced server secrets, and incomplete S3/Google OAuth settings. Secret values are never printed. It does not verify credential validity, DNS, TLS, network reachability or deployment.
+
+Build and start the HTTPS stack:
+
+    docker compose -f docker-compose.yml -f docker-compose.production.yml config
+    docker compose -f docker-compose.yml -f docker-compose.production.yml build
+    docker compose -f docker-compose.yml -f docker-compose.production.yml up -d
+    docker compose -f docker-compose.yml -f docker-compose.production.yml ps
+
+Check the public app at https://APP_DOMAIN and API info at https://APP_DOMAIN/api. Caddy certificate state is persisted in named volumes. Inspect Caddy logs with:
+
+    docker compose -f docker-compose.yml -f docker-compose.production.yml logs -f caddy
+
+Check API readiness from inside the API container:
+
+    docker compose -f docker-compose.yml -f docker-compose.production.yml exec api python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health/ready').read().decode())"
+
+The base docker-compose.yml remains available for local development without the production overlay. A successful Compose validation is not proof of a live deployment; DNS, certificates, server firewall, credentials and service health still require real-environment verification.
