@@ -30,7 +30,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=
 CORS_ORIGINS=http://localhost:3000
 ```
 
-Use a strong unique database password. For a public deployment, replace localhost origins and URLs with the actual HTTPS domains. Browser-visible `NEXT_PUBLIC_*` values are public configuration, never secrets. Do not put service-role keys, provider API keys, OAuth client secrets, or S3 secret keys in the root web build environment.
+Use a strong unique database password. The Compose stack passes it as a separate PostgreSQL connection parameter, so URI-reserved characters do not need manual percent-encoding. For a public deployment, replace localhost origins and URLs with the actual HTTPS domains. Browser-visible `NEXT_PUBLIC_*` values are public configuration, never secrets. Do not put service-role keys, provider API keys, OAuth client secrets, or S3 secret keys in the root web build environment.
 
 The API and worker share `api/.env` and the same PostgreSQL database. Keep generation flags disabled until the account owner has reviewed provider billing and explicitly enabled the required features.
 
