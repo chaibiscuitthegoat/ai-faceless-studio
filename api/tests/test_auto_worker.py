@@ -125,3 +125,58 @@ def test_reconcile_recovers_uploaded_final_export_without_rerender(tmp_path, mon
     assert job["status"] == "completed"
     assert job["details"]["recovered_final_export"] is True
     assert asset["metadata"]["recovered_final_export"] is True
+
+def test_scene_archive_upload_failure_remains_recoverable(tmp_path, monkeypatch):
+    from app import auto_runner, storage
+
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "scene-upload-recovery.db")
+    monkeypatch.setenv("S3_BUCKET", "private-test-bucket")
+    storage.initialize()
+    now = "2026-12-28T12:00:00+00:00"
+    storage.create_project("project-upload", "Upload Recovery", "brief", now, "owner-upload")
+    storage.save_production_board(
+        "project-upload", "owner-upload", "Upload board", "in-production",
+        [{"scene_number": 1, "title": "Scene 1", "asset_ids": [], "status": "planned"}],
+        "", now,
+    )
+    storage.create_auto_job({
+        "id": "job-upload", "owner_id": "owner-upload", "prompt": "brief",
+        "style": "cinematic", "output_format": "youtube-short",
+        "created_at": now, "updated_at": now, "stage": "interrupted",
+        "details": {"project_id": "project-upload", "provider_tasks": [{
+            "scene_number": 1, "provider": "runway", "task_id": "task-upload",
+            "prompt": "scene prompt", "status": "submitted", "asset_id": None,
+        }]},
+    })
+
+    async def completed_task(task_id, provider):
+        return {"status": "SUCCEEDED", "output_url": "https://cdn.example.com/scene.mp4"}
+
+    async def download(_url):
+        return b"scene-video-bytes"
+
+    attempts = {"count": 0}
+
+    def flaky_upload(_key, _data, _content_type):
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            raise OSError("simulated interrupted storage write")
+
+    monkeypatch.setattr(auto_runner, "get_video_task", completed_task)
+    monkeypatch.setattr(auto_runner, "download_runway_output", download)
+    monkeypatch.setattr(auto_runner, "upload_bytes", flaky_upload)
+
+    with pytest.raises(OSError, match="interrupted storage write"):
+        asyncio.run(auto_runner.reconcile_archived_provider_tasks("job-upload", "owner-upload"))
+
+    job = storage.get_auto_job("job-upload", "owner-upload")
+    board = storage.get_production_board("project-upload", "owner-upload")
+    assert job["details"]["provider_tasks"][0]["status"] == "submitted"
+    assert storage.list_assets("project-upload", "owner-upload") == []
+    assert board["items"][0]["status"] == "planned"
+
+    result = asyncio.run(auto_runner.reconcile_archived_provider_tasks("job-upload", "owner-upload"))
+    asset = storage.list_assets("project-upload", "owner-upload")[0]
+    assert result == {"recovered": 1, "pending": 0, "status": "recovered"}
+    assert asset["metadata"]["sha256"] == hashlib.sha256(b"scene-video-bytes").hexdigest()
+    assert attempts["count"] == 2
