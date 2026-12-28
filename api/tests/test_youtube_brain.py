@@ -30,3 +30,15 @@ def test_channel_brain_builds_private_recommendations_from_owner_snapshots(monke
 
 def test_channel_brain_prompts_nothing_without_enough_history():
     assert youtube_brain.prompt_context({"ready": False}) == ""
+
+from fastapi.testclient import TestClient
+from app.main import app
+
+
+def test_channel_brain_endpoint_is_authenticated_and_owner_scoped(monkeypatch):
+    seen = []
+    monkeypatch.setattr(youtube_brain, "build_context", lambda owner: seen.append(owner) or {"ready": True})
+    response = TestClient(app).get("/api/youtube/brain")
+    assert response.status_code == 200
+    assert response.json() == {"ready": True}
+    assert seen == ["test-user"]
