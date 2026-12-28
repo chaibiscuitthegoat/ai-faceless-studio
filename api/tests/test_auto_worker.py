@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 
 from app import worker
 
@@ -103,6 +104,7 @@ def test_reconcile_recovers_uploaded_final_export_without_rerender(tmp_path, mon
             "project_id": "project-final", "title": "Recovered final", "prompt": "brief",
             "size_bytes": 11, "source_asset_ids": ["scene-asset-1"],
             "quality_report": {"status": "passed"}, "final_sync_report": {"warnings": []},
+            "sha256": hashlib.sha256(b"already-rendered-mp4").hexdigest(),
         }},
     })
     downloads = []
