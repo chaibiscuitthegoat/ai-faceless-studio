@@ -1,6 +1,6 @@
 import pytest
 
-from app import youtube_integration as youtube
+from app import storage, youtube_integration as youtube
 
 
 def configure(monkeypatch):
@@ -35,3 +35,34 @@ def test_status_never_exposes_tokens(monkeypatch):
         "channel": None,
         "access": "read-only",
     }
+
+def test_youtube_connections_and_snapshots_are_isolated_by_owner(tmp_path, monkeypatch):
+    configure(monkeypatch)
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "youtube-owner-isolation.db")
+    storage.initialize()
+
+    youtube._save("yt-alice", {"access_token": "alice-private-token"}, {
+        "id": "channel-alice", "title": "Alice Channel",
+    })
+    youtube._save("yt-bob", {"access_token": "bob-private-token"}, {
+        "id": "channel-bob", "title": "Bob Channel",
+    })
+
+    with storage.connect() as db:
+        db.execute(
+            """INSERT INTO youtube_video_snapshots
+            (owner_id, video_id, title, published_at, views, likes, comments, observed_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            ("yt-alice", "alice-video", "Alice private upload", "2026-12-01T00:00:00Z",
+             100, 10, 2, "2026-12-28T12:00:00Z"),
+        )
+
+    assert youtube.status("yt-alice")["channel"]["id"] == "channel-alice"
+    assert youtube.status("yt-bob")["channel"]["id"] == "channel-bob"
+    assert [item["video_id"] for item in youtube.tracking("yt-alice")] == ["alice-video"]
+    assert youtube.tracking("yt-bob") == []
+
+    youtube.disconnect("yt-bob")
+    assert youtube.status("yt-bob")["connected"] is False
+    assert youtube.status("yt-alice")["connected"] is True
+
