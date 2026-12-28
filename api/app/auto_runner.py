@@ -16,7 +16,7 @@ from . import youtube_brain
 from .media_storage import upload_bytes, create_download_url, download_bytes
 from .runway_video import create_video_task, get_video_task
 from .video_archive import download_runway_output
-from .video_render import render_video
+from .video_render import render_video, validate_rendered_mp4
 from .audio_provider import audio_provider_status, synthesize_speech, create_srt
 from .sfx_provider import sound_effects_provider_status, generate_sound_effect
 from .music_provider import music_provider_status, generate_instrumental_music
@@ -296,6 +296,8 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
             render_video, clips, ratio, audio_bytes, subtitles_srt or None,
             music=music_bytes, sound_effects=sound_effect_tracks, transition="fade"
         )
+        _progress(job_id, owner_id, "running", "quality_check", 92, "Running final MP4 integrity and full-decode checks.")
+        quality_report = await asyncio.to_thread(validate_rendered_mp4, final_bytes, len(scenes))
         subtitle_asset = None
         if subtitles_srt:
             subtitle_id = str(uuid4())
@@ -325,7 +327,8 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
             "project_id": project_id, "project_title": title,
             "asset_ids": [a["id"] for a, _ in archived], "final_asset": final_asset,
             "subtitle_asset": subtitle_asset, "sound_design_asset": sound_design_asset, "sound_design_status": sound_design.get("status"), "sound_effect_assets": sound_effect_assets, "sound_effects_generated": len(sound_effect_assets), "music_asset": music_asset, "music_generated": bool(music_info), "music_info": music_info, "audio_generated": bool(audio_info), "audio_info": audio_info,
-            "download_url": download_url, "size_bytes": len(final_bytes)
+            "download_url": download_url, "size_bytes": len(final_bytes),
+            "quality_report": quality_report
         })
     except Exception as exc:
         safe_message = str(exc)[:500] or "Auto Studio production failed."
