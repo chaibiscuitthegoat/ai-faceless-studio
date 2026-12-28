@@ -312,6 +312,72 @@ def _progress(job_id, owner_id, status, stage, percent, message, extra=None):
     })
 
 
+async def reconcile_archived_provider_tasks(job_id: str, owner_id: str) -> dict:
+    """Archive already-submitted successful provider tasks without creating new tasks."""
+    job = get_auto_job(job_id, owner_id)
+    if job is None:
+        raise ValueError("Auto Studio job not found.")
+    details = job.get("details") or {}
+    project_id = details.get("project_id")
+    tasks = list(details.get("provider_tasks") or [])
+    if not project_id or not tasks:
+        return {"recovered": 0, "pending": 0, "status": "no_recoverable_tasks"}
+    board = get_production_board(project_id, owner_id)
+    if board is None:
+        raise ValueError("Production board is unavailable; provider tasks were not changed.")
+    items = list(board.get("items") or [])
+    recovered = pending = 0
+    for record in tasks:
+        if record.get("status") == "archived" and record.get("asset_id"):
+            continue
+        provider, task_id = record.get("provider"), record.get("task_id")
+        if not provider or not task_id:
+            pending += 1
+            continue
+        result = await get_video_task(task_id, provider)
+        if result.get("status") != "SUCCEEDED" or not result.get("output_url"):
+            pending += 1
+            continue
+        scene_number = int(record.get("scene_number") or 0)
+        if not 1 <= scene_number <= len(items):
+            pending += 1
+            continue
+        asset_id = str(uuid5(NAMESPACE_URL, f"auto-studio:{job_id}:{provider}:{task_id}"))
+        existing = get_asset(asset_id, owner_id)
+        if existing is None:
+            video_bytes = await download_runway_output(result["output_url"])
+            key = f"projects/{project_id}/videos/{asset_id}.mp4"
+            await asyncio.to_thread(upload_bytes, key, video_bytes, "video/mp4")
+            existing = create_asset({
+                "id": asset_id, "project_id": project_id,
+                "name": f"Auto Studio scene {scene_number}", "asset_type": "video",
+                "source_url": f"s3://{os.getenv('S3_BUCKET').strip()}/{key}",
+                "provider": provider, "prompt": str(record.get("prompt") or "")[:5000],
+                "created_at": _now(),
+                "metadata": {"storage_key": key, "content_type": "video/mp4",
+                             "size_bytes": len(video_bytes), "durable": True,
+                             "task_id": task_id, "auto_job_id": job_id,
+                             "recovered_from_provider_task": True},
+                "owner_id": owner_id,
+            })
+        items[scene_number - 1]["asset_ids"] = [asset_id]
+        items[scene_number - 1]["status"] = "complete"
+        record.update({"status": "archived", "asset_id": asset_id,
+                       "storage_key": existing.get("metadata", {}).get("storage_key")})
+        recovered += 1
+    save_production_board(project_id, owner_id, board["title"], board["status"],
+                          items, board.get("notes") or "", _now())
+    details["provider_tasks"] = tasks
+    details["asset_ids"] = list(dict.fromkeys(
+        [*(details.get("asset_ids") or []),
+         *(record["asset_id"] for record in tasks if record.get("asset_id"))]
+    ))
+    details["completed_scenes"] = sum(1 for record in tasks if record.get("status") == "archived")
+    update_auto_job(job_id, owner_id, {"details": details, "updated_at": _now()})
+    return {"recovered": recovered, "pending": pending,
+            "status": "recovered" if recovered else "nothing_to_archive"}
+
+
 async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, output_format: str):
     project_id = None
     try:
