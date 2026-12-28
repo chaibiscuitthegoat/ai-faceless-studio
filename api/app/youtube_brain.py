@@ -1,5 +1,5 @@
 """Owner-scoped channel context for AI Director and Auto Studio."""
-from . import youtube_insights, youtube_integration
+from . import youtube_insights, youtube_integration, youtube_content
 
 
 def build_context(owner_id: str):
@@ -40,6 +40,40 @@ def build_context(owner_id: str):
     }
 
 
+
+async def build_feedback_context(owner_id: str):
+    """Combine channel style history with measured retention and watch signals."""
+    context = build_context(owner_id)
+    if not context or not context.get("ready"):
+        return context
+    try:
+        performance = await youtube_content.content_performance(owner_id, 28, 50)
+    except Exception:
+        performance = {"available": False, "videos": []}
+    videos = performance.get("videos", []) if performance.get("available") else []
+    videos = sorted(videos, key=lambda item: item.get("average_view_percentage", 0), reverse=True)
+    context["performance_window_days"] = performance.get("window_days", 28)
+    context["performance_sample_count"] = len(videos)
+    context["retention_leaders"] = [
+        {"title": item.get("title"), "average_view_percentage": item.get("average_view_percentage"),
+         "average_view_duration_seconds": item.get("average_view_duration_seconds"),
+         "views": item.get("views"), "subscribers_gained": item.get("subscribers_gained")}
+        for item in videos[:5]
+    ]
+    context["retention_laggards"] = [
+        {"title": item.get("title"), "average_view_percentage": item.get("average_view_percentage"),
+         "average_view_duration_seconds": item.get("average_view_duration_seconds"),
+         "views": item.get("views")}
+        for item in videos[-3:] if len(videos) >= 4
+    ]
+    context["performance_note"] = (
+        "Retention observations are channel-specific descriptive signals for the last "
+        + str(performance.get("window_days", 28)) + " days. Compare similar formats and view counts; "
+        "do not infer causation or guarantee outcomes."
+    )
+    return context
+
+
 def prompt_context(context: dict | None):
     if not context or not context.get("ready"):
         return ""
@@ -51,5 +85,8 @@ def prompt_context(context: dict | None):
         "\nRecurring title terms: " + str([x.get("term") for x in profile.get("common_title_terms", [])]) +
         "\nAverage title length in words: " + str(profile.get("average_title_words")) +
         "\nObserved title signals: " + str(profile.get("title_patterns")) +
-        "\nUse patterns as hypotheses, not guarantees. Make original work; never copy titles, scripts, thumbnails, or another creator's distinctive expression."
+        "\nRetention leaders: " + str(context.get("retention_leaders", [])) +
+        "\nRetention laggards: " + str(context.get("retention_laggards", [])) +
+        "\nPerformance interpretation: " + str(context.get("performance_note", "No retention report available; do not invent retention patterns.")) +
+        "\nUse patterns as hypotheses, not guarantees. Compare like with like. Make original work; never copy titles, scripts, thumbnails, or another creator's distinctive expression."
     )
