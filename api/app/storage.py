@@ -783,13 +783,25 @@ def get_owner_operations_summary(owner_id: str) -> dict[str, Any]:
                 oldest_queued = max(0, int((now - datetime.fromisoformat(row["oldest"])).total_seconds()))
             except (TypeError, ValueError):
                 oldest_queued = None
+    active_count = int(active_workers["total"] or 0) if active_workers else 0
+    running_count = int(running_workers["total"] or 0) if running_workers else 0
+    if counts["queued"] and active_count == 0:
+        queue_health = "waiting_for_worker"
+    elif counts["running"]:
+        queue_health = "processing"
+    elif counts["queued"]:
+        queue_health = "queued"
+    else:
+        queue_health = "idle"
     return {
         "jobs": counts,
         "total_jobs": sum(counts.values()),
         "oldest_queued_age_seconds": oldest_queued,
+        "queue_health": queue_health,
         "workers": {
-            "active": int(active_workers["total"] or 0) if active_workers else 0,
-            "running": int(running_workers["total"] or 0) if running_workers else 0,
+            "active": active_count,
+            "running": running_count,
+            "health": "online" if active_count else "offline",
             "heartbeat_window_seconds": 90,
         },
         "checked_at": now.isoformat(),
