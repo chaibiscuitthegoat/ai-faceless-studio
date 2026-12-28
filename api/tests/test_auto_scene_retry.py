@@ -473,3 +473,22 @@ def test_final_scene_rebuild_recovers_uploaded_bytes_before_asset_creation(monke
     assert upload_calls == [checkpoint["storage_key"]]
     assert len(create_calls) == 2
     assert create_calls[-1]["id"] == checkpoint["asset_id"]
+
+
+def test_final_scene_rebuild_uses_cross_process_database_lease(monkeypatch, tmp_path):
+    _prepare_final_rebuild_case(monkeypatch, tmp_path)
+    held_token = "other-worker-token"
+    assert storage.acquire_final_rebuild_lock("retry-job", "test-user", held_token, lease_seconds=1800)
+    result = asyncio.run(auto_runner.rebuild_final_after_scene_retry("retry-job", "test-user", 1))
+    assert result["status"] == "in_progress"
+    assert storage.release_final_rebuild_lock("retry-job", "test-user", held_token)
+
+
+def test_final_scene_rebuild_lock_is_owner_and_token_scoped(monkeypatch, tmp_path):
+    _prepare_final_rebuild_case(monkeypatch, tmp_path)
+    assert storage.acquire_final_rebuild_lock("retry-job", "test-user", "worker-a", lease_seconds=1800)
+    assert not storage.acquire_final_rebuild_lock("retry-job", "test-user", "worker-b", lease_seconds=1800)
+    assert not storage.release_final_rebuild_lock("retry-job", "another-user", "worker-a")
+    assert not storage.release_final_rebuild_lock("retry-job", "test-user", "worker-b")
+    assert storage.release_final_rebuild_lock("retry-job", "test-user", "worker-a")
+    assert storage.acquire_final_rebuild_lock("retry-job", "test-user", "worker-b", lease_seconds=1800)
