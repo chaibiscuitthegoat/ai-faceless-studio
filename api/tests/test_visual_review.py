@@ -104,3 +104,30 @@ def test_multi_timestamp_extraction_uses_actual_duration(monkeypatch):
     assert len(calls) == 4
     timestamps = [float(calls[index][calls[index].index("-ss") + 1]) for index in (1, 2, 3)]
     assert timestamps == [1.5, 5.0, 8.5]
+
+
+def test_review_parser_normalizes_semantic_coverage_and_continuity():
+    raw = json.dumps({
+        "scenes": [{"scene_number": 1, "status": "looks_aligned", "findings": []}],
+        "overall_status": "pass",
+        "export_recommendation": "pass",
+        "brief_coverage": [
+            {"requirement": "Show the floating library", "status": "satisfied"},
+            {"requirement": "Include the requested title card", "status": "missing"},
+        ],
+        "continuity_findings": ["The lighting remains consistent across the sequence."],
+    })
+    result = visual_review._parse_review(raw, 1)
+    assert result["overall_status"] == "pass"
+    assert result["export_recommendation"] == "pass"
+    assert result["brief_coverage"][1]["status"] == "missing"
+    assert result["continuity_findings"][0].startswith("The lighting")
+
+
+def test_review_parser_defaults_uncertain_semantics_to_human_review():
+    raw = json.dumps({"scenes": [
+        {"scene_number": 1, "status": "looks_aligned", "findings": []}
+    ]})
+    result = visual_review._parse_review(raw, 1)
+    assert result["overall_status"] == "uncertain"
+    assert result["export_recommendation"] == "human_review"
