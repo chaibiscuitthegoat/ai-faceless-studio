@@ -154,3 +154,50 @@ def test_final_sync_report_rejects_invalid_render_duration():
         assert "valid positive duration" in str(exc)
     else:
         raise AssertionError("Expected invalid render duration to be rejected.")
+
+
+def test_safe_export_repair_extends_final_frame_for_small_subtitle_overhang():
+    result = auto_runner.plan_safe_export_repair({
+        "rendered_duration_seconds": 10.0,
+        "subtitle_last_cue_end_seconds": 11.0,
+        "narration_duration_seconds": 11.1,
+    }, has_primary_audio=True, has_subtitles=True)
+    assert result["status"] == "repair_ready"
+    assert result["action"] == "extend_final_frame"
+    assert result["extension_seconds"] == 1.3
+    assert result["provider_regeneration"] is False
+
+
+def test_safe_export_repair_rejects_caption_timing_beyond_narration():
+    result = auto_runner.plan_safe_export_repair({
+        "rendered_duration_seconds": 10.0,
+        "subtitle_last_cue_end_seconds": 12.0,
+        "narration_duration_seconds": 10.5,
+    }, has_primary_audio=True, has_subtitles=True)
+    assert result["status"] == "manual_review"
+    assert result["automatic"] is False
+
+
+def test_safe_export_repair_refuses_large_or_unsupported_overhang():
+    result = auto_runner.plan_safe_export_repair({
+        "rendered_duration_seconds": 10.0,
+        "subtitle_last_cue_end_seconds": 20.0,
+        "narration_duration_seconds": 20.0,
+    }, has_primary_audio=True, has_subtitles=True)
+    assert result["status"] == "manual_review"
+    assert result["automatic"] is False
+    no_audio = auto_runner.plan_safe_export_repair({
+        "rendered_duration_seconds": 10.0,
+        "subtitle_last_cue_end_seconds": 11.0,
+        "narration_duration_seconds": 11.0,
+    }, has_primary_audio=False, has_subtitles=True)
+    assert no_audio["status"] == "no_safe_repair"
+
+
+def test_safe_export_repair_rejects_invalid_repair_limit():
+    try:
+        auto_runner.plan_safe_export_repair({}, True, True, max_tail_extension_seconds=50)
+    except ValueError as exc:
+        assert "between 0 and 10" in str(exc)
+    else:
+        raise AssertionError("Expected unsafe repair limit to be rejected.")
