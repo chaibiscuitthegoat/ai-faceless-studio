@@ -463,3 +463,19 @@ This is a single-worker-per-API-process queue backed by the configured SQLite da
 A separate worker entry point is available with `cd api && python -m app.worker`. For a split API/worker deployment, set `AUTO_STUDIO_EMBEDDED_WORKER=false` on the API and run one or more dedicated worker processes using the same `DATABASE_PATH`, media-storage configuration, and provider environment. Workers poll the durable queue, claim jobs transactionally, renew leases independently during long provider calls, and stop cleanly on SIGINT/SIGTERM. The API can continue serving project, asset, and job-status requests without executing the production workload.
 
 **Storage boundary:** the current queue is SQLite-backed. API and worker processes must use the same database file on storage that supports SQLite locking; this supports separate processes on one host, not horizontally distributed hosts sharing an arbitrary network filesystem. Do not scale workers across machines until the queue is migrated to a shared transactional database such as PostgreSQL. Provider task recovery remains conservative: if a worker dies after media generation may have started, the job is marked interrupted rather than automatically replayed.
+
+
+## PostgreSQL and distributed Auto Studio workers
+
+SQLite remains the default for local development. To use PostgreSQL, install the API requirements and set `DATABASE_URL` on both the API and every worker process. When configured, PostgreSQL replaces SQLite for projects, assets, production boards, chat, YouTube snapshots/connections, and Auto Studio jobs.
+
+The storage layer keeps the existing parameterized query API, translates SQLite-style placeholders, and uses PostgreSQL schema introspection. Auto Studio workers claim jobs with row-level `FOR UPDATE SKIP LOCKED` locking, so multiple workers can safely claim separate queued jobs. Each worker must use the same PostgreSQL database URL and the same private media-storage/provider configuration.
+
+Example:
+
+```env
+DATABASE_URL=postgresql://studio:password@your-postgres-host:5432/ai_faceless_studio
+AUTO_STUDIO_EMBEDDED_WORKER=false
+```
+
+Run the API normally and start one or more worker processes with `cd api && python -m app.worker`. Use a managed PostgreSQL service, TLS, restricted database roles, backups, and secret-manager environment injection for production. Do not commit real connection strings or passwords. Existing SQLite data is not automatically copied to PostgreSQL; use an explicit migration/export process before switching an existing installation.
