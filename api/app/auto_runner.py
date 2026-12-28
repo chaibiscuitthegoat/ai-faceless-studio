@@ -9,7 +9,7 @@ import math
 import os
 import re
 from datetime import datetime, timezone
-from uuid import uuid4
+from uuid import uuid4, uuid5, NAMESPACE_URL
 
 import httpx
 
@@ -24,7 +24,7 @@ from .audio_provider import audio_provider_status, synthesize_speech, create_srt
 from .sfx_provider import sound_effects_provider_status, generate_sound_effect
 from .music_provider import music_provider_status, generate_instrumental_music
 from .chat_studio import provider_status as chat_provider_status, reply as chat_reply
-from .storage import create_asset, get_asset, get_production_board, get_auto_job, update_auto_job, heartbeat_auto_job, create_project, save_production_board
+from .storage import create_asset, get_asset, get_production_board, get_auto_job, update_auto_job, heartbeat_auto_job, create_project, save_production_board, register_video_provider_task
 
 
 def _now():
@@ -384,8 +384,17 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
             task = await create_video_task(full_prompt[:1000], ratio)
             task_id = task["task_id"]
             provider_name = task.get("provider", "runway")
+            register_video_provider_task(provider_name, task_id, owner_id)
+            current_job = get_auto_job(job_id, owner_id) or {}
+            details = current_job.get("details") or {}
+            provider_tasks = list(details.get("provider_tasks") or [])
+            provider_tasks.append({
+                "scene_number": index, "provider": provider_name, "task_id": task_id,
+                "prompt": full_prompt, "status": "submitted", "asset_id": None,
+            })
             _progress(job_id, owner_id, "running", "generating_video", 10 + int((index - 1) / len(scenes) * 55),
-                f"Scene {index} of {len(scenes)} submitted to video provider.", {"current_task_id": task_id})
+                f"Scene {index} of {len(scenes)} submitted to video provider.",
+                {"current_task_id": task_id, "provider_tasks": provider_tasks})
             completed = None
             for attempt in range(36):
                 await asyncio.sleep(10)
@@ -410,6 +419,17 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
                 "owner_id": owner_id
             })
             archived.append((asset, key))
+            current_job = get_auto_job(job_id, owner_id) or {}
+            details = current_job.get("details") or {}
+            provider_tasks = list(details.get("provider_tasks") or [])
+            for record in provider_tasks:
+                if record.get("provider") == provider_name and record.get("task_id") == task_id:
+                    record.update({"status": "archived", "asset_id": asset_id, "storage_key": key})
+                    break
+            _progress(job_id, owner_id, "running", "generating_video",
+                10 + int(index / len(scenes) * 60),
+                f"Scene {index} generated and archived.",
+                {"provider_tasks": provider_tasks})
             board_items[index - 1]["asset_ids"] = [asset_id]
             board_items[index - 1]["status"] = "complete"
             save_production_board(project_id, owner_id, f"{title} — Auto Production", "in-production",
