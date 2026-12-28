@@ -66,3 +66,24 @@ def test_operations_summary_reports_queue_and_worker_health(tmp_path, monkeypatc
     summary = storage.get_owner_operations_summary("owner-a")
     assert summary["queue_health"] == "queued"
     assert summary["workers"]["health"] == "online"
+
+
+def test_operations_summary_emits_worker_backlog_and_expired_lease_alerts(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "alerts.db"))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    storage.initialize()
+    storage.create_auto_job(_job("queued-alert", "owner-a", "queued"))
+    storage.create_auto_job(_job("running-alert", "owner-a", "running"))
+
+    with storage.connect() as db:
+        db.execute(
+            "UPDATE auto_studio_jobs SET lease_expires_at=? WHERE id=?",
+            ("2000-01-01T00:00:00+00:00", "running-alert"),
+        )
+
+    summary = storage.get_owner_operations_summary("owner-a")
+    codes = {alert["code"] for alert in summary["alerts"]}
+
+    assert "worker_offline" in codes
+    assert "expired_job_lease" in codes
+    assert summary["stale_running_jobs"] == 1
