@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+import re
+import math
 import subprocess
 import tempfile
 from pathlib import Path
@@ -16,6 +18,66 @@ class VideoRenderError(Exception):
     pass
 
 
+
+def _probe_file_duration(ffmpeg: str, path: Path) -> float:
+    """Read duration from FFmpeg's input metadata without decoding the full clip."""
+    try:
+        result = subprocess.run(
+            [ffmpeg, "-hide_banner", "-i", str(path), "-frames:v", "1", "-f", "null", "-"],
+            check=False, capture_output=True, timeout=90,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise VideoRenderError("A source clip duration could not be inspected in time.") from exc
+    output = (result.stderr or b"").decode("utf-8", errors="replace")
+    match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", output)
+    if not match:
+        raise VideoRenderError("A source clip has no readable duration; crossfade timing cannot be calculated safely.")
+    hours, minutes, seconds = match.groups()
+    duration = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+    if not math.isfinite(duration) or duration < 0.1:
+        raise VideoRenderError("A source clip duration is invalid for crossfade rendering.")
+    return duration
+
+
+def probe_video_durations(clips: Sequence[bytes]) -> list[float]:
+    """Probe source clip durations for accurate scene timing and sound placement."""
+    if not clips or len(clips) > MAX_RENDER_CLIPS:
+        raise ValueError("Duration probing requires between 1 and 20 clips.")
+    try:
+        import imageio_ffmpeg
+        ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception as exc:
+        raise VideoRenderError("FFmpeg is unavailable for scene timing.") from exc
+    durations = []
+    with tempfile.TemporaryDirectory(prefix="faceless-probe-") as directory:
+        root = Path(directory)
+        for index, data in enumerate(clips):
+            source = root / f"source-{index:02d}.mp4"
+            source.write_bytes(data)
+            durations.append(_probe_file_duration(ffmpeg, source))
+    return durations
+
+
+def build_scene_timing(durations: Sequence[float], transition: str = "crossfade", transition_seconds: float = 0.45) -> dict:
+    """Return actual timeline starts after accounting for crossfade overlap."""
+    if not durations or any(not math.isfinite(float(value)) or float(value) < 0.1 for value in durations):
+        raise ValueError("Scene timing requires positive clip durations.")
+    if transition not in {"cut", "fade", "crossfade"}:
+        raise ValueError("Unsupported scene transition.")
+    overlap = 0.0
+    if transition == "crossfade" and len(durations) > 1:
+        overlap = min(max(0.1, float(transition_seconds)), min(map(float, durations)) * 0.25)
+    rows = []
+    cursor = 0.0
+    for index, duration in enumerate(durations):
+        value = float(duration)
+        rows.append({"scene_number": index + 1, "duration_seconds": round(value, 3), "start_seconds": round(cursor, 3)})
+        cursor += value
+        if index < len(durations) - 1:
+            cursor -= overlap
+    return {"scenes": rows, "transition_seconds": round(overlap, 3), "total_duration_seconds": round(cursor, 3)}
+
+
 def render_video(
     clips: Sequence[bytes],
     ratio: str = "1280:720",
@@ -24,14 +86,17 @@ def render_video(
     music: bytes | None = None,
     sound_effects: Sequence[dict] | None = None,
     transition: str = "cut",
+    clip_durations: Sequence[float] | None = None,
 ) -> bytes:
     """Normalize owned source clips and assemble a downloadable MP4."""
     if not clips or len(clips) > MAX_RENDER_CLIPS:
         raise ValueError("A render requires between 1 and 20 video clips.")
     if ratio not in {"1280:720", "720:1280"}:
         raise ValueError("Unsupported render aspect ratio.")
-    if transition not in {"cut", "fade"}:
-        raise ValueError("Unsupported scene transition. Choose cut or fade.")
+    if transition not in {"cut", "fade", "crossfade"}:
+        raise ValueError("Unsupported scene transition. Choose cut, fade, or crossfade.")
+    if clip_durations is not None and (len(clip_durations) != len(clips) or any(not 0.1 <= float(value) <= 600 for value in clip_durations)):
+        raise ValueError("Clip durations must contain one valid duration per source clip.")
     if sum(map(len, clips)) > MAX_RENDER_INPUT_BYTES:
         raise ValueError("Combined video inputs exceed the 1 GB render limit.")
     if audio is not None and len(audio) > MAX_AUDIO_BYTES:
@@ -77,14 +142,36 @@ def render_video(
                 raise VideoRenderError("A source clip could not be normalized for export.") from exc
             normalized.append(output)
 
-        concat_file = root / "concat.txt"
-        concat_file.write_text("".join(f"file '{path.as_posix()}'\n" for path in normalized), encoding="utf-8")
         joined = root / "joined.mp4"
+        if transition == "crossfade" and len(normalized) > 1:
+            durations = list(map(float, clip_durations)) if clip_durations is not None else [
+                _probe_file_duration(ffmpeg, path) for path in normalized
+            ]
+            timeline = build_scene_timing(durations, "crossfade")
+            overlap = timeline["transition_seconds"]
+            command_join = [ffmpeg, "-y", "-v", "error"]
+            for path in normalized:
+                command_join.extend(["-i", str(path)])
+            graph = []
+            previous = "[0:v]"
+            elapsed = 0.0
+            for index in range(1, len(normalized)):
+                elapsed += durations[index - 1]
+                offset = max(0.0, elapsed - overlap * index)
+                output_label = f"[xf{index}]"
+                graph.append(f"{previous}[{index}:v]xfade=transition=fade:duration={overlap:.3f}:offset={offset:.3f}{output_label}")
+                previous = output_label
+            command_join.extend([
+                "-filter_complex", ";".join(graph), "-map", previous,
+                "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+                "-pix_fmt", "yuv420p", "-r", "30", "-movflags", "+faststart", str(joined)
+            ])
+        else:
+            concat_file = root / "concat.txt"
+            concat_file.write_text("".join(f"file '{path.as_posix()}'\\n" for path in normalized), encoding="utf-8")
+            command_join = [ffmpeg, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(concat_file), "-c", "copy", "-movflags", "+faststart", str(joined)]
         try:
-            subprocess.run(
-                [ffmpeg, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(concat_file), "-c", "copy", "-movflags", "+faststart", str(joined)],
-                check=True, capture_output=True, timeout=900,
-            )
+            subprocess.run(command_join, check=True, capture_output=True, timeout=900)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             raise VideoRenderError("The selected clips could not be assembled.") from exc
 
