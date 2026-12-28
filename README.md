@@ -4,15 +4,17 @@
 
 A responsive, modular creative workspace for planning and producing faceless content and other digital projects.
 
-## Working foundations
+## Current product capabilities
 
-- Responsive Next.js dashboard for desktop and mobile.
-- FastAPI backend with health and project endpoints.
-- SQLite persistence for locally saved projects.
-- AI Director production planning endpoint.
-- OpenAI-compatible model adapter configured only through server-side environment variables.
-- Clearly labelled deterministic planning fallback when no model provider is configured.\n- Character and World profile builders with reusable visual briefs and continuity rules.
-- GitHub Actions workflow for API tests and web production build.
+- Responsive Next.js workspace for desktop and mobile, backed by a FastAPI application.
+- Authenticated, owner-scoped projects, conversations, assets, folders, production boards and media workflows.
+- AI Director and Chat Studio with explicit provider readiness and deterministic fallback states when no model is configured.
+- Image and Design Studio, Character and World continuity references, Storyboard workflows, Audio Studio, Video/Animation Studio and a persistent Production Pipeline.
+- Auto Studio asynchronous prompt-to-video orchestration: creative planning, scene generation, private archival, narration/audio mixing where configured, MP4 assembly, technical quality checks, and interrupted-job recovery.
+- YouTube Channel Intelligence with owner-authorized read-only analytics, trend research, title suggestions, daily monitoring hooks and the AI Channel Brain.
+- Production deployment configuration, health/smoke checks, security preflight, backup/restore scripts and GitHub Actions CI.
+
+**Important:** these are implemented repository capabilities, not proof that external services are configured or live. AI providers, private storage, Supabase, Google OAuth, production hosting and scheduled monitoring require owner-controlled setup. Paid generation is disabled until explicitly enabled by the account owner. YouTube access is read-only; publishing is not available.
 
 ## Run locally
 
@@ -88,19 +90,13 @@ AUDIO_TTS_MODEL=your-tts-model
 
 Video Studio continues to use the authenticated Runway Developer API workflow: submit a selected animation shot, edit its prompt before submission, check task status, preview the provider output, and archive completed MP4 output to private storage. Runway output URLs remain temporary unless explicitly archived. The ChatGPT Runway app connection does not configure the website's Developer API credentials.
 
-## Auto Studio — Phase 8 foundation
+## Auto Studio — prompt-to-finished-video workflow
 
-Auto Studio starts with one prompt, a visual style, and an output format. The authenticated
-`POST /api/auto/create` endpoint creates an owner-scoped project, asks AI Director for a
-creative plan, and saves the workflow as a persistent Production Pipeline board.
+Auto Studio is designed so the creator can provide a brief, visual style and output format without needing to use the optional manual Editing Studio. The asynchronous job workflow can plan 4–8 scenes, submit configured video-generation tasks, archive completed scene outputs to private project storage, assemble the timeline, mix configured narration/music/effects, validate the final MP4 and expose a download link.
 
-- Supported styles: cinematic, documentary, anime, illustration, photorealistic, 3D, minimal, and editorial.
-- Supported formats: YouTube video, YouTube Short, social reel, story video, and image set.
-- The response explicitly reports `status: blueprint_ready` and `media_generated: false`.
-- This first step does not claim to have generated media or rendered a final file. Provider orchestration,
-  timeline assembly, rendering, and export are the next Phase 8 deliverables.
-- The Editing Studio remains optional in the intended product experience; Auto Studio is being built
-  toward a prompt-to-finished-output workflow, with honest readiness and failure states.
+The workflow persists progress, provider task IDs and archive checkpoints. Owner-scoped reconciliation can recover already-generated provider outputs and interrupted final exports without intentionally submitting duplicate generation tasks. A technical MP4 validation and full decode pass must succeed before an export is marked complete.
+
+**Activation requirements:** provider credentials, private S3-compatible storage and AUTO_STUDIO_GENERATION_ENABLED=true must be configured on the API server after account-owner approval. Optional narration, sound effects, music and sampled visual review have separate provider/configuration requirements and opt-in gates. Without required services, Auto Studio cannot produce a real finished video; it must report setup or failure rather than pretend a blueprint is a rendered output.
 
 ## Creative Production Pipeline
 
