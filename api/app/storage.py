@@ -771,7 +771,7 @@ def recover_stale_auto_jobs() -> dict[str, int]:
     recovered = interrupted = 0
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        rows = db.execute("SELECT id,owner_id,stage FROM auto_studio_jobs WHERE status='running' AND lease_expires_at IS NOT NULL AND lease_expires_at < ?", (now,)).fetchall()
+        rows = db.execute("SELECT id,owner_id,stage FROM auto_studio_jobs WHERE status='running' AND (lease_expires_at IS NULL OR lease_expires_at < ?)", (now,)).fetchall()
         for row in rows:
             safe = row["stage"] in ("starting", "planning", "queued")
             if safe:
