@@ -505,7 +505,7 @@ async def reconcile_archived_provider_tasks(job_id: str, owner_id: str) -> dict:
                 scene_pending += 1
                 continue
             if result.get("status") in ("FAILED", "CANCELLED"):
-                state.update({"status": "failed", "safe_to_retry": True,
+                state.update({"status": "failed", "safe_to_retry": False,
                               "provider_status": result.get("status"), "failed_at": _now()})
                 scene_recovered += 1
                 continue
