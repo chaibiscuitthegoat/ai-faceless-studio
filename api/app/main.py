@@ -36,43 +36,14 @@ from .storage import create_chat_conversation, list_chat_conversations, get_chat
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 
-async def _auto_worker_heartbeat(worker_id: str, state: dict):
-    while True:
-        await asyncio.sleep(30)
-        record_worker_heartbeat(worker_id, state["status"], state["job_id"])
-
-
 async def _auto_job_worker(worker_id: str):
-    from .auto_runner import run_auto_job
-    state = {"status": "idle", "job_id": None}
-    record_worker_heartbeat(worker_id, "idle")
-    heartbeat_task = asyncio.create_task(_auto_worker_heartbeat(worker_id, state))
-    try:
-        while True:
-            state["status"] = "idle"
-            state["job_id"] = None
-            record_worker_heartbeat(worker_id, "idle")
-            job = claim_next_auto_job(worker_id, lease_seconds=7200)
-            if job is None:
-                await asyncio.sleep(2)
-                continue
-            state["status"] = "running"
-            state["job_id"] = job["id"]
-            record_worker_heartbeat(worker_id, "running", job["id"], job.get("lease_expires_at"))
-            try:
-                await run_auto_job(job["id"], job["owner_id"], job["prompt"], job["style"], job["output_format"])
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                # Runner persists a safe failure state; never blindly replay paid generation.
-                pass
-    finally:
-        heartbeat_task.cancel()
-        try:
-            await heartbeat_task
-        except asyncio.CancelledError:
-            pass
-        record_worker_heartbeat(worker_id, "stopping")
+    # Keep embedded and dedicated workers on the same lease-renewal and
+    # cancellation path. This prevents long jobs from silently outliving
+    # their durable queue ownership when the API hosts its worker.
+    from .worker import worker_loop
+
+    stop = asyncio.Event()
+    await worker_loop(stop, worker_id)
 
 
 @asynccontextmanager
