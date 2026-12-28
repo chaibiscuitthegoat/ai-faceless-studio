@@ -7,7 +7,7 @@ def configure(monkeypatch):
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "client-id")
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "client-secret")
     monkeypatch.setenv("GOOGLE_REDIRECT_URI", "https://studio.example/api/youtube/oauth/callback")
-    monkeypatch.setenv("YOUTUBE_TOKEN_ENCRYPTION_KEY", "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=")
+    monkeypatch.setenv("YOUTUBE_TOKEN_ENCRYPTION_KEY", "MDAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
     monkeypatch.setenv("YOUTUBE_OAUTH_STATE_SECRET", "test-state-secret-with-enough-entropy")
 
 
