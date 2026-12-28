@@ -18,7 +18,7 @@ from .runway_video import create_video_task, get_video_task
 from .video_archive import download_runway_output
 from .video_render import render_video, validate_rendered_mp4, extract_audio_track, probe_video_durations, build_scene_timing
 from .visual_review import review_scenes, visual_review_status
-from .audio_provider import audio_provider_status, synthesize_speech, create_srt
+from .audio_provider import audio_provider_status, synthesize_speech, create_srt, create_scene_aligned_srt
 from .sfx_provider import sound_effects_provider_status, generate_sound_effect
 from .music_provider import music_provider_status, generate_instrumental_music
 from .chat_studio import provider_status as chat_provider_status, reply as chat_reply
@@ -283,10 +283,13 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
             narration_text, _ = await chat_reply([{"role": "user", "content": script_request}])
         else:
             narration_text = "\n".join(item["narration"] for item in scene_notes if item["narration"])
-        subtitle_segments = [{"narration": part.strip()} for part in narration_text.split("\n") if part.strip()]
-        if not subtitle_segments and narration_text.strip():
-            subtitle_segments = [{"narration": narration_text.strip()}]
-        subtitles_srt = create_srt(subtitle_segments) if subtitle_segments else ""
+        subtitle_segments = [
+            {"scene_number": item["scene_number"], "narration": item["narration"]}
+            for item in scene_notes if item.get("narration")
+        ]
+        subtitles_srt = create_scene_aligned_srt(subtitle_segments, scene_timing) if subtitle_segments else ""
+        if not subtitles_srt and narration_text.strip():
+            subtitles_srt = create_srt([{"narration": narration_text.strip()}])
         audio_bytes = None
         audio_info = None
         if narration_text.strip() and audio_provider_status()["configured"]:
