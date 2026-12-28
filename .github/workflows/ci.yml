@@ -43,3 +43,15 @@ jobs:
         run: |
           touch api/.env
           docker compose config --quiet
+
+  container-build:
+    runs-on: ubuntu-latest
+    needs: [deployment-config]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build API, worker, and web container images
+        env:
+          POSTGRES_PASSWORD: ci-only-placeholder-password
+        run: |
+          touch api/.env
+          docker compose build --pull
