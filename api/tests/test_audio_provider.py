@@ -146,3 +146,29 @@ def test_audio_synthesis_rejects_invalid_project_before_provider_call(monkeypatc
         response = client.post("/api/audio/synthesize", json={"text": "A gentle narration.", "project_id": "not-owned"})
     assert response.status_code == 404
     assert called["value"] is False
+
+
+def test_scene_aligned_srt_uses_measured_scene_offsets_and_keeps_cues_in_bounds():
+    srt = audio_provider.create_scene_aligned_srt(
+        [
+            {"scene_number": 1, "narration": "The story begins in a quiet forest."},
+            {"scene_number": 2, "narration": "A bright sunrise fills the valley."},
+        ],
+        {"scenes": [
+            {"scene_number": 1, "start_seconds": 0.0, "duration_seconds": 5.0},
+            {"scene_number": 2, "start_seconds": 4.5, "duration_seconds": 6.0},
+        ]},
+    )
+    assert "00:00:00,000" in srt
+    assert "00:00:04,500" in srt
+    assert "The story begins in a quiet forest." in srt
+    assert "A bright sunrise fills the valley." in srt
+    assert srt.endswith("\\n")
+
+
+def test_scene_aligned_srt_skips_missing_scene_timing():
+    srt = audio_provider.create_scene_aligned_srt(
+        [{"scene_number": 3, "narration": "This scene has no timing."}],
+        {"scenes": []},
+    )
+    assert srt == ""
