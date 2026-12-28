@@ -881,6 +881,24 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
         update_auto_job(job_id, owner_id, {"status": "failed", "stage": "failed", "progress": 0, "message": safe_message, "updated_at": _now()})
 
 
+def _is_archived_project_video_asset(asset: dict | None, project_id: str) -> bool:
+    """Ensure a scene asset belongs to this project and its private video object."""
+    if not isinstance(asset, dict) or not project_id:
+        return False
+    bucket = os.getenv("S3_BUCKET", "").strip()
+    metadata = asset.get("metadata") or {}
+    key = metadata.get("storage_key")
+    expected_prefix = f"projects/{project_id}/videos/"
+    return bool(bucket) and (
+        asset.get("project_id") == project_id
+        and asset.get("asset_type") == "video"
+        and asset.get("provider") == "runway"
+        and isinstance(key, str)
+        and key.startswith(expected_prefix)
+        and asset.get("source_url") == f"s3://{bucket}/{key}"
+    )
+
+
 async def run_approved_scene_retry(job_id: str, owner_id: str, scene_number: int):
     """Regenerate one flagged scene only after an authenticated explicit approval."""
     job = get_auto_job(job_id, owner_id)
@@ -901,13 +919,9 @@ async def run_approved_scene_retry(job_id: str, owner_id: str, scene_number: int
     if not item or not item.get("asset_ids"):
         return
     original = get_asset(item["asset_ids"][0], owner_id)
-    if not original or original.get("provider") != "runway":
+    if not _is_archived_project_video_asset(original, project_id):
         return
-    metadata = original.get("metadata") or {}
-    key = metadata.get("storage_key")
     expected_prefix = f"projects/{project_id}/videos/"
-    if not isinstance(key, str) or not key.startswith(expected_prefix) or original.get("source_url") != f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}":
-        return
     retry_state = details.get("scene_retries") or {}
     retry_state[str(scene_number)] = {"status": "running", "approved_at": _now()}
     details["scene_retries"] = retry_state
@@ -965,8 +979,8 @@ async def run_approved_scene_retry(job_id: str, owner_id: str, scene_number: int
                 scene_asset = get_asset(linked[0], owner_id)
                 scene_meta = (scene_asset or {}).get("metadata") or {}
                 scene_key = scene_meta.get("storage_key")
-                if not scene_asset or scene_asset.get("provider") != "runway" or not isinstance(scene_key, str) or not scene_key.startswith(expected_prefix) or scene_asset.get("source_url") != f"s3://{os.getenv('S3_BUCKET', '').strip()}/{scene_key}":
-                    raise RuntimeError("A production scene asset failed private-storage validation.")
+                if not _is_archived_project_video_asset(scene_asset, project_id):
+                    raise RuntimeError("A production scene asset failed project and private-storage validation.")
                 replacement_clips.append(await asyncio.to_thread(download_bytes, scene_key))
             # Re-check the complete updated sequence against the original brief
             # before accepting a replacement final export.
