@@ -1101,7 +1101,7 @@ export default function Home() {
     <aside id="studio-sidebar" className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}>
       <div className="brand"><div className="brand-mark"><Sparkles size={19}/></div><div><strong>AI FACELESS</strong><span>STUDIO</span></div><button className="icon-button close-menu" onClick={() => setMenuOpen(false)} aria-label="Close menu"><X size={18}/></button></div>
       <div className="workspace-label">WORKSPACE</div>
-      <nav>{nav.map(item => <button key={item.label} className={`nav-item ${active === item.label ? "selected" : ""}`} onClick={() => {setActive(item.label);setMenuOpen(false);}}><item.icon size={18}/>{item.label}</button>)}</nav>
+      <nav>{nav.map(item => <button key={item.label} className={`nav-item ${active === item.label ? "selected" : ""}`} aria-current={active === item.label ? "page" : undefined} onClick={() => {setActive(item.label);setMenuOpen(false);}}><item.icon size={18}/>{item.label}</button>)}</nav>
       <div className="sidebar-bottom"><button className="nav-item" onClick={() => setNotice("Provider settings are configured on the API server using environment variables.")}><Settings2 size={18}/> Settings</button><div className="profile"><div className="avatar">AF</div><div><strong>Creator workspace</strong><span>Local preview</span></div></div></div>
     </aside>
     {menuOpen && <button className="scrim" aria-label="Close navigation" onClick={() => setMenuOpen(false)}/>}
