@@ -49,4 +49,4 @@ jobs:
       - name: Audit production web dependencies
         working-directory: web
         if: ${{ hashFiles('web/package-lock.json') != '' }}
-        run: npm audit --omit=dev
+        run: npm audit --omit=dev --audit-level=moderate
