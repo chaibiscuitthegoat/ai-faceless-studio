@@ -415,7 +415,6 @@ def test_cross_account_project_asset_and_folder_isolation(tmp_path, monkeypatch)
 
 @pytest.mark.asyncio
 async def test_video_provider_tasks_are_private_to_creating_account(tmp_path, monkeypatch):
-    import pytest
     from app.auth import require_user
 
     monkeypatch.setattr(storage, "DB_PATH", tmp_path / "video-task-owners.db")
