@@ -111,11 +111,11 @@ The Production Pipeline connects saved projects and media into a persistent prod
 - Track overall production status and keep project-level production notes.
 - Boards are saved per project and scoped to the signed-in owner. The API rejects foreign projects and assets.
 - Endpoints: `GET /api/projects/{project_id}/production` and `PUT /api/projects/{project_id}/production`.
-- The timeline is a production tracker and export-preparation foundation, not yet a rendered nonlinear video editor or a media export/muxing engine.
+- The timeline is a production tracker and export-preparation foundation. The separate Auto Studio workflow and authenticated render endpoints provide automated scene assembly and MP4 export; this board itself is not a full nonlinear multitrack editor.
 
-## Current limitations
+## Current limitations and deployment boundary
 
-Character and World profile builders currently produce structured planning references, not generated character or environment artwork. Media generation beyond the configured Image Studio adapter, YouTube analytics, clipping, game-engine integrations, and production deployment are not yet implemented. Supabase sign-in and owner-scoped project/asset APIs are implemented, but must be configured in the deployment environment before multi-user use.
+The repository contains substantial Auto Studio orchestration, scene generation adapters, private-media archival, FFmpeg final rendering, YouTube read-only channel intelligence, worker recovery, and production deployment tooling. These capabilities are configuration-dependent: they do not become live merely because their code and CI tests exist. A real deployment still needs owner-provisioned infrastructure, Supabase and private object-storage configuration, approved provider credentials, Google OAuth consent and channel authorization, and end-to-end validation against those services. YouTube publishing is not available. Character/world continuity is reference-guided and cannot guarantee identical generated characters or locations. Layer-based design editing, advanced clipping, and game-engine integrations remain outside the current shipped scope.
 
 
 ## Runway Video Studio configuration
@@ -267,7 +267,7 @@ The authenticated `POST /api/projects/{project_id}/render` route assembles alrea
 - Limits: 1–20 clips, 1 GB combined video input, 200 MB narration input, and a 15-minute FFmpeg timeout per render stage.
 - Requires configured S3-compatible private storage and the `imageio-ffmpeg` package. The renderer runs on the API server; production deployments should provide adequate CPU, memory, temporary disk, and request timeout capacity.
 - The renderer normalizes dimensions/frame rate and supports hard cuts, fade-ups, and true FFmpeg cross-dissolves. Auto Studio measures source clip durations, overlaps adjacent scenes with cross-dissolves, and aligns scene sound effects and music timing to the resulting edit timeline. It supports measured scene-aware subtitle estimates, automatic background-music ducking under narration, and advisory black-gap/freeze/audio-level checks. It does not yet implement caption burn-in, waveform/phoneme forced alignment, a full multitrack audio editor, or a durable asynchronous render queue.
-- Auto Studio still needs to automate scene generation and connect generated clips/narration to this render endpoint before it can promise prompt-to-finished-output in one click.
+- Auto Studio now has a separate asynchronous scene-generation, archival, audio-mixing, validation, recovery, and final-export workflow. It is designed to deliver a finished MP4 without requiring the optional manual Editing Studio, provided the required providers and private storage are configured and enabled.
 
 
 ## YouTube Channel Intelligence (read-only)
@@ -351,10 +351,7 @@ the signed-in user's recent jobs.
 `AUTO_STUDIO_GENERATION_ENABLED=true` after reviewing provider billing/credits.
 The runner also requires `RUNWAYML_API_SECRET`, `RUNWAY_OUTPUT_HOSTS`, and
 configured private S3-compatible storage. Do not put secrets in the browser or
-commit them. Starting a job can consume provider credits. The job database persists
-status, but execution currently uses the API process background-task facility; for
-production-grade crash recovery, multi-worker scaling, retries/cancellation, and
-long-running workloads, deploy a dedicated durable queue/worker service.
+commit them. Starting a job can consume provider credits. The job database persists status, provider task identifiers, archive checkpoints, and final-export recovery metadata. A durable queue and dedicated worker process are available, with PostgreSQL-backed multi-worker claiming. Configure the API and workers against the same supported database and private storage before using this topology in production.
 
 The manual Production Pipeline renderer also accepts an optional archived
 background-music asset from the same project. It loops the selected music to the
@@ -388,8 +385,7 @@ is also configured, it synthesizes narration and mixes it into the final MP4.
 Auto Studio creates an editable SRT file and embeds a soft subtitle track in the
 MP4; subtitle timing is estimated from text and should be reviewed. If either
 optional provider is unavailable, the video can still complete without generated
-voice audio (and scene-description captions may be used). Transitions, caption burn-in, waveform-aligned subtitles, durable queue recovery,
-and YouTube publishing are not included. Image-set output is not supported.
+voice audio (and scene-description captions may be used). Caption burn-in and waveform/phoneme forced alignment are not included. Durable queue recovery, conservative provider-task reconciliation, interrupted scene/final-export recovery, and YouTube read-only intelligence are implemented. YouTube publishing is not included. Image-set output is not supported.
 
 
 ### Prompt fidelity and final-output quality checks
