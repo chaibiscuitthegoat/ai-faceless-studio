@@ -113,8 +113,7 @@ async def review_scenes(prompt: str, scenes: list[dict], clips: list[bytes]) -> 
         "type": "text",
         "text": (
             "Review these representative frames against the creator brief and ordered scene directions. "
-            "Return ONLY JSON: {\\"scenes\\":[{\\"scene_number\\":1,\\"status\\":\\"looks_aligned|needs_attention|uncertain\\","
-            "\\"findings\\":[\\"short observation\\"],\\"suggested_fix\\":\\"brief correction\\\"}]}. "
+            "Return ONLY JSON matching this schema: " + json.dumps({"scenes":[{"scene_number":1,"status":"looks_aligned","findings":["short observation"],"suggested_fix":"brief correction"}]}) + ". "
             "Use uncertain when a still frame cannot establish the requested action. Do not infer unseen events. "
             "Assess subject, setting, style, continuity clues, visible text, and obvious exclusions. "
             "Brief: " + prompt[:4000] + "\\nScene directions: " +
