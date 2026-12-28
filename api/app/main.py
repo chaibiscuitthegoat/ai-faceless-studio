@@ -1331,6 +1331,55 @@ async def youtube_content_performance(days: int = 28, limit: int = 20, user: dic
         raise HTTPException(status_code=502, detail="YouTube per-video analytics are unavailable. Confirm the channel's Analytics permissions and try again.") from exc
 
 
+class YouTubeStrategyRequest(BaseModel):
+    topic: str = Field(default="", max_length=100)
+    region: str = Field(default="IN", pattern="^[A-Z]{2}$")
+
+
+@app.post("/api/youtube/strategy", tags=["youtube"])
+async def youtube_channel_strategy(payload: YouTubeStrategyRequest, user: dict = Depends(require_user)):
+    owner_id = user["sub"]
+    context = await youtube_brain.build_feedback_context(owner_id)
+    if not context or not context.get("connected", context.get("ready", False)):
+        raise HTTPException(status_code=409, detail="Connect your YouTube channel and refresh its analytics before building a channel strategy.")
+    trend_research = None
+    if payload.topic.strip():
+        try:
+            trend_research = await youtube.trends(payload.topic.strip(), payload.region)
+        except youtube.YouTubeNotConfigured as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=502, detail="Public YouTube trend research is temporarily unavailable.") from exc
+    evidence = (trend_research or {}).get("videos", [])[:10]
+    prompt = (
+        "Build a practical, evidence-led YouTube channel strategy for the channel owner. "
+        "Use the supplied private channel history and retention signals only as internal guidance; "
+        "never reveal private analytics, exact private metrics, or private video-performance details in public-facing title, hook, script, or brief copy. "
+        "Separate observed evidence from hypotheses and unknowns. Compare like formats and acknowledge small samples. "
+        "Do not infer causation, promise performance, or copy another creator's title, script, thumbnail, or distinctive expression. "
+        "Return these sections: CHANNEL PATTERNS, WHAT THE DATA CANNOT TELL US, CONTENT OPPORTUNITIES, "
+        "5 ORIGINAL VIDEO CONCEPTS (each with premise, hook, title option, and visual direction), "
+        "and AUTO STUDIO PRODUCTION BRIEF. Make the final production brief ready to paste into Auto Studio.\n"
+        "PRIVATE CHANNEL CONTEXT (internal guidance only): " + youtube_brain.prompt_context(context) + "\n"
+        "OPTIONAL TOPIC: " + (payload.topic.strip() or "Choose opportunities from the channel's demonstrated subject area.") + "\n"
+        "PUBLIC TREND SAMPLE (limited discovery sample): " + json.dumps(evidence, ensure_ascii=False)
+    )
+    try:
+        answer, provider = await chat_reply([{"role": "user", "content": prompt}])
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="The AI provider could not build the channel strategy.") from exc
+    return {
+        "strategy": answer,
+        "provider": provider,
+        "channel_feedback_used": bool(context.get("ready")),
+        "tracked_video_count": context.get("tracked_video_count", 0),
+        "retention_sample_count": context.get("performance_sample_count", 0),
+        "trend_sample_count": len(evidence),
+        "trend_query": payload.topic.strip() or None,
+        "privacy": "Private channel metrics are used only as internal planning guidance and are not included in public-facing copy."
+    }
+
+
 class YouTubeTrendBriefRequest(BaseModel):
     query: str = Field(min_length=2, max_length=100)
     region: str = Field(default="IN", pattern="^[A-Z]{2}$")
