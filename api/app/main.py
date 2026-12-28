@@ -1141,7 +1141,8 @@ async def youtube_title_ideas(payload: YouTubeTitleRequest, user: dict = Depends
             "one short rationale each.\nTOPIC: " + payload.topic +
             "\nAUDIENCE: " + payload.audience +
             "\nCHANNEL: " + overview["channel"]["title"] +
-            "\nRECENT CHANNEL TITLES: " + json.dumps([v["title"] for v in recent], ensure_ascii=False)
+            "\nRECENT CHANNEL TITLES: " + json.dumps([v["title"] for v in recent], ensure_ascii=False) +
+            profile_context
         )
         answer, provider = await chat_reply([{"role":"user","content":prompt}])
         return {"ideas":answer,"provider":provider,"channel":overview["channel"]["title"],"based_on_recent_videos":len(recent),"channel_brain_used":bool(profile_context)}
