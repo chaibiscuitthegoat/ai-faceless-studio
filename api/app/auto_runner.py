@@ -25,7 +25,7 @@ from .audio_provider import audio_provider_status, synthesize_speech, create_srt
 from .sfx_provider import sound_effects_provider_status, generate_sound_effect
 from .music_provider import music_provider_status, generate_instrumental_music
 from .chat_studio import provider_status as chat_provider_status, reply as chat_reply
-from .storage import create_asset, get_asset, get_production_board, get_auto_job, update_auto_job, heartbeat_auto_job, create_project, save_production_board, register_video_provider_task
+from .storage import create_asset, get_asset, get_production_board, get_auto_job, update_auto_job, heartbeat_auto_job, create_project, save_production_board, register_video_provider_task, acquire_final_rebuild_lock, release_final_rebuild_lock
 
 
 def _now():
@@ -314,6 +314,17 @@ def _progress(job_id, owner_id, status, stage, percent, message, extra=None):
 
 
 async def rebuild_final_after_scene_retry(job_id: str, owner_id: str, scene_number: int) -> dict:
+    """Serialize final-export reconciliation across processes using a durable DB lease."""
+    lock_token = str(uuid4())
+    if not acquire_final_rebuild_lock(job_id, owner_id, lock_token, lease_seconds=1800):
+        return {"status": "in_progress", "message": "Another worker is already rebuilding this final export."}
+    try:
+        return await _rebuild_final_after_scene_retry_unlocked(job_id, owner_id, scene_number)
+    finally:
+        release_final_rebuild_lock(job_id, owner_id, lock_token)
+
+
+async def _rebuild_final_after_scene_retry_unlocked(job_id: str, owner_id: str, scene_number: int) -> dict:
     """Rebuild the final MP4 from archived board scenes, retaining the previous soundtrack/subtitles."""
     job = get_auto_job(job_id, owner_id)
     if job is None:
