@@ -1028,7 +1028,10 @@ async def reconcile_auto_job_provider_tasks(job_id: str, user: dict = Depends(re
         raise HTTPException(status_code=404, detail="Auto Studio job not found.")
     scene_retries = (job.get("details") or {}).get("scene_retries") or {}
     has_pending_scene_retry = any(
-        isinstance(state, dict) and state.get("status") in {"provider_task_pending", "provider_submission_started"}
+        isinstance(state, dict) and (
+            state.get("status") in {"provider_task_pending", "provider_submission_started"}
+            or (state.get("status") == "completed" and state.get("final_video_rebuild_required"))
+        )
         for state in scene_retries.values()
     )
     if job.get("status") not in ("interrupted", "failed", "running") and not (
