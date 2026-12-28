@@ -531,3 +531,16 @@ census or a prediction. The AI brief identifies evidenced subject angles and
 uncertainties, then proposes five newly written concepts. It is instructed not
 to copy source titles, scripts, thumbnails, or distinctive creator expression.
 This remains discovery assistance; it does not guarantee reach or performance.
+
+
+### Channel-aware Auto Studio feedback
+
+When a user has connected a YouTube channel with read-only channel and Analytics
+scopes, Auto Studio can include the owner's recent per-video average view
+percentage, average view duration, watch-time context and channel title patterns
+in the production-planning prompt. The feedback is owner-scoped and best-effort:
+if Analytics is unavailable or the channel has no usable history, the original
+creator brief and selected style still drive planning. The job records whether
+channel feedback was used and the approximate sample counts. Metrics are
+descriptive hypotheses, not causal explanations or predictions. Public-facing
+scripts and titles must not reveal private channel analytics.
