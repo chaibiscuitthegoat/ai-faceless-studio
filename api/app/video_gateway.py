@@ -4,6 +4,7 @@ The gateway is an app-owned normalized contract that can front multiple video
 vendors without exposing vendor credentials to the browser.
 """
 import os
+from urllib.parse import quote
 from typing import Any
 
 import httpx
@@ -43,7 +44,7 @@ async def get_video_task(task_id: str) -> dict[str, Any]:
     base, key, model = _config()
     async with httpx.AsyncClient(timeout=45) as client:
         response = await client.get(
-            base + "/videos/tasks/" + task_id,
+            base + "/videos/tasks/" + quote(task_id, safe=""),
             headers={"Authorization": f"Bearer {key}"},
         )
         response.raise_for_status()
