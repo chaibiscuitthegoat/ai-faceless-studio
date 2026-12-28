@@ -1,0 +1,57 @@
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from check_production_config import validate
+
+
+class ProductionConfigTests(unittest.TestCase):
+    def setUp(self):
+        self.root = {
+            "POSTGRES_PASSWORD": "a-strong-unique-database-password-123",
+            "NEXT_PUBLIC_API_BASE_URL": "https://api.example.com",
+            "NEXT_PUBLIC_SUPABASE_URL": "https://project.supabase.co",
+            "NEXT_PUBLIC_SUPABASE_ANON_KEY": "public-anon-key-value",
+            "CORS_ORIGINS": "https://studio.example.com",
+        }
+        self.api = {"SUPABASE_URL": "https://project.supabase.co"}
+
+    def test_valid_minimal_configuration_passes_with_optional_warnings(self):
+        errors, warnings = validate(self.root, self.api)
+        self.assertEqual(errors, [])
+        self.assertTrue(any("Private media storage" in item for item in warnings))
+
+    def test_missing_required_value_fails(self):
+        self.root["POSTGRES_PASSWORD"] = ""
+        errors, _ = validate(self.root, self.api)
+        self.assertTrue(any("POSTGRES_PASSWORD" in item for item in errors))
+
+    def test_supabase_project_mismatch_fails(self):
+        self.api["SUPABASE_URL"] = "https://another-project.supabase.co"
+        errors, _ = validate(self.root, self.api)
+        self.assertTrue(any("same Supabase project" in item for item in errors))
+
+    def test_http_or_local_cors_origin_fails(self):
+        self.root["CORS_ORIGINS"] = "http://studio.example.com"
+        errors, _ = validate(self.root, self.api)
+        self.assertTrue(any("CORS_ORIGINS" in item for item in errors))
+
+    def test_provider_secret_in_root_env_fails(self):
+        self.root["RUNWAYML_API_SECRET"] = "not-for-root-env"
+        errors, _ = validate(self.root, self.api)
+        self.assertTrue(any("RUNWAYML_API_SECRET" in item for item in errors))
+
+    def test_partial_storage_configuration_fails(self):
+        self.api["S3_BUCKET"] = "private-bucket"
+        errors, _ = validate(self.root, self.api)
+        self.assertTrue(any("S3 storage configuration is partial" in item for item in errors))
+
+    def test_partial_google_oauth_configuration_fails(self):
+        self.api["GOOGLE_CLIENT_ID"] = "client-id"
+        errors, _ = validate(self.root, self.api)
+        self.assertTrue(any("Google/YouTube OAuth configuration is partial" in item for item in errors))
+
+
+if __name__ == "__main__":
+    unittest.main()
