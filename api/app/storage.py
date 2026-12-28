@@ -44,7 +44,7 @@ def connect():
         except ImportError as exc:
             raise RuntimeError("DATABASE_URL is configured but psycopg is not installed. Install api requirements.") from exc
         return PostgresConnection(psycopg.connect(database_url, row_factory=dict_row))
-    connection = sqlite3.connect(DB_PATH)
+    connection = sqlite3.connect(Path(os.getenv('DATABASE_PATH', str(DB_PATH))))
     connection.row_factory = sqlite3.Row
     return connection
 
