@@ -489,3 +489,40 @@ def test_worker_recovery_interval_is_bounded(monkeypatch):
     assert worker.recovery_interval_seconds() == 300
     monkeypatch.setenv("AUTO_STUDIO_WORKER_RECOVERY_INTERVAL_SECONDS", "invalid")
     assert worker.recovery_interval_seconds() == 30
+
+
+
+def test_worker_survives_heartbeat_task_exception_after_stopping_job(monkeypatch):
+    calls = []
+    stop = asyncio.Event()
+    claim_count = {"value": 0}
+
+    def claim(_worker_id, *, lease_seconds):
+        claim_count["value"] += 1
+        if claim_count["value"] == 1:
+            return {
+                "id": "job-heartbeat-error", "owner_id": "owner-1",
+                "prompt": "brief", "style": "cinematic", "output_format": "youtube-short",
+            }
+        stop.set()
+        return None
+
+    async def broken_heartbeat(*_args, **_kwargs):
+        raise OSError("heartbeat database unavailable")
+
+    async def production(*_args):
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            calls.append("production_cancelled")
+            raise
+
+    monkeypatch.setattr(worker, "claim_next_auto_job", claim)
+    monkeypatch.setattr(worker, "record_worker_heartbeat", lambda *args, **kwargs: None)
+    monkeypatch.setattr(worker, "_renew_lease", broken_heartbeat)
+    monkeypatch.setattr(worker, "run_auto_job", production)
+
+    asyncio.run(worker.worker_loop(stop, worker_id="worker-heartbeat-error"))
+
+    assert calls == ["production_cancelled"]
+    assert claim_count["value"] == 2
