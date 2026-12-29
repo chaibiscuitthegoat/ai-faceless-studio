@@ -160,3 +160,58 @@ def test_auto_analytics_handles_empty_history(tmp_path, monkeypatch):
     assert analytics["sample_size"] == 0
     assert analytics["failure_rate_percent"] is None
     assert analytics["average_terminal_duration_seconds"] is None
+
+
+def test_admin_operations_health_requires_admin_secret_and_exposes_no_credentials(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "admin-health.db"))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("STUDIO_ADMIN_SECRET", "test-admin-secret")
+    monkeypatch.setenv("SUPABASE_URL", "https://auth.example.test")
+    monkeypatch.setenv("STUDIO_PAYMENTS_ENABLED", "false")
+    monkeypatch.setenv("S3_BUCKET", "private-bucket")
+    monkeypatch.setenv("S3_ACCESS_KEY_ID", "never-return-this")
+    monkeypatch.setenv("S3_SECRET_ACCESS_KEY", "never-return-this-either")
+    storage.initialize()
+    storage.record_worker_heartbeat("health-worker", "idle")
+
+    with TestClient(app) as client:
+        denied = client.get("/api/admin/operations/health")
+        assert denied.status_code == 401
+        response = client.get(
+            "/api/admin/operations/health",
+            headers={"Authorization": "Bearer test-admin-secret"},
+        )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "healthy"
+    assert payload["database"]["status"] == "healthy"
+    assert payload["workers"]["active"] >= 1
+    assert payload["checks"]["payments_offline"] is True
+    serialized = str(payload)
+    assert "never-return-this" not in serialized
+    assert "test-admin-secret" not in serialized
+    assert "private-bucket" not in serialized
+
+
+def test_admin_operations_health_reports_database_failure_without_secrets(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    monkeypatch.setenv("STUDIO_ADMIN_SECRET", "health-secret")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:password@invalid.example/db")
+    with TestClient(app) as client:
+        response = client.get(
+            "/api/admin/operations/health",
+            headers={"Authorization": "Bearer health-secret"},
+        )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "degraded"
+    assert payload["database"]["status"] == "unavailable"
+    assert "password" not in str(payload)
+    assert "invalid.example" not in str(payload)
