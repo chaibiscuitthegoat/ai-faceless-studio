@@ -68,3 +68,33 @@ def test_recovery_rejects_private_object_with_wrong_checksum(monkeypatch):
 
     with pytest.raises(ValueError, match="checksum"):
         asyncio.run(auto_runner.reconcile_archived_provider_tasks("job-1", "owner-1"))
+
+
+
+def test_uncertain_provider_submission_requires_manual_review_without_resubmitting(monkeypatch):
+    updates = []
+    submission = {
+        "scene_number": 2,
+        "provider": "runway",
+        "task_id": None,
+        "prompt": "Detailed scene prompt",
+        "status": "provider_submission_started",
+    }
+    monkeypatch.setattr(auto_runner, "get_auto_job", lambda job_id, owner: {
+        "id": job_id,
+        "details": {"project_id": "project-1", "provider_tasks": [submission]},
+    })
+    monkeypatch.setattr(auto_runner, "update_auto_job",
+                        lambda job_id, owner, values: updates.append(values))
+
+    async def no_provider_poll(*_args, **_kwargs):
+        raise AssertionError("uncertain submissions must not be polled or resubmitted")
+
+    monkeypatch.setattr(auto_runner, "get_video_task", no_provider_poll)
+    monkeypatch.setattr(auto_runner, "create_video_task", no_provider_poll)
+
+    result = asyncio.run(auto_runner.reconcile_archived_provider_tasks("job-1", "owner-1"))
+
+    assert result == {"recovered": 0, "pending": 1, "status": "manual_review_required"}
+    assert updates[0]["stage"] == "provider_submission_uncertain"
+    assert updates[0]["details"]["provider_tasks"][0]["recovery_status"] == "manual_review_required"
