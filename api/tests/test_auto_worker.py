@@ -467,7 +467,9 @@ def test_worker_periodically_checks_for_stale_jobs_without_restart(monkeypatch):
             stop.set()
         return None
 
-    async def immediate_timeout(_awaitable, timeout):
+    async def immediate_timeout(awaitable, timeout):
+        if hasattr(awaitable, "close"):
+            awaitable.close()
         raise asyncio.TimeoutError
 
     monkeypatch.setattr(worker, "recover_stale_auto_jobs", recover)
