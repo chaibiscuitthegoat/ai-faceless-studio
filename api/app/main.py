@@ -885,8 +885,11 @@ class VideoArchiveRequest(BaseModel):
 
 @app.post("/api/video/tasks/{task_id}/archive", tags=["video-studio"])
 async def archive_video_task(task_id: str, payload: VideoArchiveRequest, provider: str | None = None, user: dict = Depends(require_user)):
+    selected = (provider or selected_video_provider()).strip().lower()
+    if not owns_video_provider_task(selected, task_id, user["sub"]):
+        raise HTTPException(status_code=404, detail="Video task not found.")
     try:
-        task = await get_video_task(task_id, provider)
+        task = await get_video_task(task_id, selected)
         if task.get("status") != "SUCCEEDED" or not task.get("output_url"):
             raise HTTPException(status_code=409, detail="Only completed videos can be archived.")
         if not storage_status()["configured"]:
