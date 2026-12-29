@@ -671,6 +671,8 @@ async def video_providers(user: dict = Depends(require_user)):
 
 @app.post("/api/video/generate", tags=["video-studio"])
 async def video_generate(payload: VideoGenerateRequest, user: dict = Depends(require_user)):
+    reservation_id = str(uuid4())
+    entitlements.reserve_video(user["sub"], reservation_id)
     try:
         result = await create_video_task(payload.prompt, payload.ratio)
         task_id = result.get("id") or result.get("task_id")
@@ -680,8 +682,10 @@ async def video_generate(payload: VideoGenerateRequest, user: dict = Depends(req
         register_video_provider_task(str(provider), str(task_id), user["sub"])
         return result
     except VideoProviderNotConfigured as exc:
+        entitlements.release_video_reservation(user["sub"], reservation_id)
         raise HTTPException(status_code=503, detail="The selected video provider is not configured on the API server.") from exc
     except httpx.HTTPStatusError as exc:
+        entitlements.release_video_reservation(user["sub"], reservation_id)
         raise HTTPException(status_code=502, detail=f"The selected video provider rejected the request (HTTP {exc.response.status_code}). Check model access, usage limits, and prompt requirements.") from exc
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail="Could not reach the selected video provider. Check server connectivity and try again.") from exc
@@ -1135,7 +1139,10 @@ async def approve_auto_scene_retry(job_id: str, payload: AutoSceneRetryApproval,
     previous = retries.get(str(payload.scene_number)) or {}
     if previous and not (previous.get("status") == "failed" and previous.get("safe_to_retry") is True):
         raise HTTPException(status_code=409, detail="A previous retry attempt exists. Reconcile or review its provider state before approving another generation.")
-    retries[str(payload.scene_number)] = {"status": "queued", "approved_at": datetime.now(timezone.utc).isoformat()}
+    reservation_id = str(uuid4())
+    entitlements.reserve_video(user["sub"], reservation_id)
+    retries[str(payload.scene_number)] = {"status": "queued", "approved_at": datetime.now(timezone.utc).isoformat(),
+        "entitlement_reservation_id": reservation_id}
     details["scene_retries"] = retries
     update_auto_job(job_id, user["sub"], {"details": details, "updated_at": datetime.now(timezone.utc).isoformat(),
         "message": f"Approved retry for scene {payload.scene_number} is queued.", "stage": "scene_retry_queued"})
