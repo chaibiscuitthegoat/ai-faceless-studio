@@ -607,6 +607,10 @@ The Production Pipeline can prepare a YouTube upload package from a privately ar
 
 The responsive workspace adds mobile-safe-area spacing, single-column layouts on narrow screens, larger touch controls, focus-visible keyboard outlines, overflow handling for generated text, and reduced-motion support. These CSS changes improve responsive behavior but do not constitute device-by-device QA; test supported browsers and real phones before launch.
 
+## Payment readiness and offline launch mode
+
+See [PAYMENT_READINESS.md](./PAYMENT_READINESS.md) for the current offline payment policy and the checklist required before enabling paid PRO access. Paid activation is blocked by default with `STUDIO_PAYMENTS_ENABLED=false`; the manual admin activation endpoint is not a payment gateway and does not verify provider payments.
+
 ## Phase 15 — Production readiness
 
 - `GET /health/live` reports whether the API process is responding.
