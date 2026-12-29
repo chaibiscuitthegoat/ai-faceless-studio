@@ -173,3 +173,29 @@ def test_short_oauth_state_secret_is_rejected(monkeypatch):
     monkeypatch.setenv("YOUTUBE_OAUTH_STATE_SECRET", "too-short")
     with pytest.raises(youtube.YouTubeNotConfigured, match="at least 32 characters"):
         youtube.authorization_url("owner-123")
+
+
+def test_disconnect_prevents_later_snapshot_writes(monkeypatch):
+    configure(monkeypatch)
+    from app import youtube_monitoring
+
+    youtube._save("yt-owner", {"access_token": "token"}, {
+        "id": "channel-1", "title": "Test Channel",
+    })
+    monkeypatch.setattr(youtube_monitoring.youtube, "status", lambda owner: {"connected": True})
+    youtube_monitoring.set_enabled("yt-owner", True)
+    youtube.disconnect("yt-owner")
+
+    # The same conditional insert used by overview must refuse writes after disconnect.
+    with storage.connect() as db:
+        cursor = db.execute(
+            """INSERT INTO youtube_video_snapshots
+            (owner_id, video_id, title, published_at, views, likes, comments, observed_at)
+            SELECT ?,?,?,?,?,?,?,?
+            WHERE EXISTS (SELECT 1 FROM youtube_connections WHERE owner_id=?)
+              AND EXISTS (SELECT 1 FROM youtube_monitoring WHERE owner_id=? AND enabled=1)""",
+            ("yt-owner", "video-1", "Title", "2026-12-01T00:00:00Z",
+             10, 1, 0, "2026-12-29T00:00:00Z", "yt-owner", "yt-owner"),
+        )
+        assert cursor.rowcount == 0
+    assert youtube.tracking("yt-owner") == []
