@@ -628,3 +628,8 @@ Use [PRODUCTION_OWNER_RUNBOOK.md](./PRODUCTION_OWNER_RUNBOOK.md) for the ordered
 ## Operations and recovery
 
 - [Auto Studio Job Recovery Runbook](AUTO_STUDIO_RECOVERY_RUNBOOK.md) — evidence-first manual recovery guidance for queued jobs, expired leases, interrupted exports, and dependency outages.
+
+
+## Release gate
+
+Use [PRODUCTION_LAUNCH_CHECKLIST.md](./PRODUCTION_LAUNCH_CHECKLIST.md) as the evidence-based release gate. It separates passing repository CI from real infrastructure, account-owner approvals, end-to-end media generation, backup recovery and public deployment verification. See [DEPLOYMENT.md](./DEPLOYMENT.md) for deployment operations, including the read-only PostgreSQL backup integrity audit.
