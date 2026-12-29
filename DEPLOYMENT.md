@@ -164,3 +164,22 @@ A scheduled and change-triggered dependency audit workflow runs `pip-audit` agai
 ## Production launch gate
 
 Use [PRODUCTION_LAUNCH_CHECKLIST.md](PRODUCTION_LAUNCH_CHECKLIST.md) as the owner/operator sign-off record. It covers infrastructure, authentication, private media storage, backup recovery, AI provider billing approval, read-only YouTube channel consent, deployment verification and release approval. A green CI run is not a substitute for completing those live checks.
+
+### Backup integrity and freshness audit
+
+Run the read-only audit from the repository root:
+
+```bash
+python3 scripts/audit-postgres-backups.py
+```
+
+It checks eligible custom-format dump files, verifies each adjacent SHA-256 checksum, and asks `pg_restore --list` to validate archive readability. It reports aggregate counts, newest-backup age and bounded filename-only findings. Exit codes are 0 for a clean audit, 1 for integrity/freshness findings, and 2 for an operational error such as a missing directory or `pg_restore`. It does not connect to PostgreSQL, restore data, delete files, inspect object storage or prove that a restore will succeed.
+
+To enforce a deployment-specific freshness objective or bound the scan:
+
+```bash
+python3 scripts/audit-postgres-backups.py --max-age-hours 24
+python3 scripts/audit-postgres-backups.py --max-backups 10
+```
+
+Choose the freshness threshold and scan scope to match the approved recovery-point objective. A bounded scan explicitly leaves older backups unchecked. Schedule the audit using the operator's approved scheduler and alert on non-zero exit status; the repository does not install a production scheduler or off-host backup destination.
