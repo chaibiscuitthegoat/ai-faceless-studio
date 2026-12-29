@@ -33,7 +33,10 @@ def _config():
     missing = [name for name in names if not os.getenv(name, "").strip()]
     if missing:
         raise YouTubeNotConfigured("YouTube channel connection is not configured on the API server.")
-    return {name: os.getenv(name, "").strip() for name in names}
+    values = {name: os.getenv(name, "").strip() for name in names}
+    if len(values["YOUTUBE_OAUTH_STATE_SECRET"]) < 32:
+        raise YouTubeNotConfigured("YOUTUBE_OAUTH_STATE_SECRET must contain at least 32 characters.")
+    return values
 
 
 def _fernet():
