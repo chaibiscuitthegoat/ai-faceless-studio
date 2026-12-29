@@ -1,4 +1,7 @@
+import time
+
 import pytest
+from cryptography.fernet import Fernet
 
 from app import storage, youtube_integration as youtube
 
@@ -74,3 +77,67 @@ def test_youtube_connections_and_snapshots_are_isolated_by_owner(tmp_path, monke
     assert youtube.status("yt-bob")["connected"] is False
     assert youtube.status("yt-alice")["connected"] is True
 
+
+
+def test_tokens_are_encrypted_at_rest_and_disconnect_deletes_connection(monkeypatch):
+    configure(monkeypatch)
+    youtube._save("yt-owner", {
+        "access_token": "access-secret-value",
+        "refresh_token": "refresh-secret-value",
+    }, {"id": "channel-1", "title": "Test Channel"})
+
+    row = youtube._connection("yt-owner")
+    assert "access-secret-value" not in row["encrypted_token"]
+    assert "refresh-secret-value" not in row["encrypted_token"]
+    decrypted = Fernet("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=").decrypt(
+        row["encrypted_token"].encode()
+    ).decode()
+    assert "access-secret-value" in decrypted
+    assert "refresh-secret-value" in decrypted
+
+    youtube.disconnect("yt-owner")
+    assert youtube._connection("yt-owner") is None
+
+
+@pytest.mark.asyncio
+async def test_refresh_preserves_refresh_token_when_google_omits_rotation(monkeypatch):
+    configure(monkeypatch)
+    youtube._save("yt-owner", {
+        "access_token": "old-access",
+        "refresh_token": "long-lived-refresh",
+        "expires_at": time.time() - 10,
+    }, {"id": "channel-1", "title": "Test Channel"})
+
+    class Response:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"access_token": "new-access", "expires_in": 3600}
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def post(self, *args, **kwargs):
+            return Response()
+
+    monkeypatch.setattr(youtube.httpx, "AsyncClient", Client)
+    access, connection = await youtube._refresh("yt-owner")
+    assert access == "new-access"
+    assert connection["channel_id"] == "channel-1"
+
+    refreshed = youtube._connection("yt-owner")
+    token = __import__("json").loads(
+        Fernet("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=").decrypt(
+            refreshed["encrypted_token"].encode()
+        )
+    )
+    assert token["access_token"] == "new-access"
+    assert token["refresh_token"] == "long-lived-refresh"
