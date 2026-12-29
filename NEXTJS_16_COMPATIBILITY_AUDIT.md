@@ -57,3 +57,10 @@ The lockfile resolves Next.js 15.5.31 even though `package.json` uses a compatib
 **Compatibility assessment: promising, migration pending.** The source-level review did not find major routing/API or custom bundler blockers. The immediate blocker is the missing replacement lint toolchain and the need to regenerate the npm lockfile in a package-manager environment. Keep Next.js 15.5.31 until the controlled migration is completed and verified.
 
 This audit is repository inspection only. It does not prove runtime compatibility, staging behavior, production availability, or live provider integrations.
+
+
+## Follow-up tracking and baseline CI
+
+- GitHub issue [#14 — Prepare the web lint toolchain before the Next.js 16 upgrade](https://github.com/chaibiscuitthegoat/ai-faceless-studio/issues/14) tracks the implementation acceptance criteria.
+- The audit documentation commit `6b6bd3ef39b86d4a1c4cb2538af15eec424cd483` passed CI run `52454410805` (run #877): API tests, web production build, deployment configuration and API/worker/web container build all completed successfully.
+- No dependency or lockfile edits were made during this follow-up. A package-manager execution environment is required to generate and verify a consistent npm lockfile; preserving the green baseline is safer than committing an untested dependency change.
