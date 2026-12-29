@@ -18,7 +18,9 @@ chmod 700 "$backup_dir"
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
 backup_file="$backup_dir/ai-faceless-studio-$timestamp.dump"
 temporary_file="$backup_file.tmp"
-trap 'rm -f "$temporary_file"' EXIT
+checksum_file="$backup_file.sha256"
+temporary_checksum="$checksum_file.tmp"
+trap 'rm -f "$temporary_file" "$temporary_checksum"' EXIT
 umask 077
 
 docker compose exec -T db sh -ec '
@@ -29,10 +31,15 @@ if [[ ! -s "$temporary_file" ]]; then
   echo "Backup failed: dump file is empty." >&2
   exit 1
 fi
-mv "$temporary_file" "$backup_file"
+
+# Validate that PostgreSQL can read the archive before publishing it.
+docker compose exec -T db pg_restore --list < "$temporary_file" >/dev/null
+
 (
   cd "$backup_dir"
-  sha256sum "$(basename "$backup_file")" > "$(basename "$backup_file").sha256"
+  sha256sum "$(basename "$temporary_file")" > "$(basename "$temporary_checksum")"
+  mv "$(basename "$temporary_file")" "$(basename "$backup_file")"
+  mv "$(basename "$temporary_checksum")" "$(basename "$checksum_file")"
 )
-echo "Database backup created: $backup_file"
-echo "Checksum: $backup_file.sha256"
+echo "Database backup created and archive-validated: $backup_file"
+echo "Checksum: $checksum_file"
