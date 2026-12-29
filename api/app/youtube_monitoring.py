@@ -86,14 +86,14 @@ async def run_daily(secret: str | None):
         try:
             await youtube.overview(owner_id)
             with connect() as db:
-                db.execute("UPDATE youtube_monitoring SET last_success_at=?,last_error=NULL,updated_at=? WHERE owner_id=?",
+                db.execute("UPDATE youtube_monitoring SET last_success_at=?,last_error=NULL,updated_at=? WHERE owner_id=? AND enabled=1",
                            (datetime.now(timezone.utc).isoformat(), datetime.now(timezone.utc).isoformat(), owner_id))
             succeeded += 1
         except Exception as exc:
             # Store a short, sanitized diagnostic; never persist tokens or response bodies.
             message = type(exc).__name__[:80]
             with connect() as db:
-                db.execute("UPDATE youtube_monitoring SET last_error=?,updated_at=? WHERE owner_id=?",
+                db.execute("UPDATE youtube_monitoring SET last_error=?,updated_at=? WHERE owner_id=? AND enabled=1",
                            (message, datetime.now(timezone.utc).isoformat(), owner_id))
             failed += 1
     return {"checked": len(owners), "succeeded": succeeded, "failed": failed, "skipped": skipped}
