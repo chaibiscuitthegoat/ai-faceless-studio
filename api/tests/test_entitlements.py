@@ -39,6 +39,7 @@ def test_free_plan_allows_three_videos_and_blocks_fourth(tmp_path, monkeypatch):
         entitlements.reserve_video(owner, "free-job-over-limit")
     assert error.value.status_code == 402
     assert error.value.detail["code"] == "VIDEO_LIMIT_REACHED"
+    assert any(item["kind"] == "limit_reached" for item in entitlements.notifications(owner))
 
 
 def test_trial_is_opt_in_single_use_and_expires_to_free(tmp_path, monkeypatch):
