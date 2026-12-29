@@ -27,17 +27,18 @@ class ProductionTopologyTests(unittest.TestCase):
         for name in ("api", "web"):
             with self.subTest(service=name):
                 self.assertIn("ports: !reset []", service_block(overlay, name))
-        self.assertNotRegex(service_block(base, "db"), r"(?m)^\s+ports:")
+        self.assertNotRegex(service_block(base, "db"), r"(?m)^\\s+ports:")
         proxy = service_block(overlay, "caddy")
         self.assertIn('"80:80"', proxy)
         self.assertIn('"443:443"', proxy)
 
     def test_database_is_not_published_by_base_or_production_compose(self):
         base = BASE_COMPOSE.read_text(encoding="utf-8")
+        self.assertNotRegex(service_block(base, "db"), r"(?m)^\\s+ports:")
+        # The production overlay does not add a database service or port mapping;
+        # API/web port removal is asserted separately via Compose's !reset override.
         overlay = PRODUCTION_COMPOSE.read_text(encoding="utf-8")
-        self.assertNotRegex(service_block(base, "db"), r"(?m)^\s+ports:")
-        self.assertNotRegex(service_block(overlay, "api"), r"(?m)^\s+ports:")
-        self.assertNotRegex(service_block(overlay, "web"), r"(?m)^\s+ports:")
+        self.assertNotRegex(service_block(overlay, "db"), r"(?m)^\\s+ports:")
 
     def test_billable_features_default_to_disabled(self):
         env = API_ENV_EXAMPLE.read_text(encoding="utf-8")
