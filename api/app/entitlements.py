@@ -144,6 +144,8 @@ def status(owner_id: str) -> dict:
 
 
 def reserve_video(owner_id: str, job_id: str, idempotency_key: str | None = None) -> dict:
+    limit_error = None
+    result = None
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         account = _ensure_account(db, owner_id)
@@ -162,16 +164,20 @@ def reserve_video(owner_id: str, job_id: str, idempotency_key: str | None = None
         if used >= int(limit):
             _notify(db, owner_id, "limit_reached", "You've reached your video limit",
                     "Your current plan allowance is used. You can request a plan upgrade; no automatic payment or charge will occur.")
-            raise HTTPException(status_code=402, detail={"code": "VIDEO_LIMIT_REACHED",
+            limit_error = {"code": "VIDEO_LIMIT_REACHED",
                 "message": "Your video allowance is used for this period.",
                 "plan": account["plan"], "videos_used": used, "video_limit": limit,
-                "upgrade_options": ["trial", "jupiter", "saturn", "neptune"]})
-        db.execute("""INSERT INTO entitlement_reservations
-            (job_id,owner_id,plan,period_started_at,idempotency_key,created_at)
-            VALUES(?,?,?,?,?,?)""",
-            (job_id, owner_id, account["plan"], account["period_started_at"], idempotency_key, _iso(_now())))
-        return {"reserved": True, "job_id": job_id, "idempotent": False,
+                "upgrade_options": ["trial", "jupiter", "saturn", "neptune"]}
+        else:
+            db.execute("""INSERT INTO entitlement_reservations
+                (job_id,owner_id,plan,period_started_at,idempotency_key,created_at)
+                VALUES(?,?,?,?,?,?)""",
+                (job_id, owner_id, account["plan"], account["period_started_at"], idempotency_key, _iso(_now())))
+            result = {"reserved": True, "job_id": job_id, "idempotent": False,
                 "videos_used": used + 1, "video_limit": limit}
+    if limit_error is not None:
+        raise HTTPException(status_code=402, detail=limit_error)
+    return result
 
 
 def accept_trial(owner_id: str) -> dict:
