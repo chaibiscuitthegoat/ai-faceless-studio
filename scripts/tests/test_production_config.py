@@ -128,6 +128,37 @@ class ProductionConfigTests(unittest.TestCase):
         errors, _ = validate(self.root, self.api)
         self.assertTrue(any("exact /api/youtube/oauth/callback path" in item for item in errors))
 
+    def test_payments_cannot_be_enabled_without_verified_gateway(self):
+        self.api["STUDIO_PAYMENTS_ENABLED"] = "true"
+        errors, _ = validate(self.root, self.api)
+        self.assertTrue(any("must remain false" in item for item in errors))
+
+    def test_invalid_payment_flag_fails(self):
+        self.api["STUDIO_PAYMENTS_ENABLED"] = "sometimes"
+        errors, _ = validate(self.root, self.api)
+        self.assertTrue(any("must be either true or false" in item for item in errors))
+
+    def test_short_admin_secret_fails(self):
+        self.api["STUDIO_ADMIN_SECRET"] = "too-short"
+        errors, _ = validate(self.root, self.api)
+        self.assertTrue(any("at least 32 characters" in item for item in errors))
+
+    def test_strict_production_requires_private_storage_and_admin_secret(self):
+        errors, _ = validate(self.root, self.api, strict_production=True)
+        self.assertTrue(any("requires complete private S3 storage" in item for item in errors))
+        self.assertTrue(any("requires a unique STUDIO_ADMIN_SECRET" in item for item in errors))
+
+    def test_strict_production_accepts_complete_storage_and_admin_secret(self):
+        self.api.update({
+            "S3_BUCKET": "private-bucket",
+            "S3_ACCESS_KEY_ID": "access",
+            "S3_SECRET_ACCESS_KEY": "secret",
+            "STUDIO_ADMIN_SECRET": "a-unique-admin-secret-value-with-32-chars",
+            "STUDIO_PAYMENTS_ENABLED": "false",
+        })
+        errors, _ = validate(self.root, self.api, strict_production=True)
+        self.assertEqual(errors, [])
+
 
 if __name__ == "__main__":
     unittest.main()
