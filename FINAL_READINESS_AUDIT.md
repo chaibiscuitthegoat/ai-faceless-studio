@@ -5,7 +5,7 @@ Repository: `chaibiscuitthegoat/ai-faceless-studio`
 
 ## Latest automated verification
 
-Latest application/code verification run: [#863](https://github.com/chaibiscuitthegoat/ai-faceless-studio/actions/runs/52448806308). The subsequent documentation-only update was also verified by [#865](https://github.com/chaibiscuitthegoat/ai-faceless-studio/actions/runs/52449055598), with all four jobs passing.
+Latest application/runtime verification run: [#870](https://github.com/chaibiscuitthegoat/ai-faceless-studio/actions/runs/52451488881). All four CI jobs passed after aligning the web CI runtime and both web container stages on Node.js 24. The dependency-security workflow [#24](https://github.com/chaibiscuitthegoat/ai-faceless-studio/actions/runs/52451481439) also passed both Python and npm audits. Earlier baseline verification is recorded in [#863](https://github.com/chaibiscuitthegoat/ai-faceless-studio/actions/runs/52448806308).
 
 All four jobs passed:
 
@@ -16,7 +16,11 @@ All four jobs passed:
 
 The API test run has one non-blocking Starlette/httpx deprecation warning. The pytest-asyncio fixture-loop configuration warning was removed by explicitly setting `asyncio_default_fixture_loop_scope = function` in `api/pytest.ini`. The web CSS Autoprefixer warning was fixed by changing the unsupported mixed `align-items: end` value to `align-items: flex-end`; the later web build completed without that warning. Container builds may still print standard pip root-user notices; they do not fail the build.
 
-GitHub Actions uses the current v7 checkout, setup-python and setup-node actions. The dependency audit workflow is configured to run on dependency-file changes and weekly. This document does not claim that a fresh dependency-audit run is clean.
+GitHub Actions CI and the dependency-audit workflow use v7 checkout/setup actions; the web build and both web container stages use Node.js 24. The Python and npm dependency audits passed in run #24. The audit workflow remains configured for dependency-file changes, weekly schedule and manual dispatch.
+
+## Framework maintenance watch
+
+The locked web framework is Next.js 15.5.31. Next.js has extended security support for version 15 through 2027-01-31. Schedule a controlled Next.js 16 migration before that date; it is a separate compatibility change and has not been performed or production-verified in this milestone.
 
 ## Worker and recovery review
 
@@ -66,6 +70,6 @@ The concise setup sequence is documented in [PRODUCTION_OWNER_QUICKSTART.md](PRO
 
 **Code and CI readiness: strong; production launch: not yet approved.**
 
-CI run #863 passed the API suite (305 tests), web production build, deployment configuration checks and API/worker/web container build. The asyncio and CSS compatibility warnings addressed in this milestone no longer appear in their respective successful checks; one non-blocking Starlette/httpx deprecation warning remains in API tests. Worker recovery safeguards are covered by tests.
+CI run #870 passed the API suite (305 tests), web production build on Node.js 24, deployment configuration checks and API/worker/web container build using the Node.js 24 web image. Dependency audit run #24 passed both Python and npm checks. The asyncio and CSS compatibility warnings addressed in the previous milestone no longer appear in their respective successful checks; one non-blocking Starlette/httpx deprecation warning remains in API tests. Worker recovery safeguards are covered by tests.
 
 Public production, real provider generation, private storage, live authentication, YouTube connection, backup restore and payments have not been verified in their real environments. Payments must remain offline. This audit is not a penetration test or a certification of production security.
