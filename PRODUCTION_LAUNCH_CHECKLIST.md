@@ -6,9 +6,11 @@ Owner handoff: start with [PRODUCTION_OWNER_QUICKSTART.md](PRODUCTION_OWNER_QUIC
 
 ## Current repository verification (2026-12-29)
 
-- Latest application/code verification: [#863](https://github.com/chaibiscuitthegoat/ai-faceless-studio/actions/runs/52448806308) — API (305 tests), web production build, deployment configuration and container build all passed. The subsequent documentation-only update also passed all four CI jobs in [#865](https://github.com/chaibiscuitthegoat/ai-faceless-studio/actions/runs/52449055598).
+- Latest application/runtime verification: [#870](https://github.com/chaibiscuitthegoat/ai-faceless-studio/actions/runs/52451488881) — API (305 tests), web production build on Node.js 24, deployment configuration and API/worker/web container build all passed. The dependency-security workflow [#24](https://github.com/chaibiscuitthegoat/ai-faceless-studio/actions/runs/52451481439) also passed both Python and npm audits.
 - This is repository-level evidence only. All infrastructure, credentials, live-service, backup/restore, provider and real-device checks below remain unchecked until the authorized owner records actual results.
 - Payments remain offline; do not enable checkout or paid activation.
+
+- Web containers and CI now use Node.js 24. The locked Next.js 15.5.31 line has an extended support deadline of 2027-01-31; schedule a separate Next.js 16 migration before that date. This is not part of the current production approval.
 
 ## 1. Infrastructure owner
 
