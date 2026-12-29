@@ -26,3 +26,15 @@ python api/scripts/audit_private_media.py --batch-size 100 --max-assets 500
 - Exit code 0 means no findings, 1 means findings were detected, and 2 means the audit could not safely complete or is not configured.
 - Permission, throttling, network, and other non-404 storage errors abort the audit. They are never classified as missing objects.
 - The command does not persist reports or expose a public endpoint. Keep generated reports in the authorized operator environment and handle them as internal operational data.
+
+
+## Admin operational health snapshot
+
+An authorized operator can request a secret-free system snapshot:
+
+```bash
+curl -H "Authorization: Bearer $STUDIO_ADMIN_SECRET" \
+  http://localhost:8000/api/admin/operations/health
+```
+
+The endpoint reports database connectivity, queue counts, worker heartbeat freshness, whether authentication and private storage are configured, YouTube OAuth configuration presence, and whether payments remain offline. It does not return credentials, tokens, connection strings, bucket names, or storage endpoints. Storage status is configuration-only; this endpoint does not contact or modify the object store. A degraded status indicates that database or authentication configuration needs operator attention. Protect the admin secret and keep this endpoint behind the deployment's trusted network/access controls.
