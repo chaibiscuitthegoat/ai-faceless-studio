@@ -63,7 +63,7 @@ def test_auth_verification_fails_closed_without_supabase_url(monkeypatch):
     assert error.value.status_code == 503
 
 def test_api_routes_require_authentication_unless_explicitly_public():
-    from app.main import app
+    from app.main import app, require_entitlement_admin
 
     public_api_routes = {
         ("/api", "GET"),
@@ -76,6 +76,11 @@ def test_api_routes_require_authentication_unless_explicitly_public():
         ("/api/internal/youtube-monitor/run", "POST"),
     }
 
+    admin_api_routes = {
+        ("/api/admin/entitlements/plan-limits", "PUT"),
+        ("/api/admin/entitlements/activate-paid", "POST"),
+    }
+
     unprotected = []
     for route in app.routes:
         methods = getattr(route, "methods", set()) or set()
@@ -86,6 +91,10 @@ def test_api_routes_require_authentication_unless_explicitly_public():
             if (path, method) in public_api_routes:
                 continue
             dependencies = getattr(getattr(route, "dependant", None), "dependencies", [])
+            if (path, method) in admin_api_routes:
+                if not any(dependency.call is require_entitlement_admin for dependency in dependencies):
+                    unprotected.append(f"{method} {path} (missing administrator guard)")
+                continue
             if not any(dependency.call is auth.require_user for dependency in dependencies):
                 unprotected.append(f"{method} {path}")
 
