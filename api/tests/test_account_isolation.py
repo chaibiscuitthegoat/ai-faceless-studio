@@ -43,6 +43,7 @@ def test_auto_jobs_and_operations_are_isolated_between_accounts(tmp_path, monkey
 def test_entitlement_notifications_are_private_between_accounts(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "DB_PATH", tmp_path / "account-notification-isolation.db")
     storage.initialize()
+    entitlements.initialize()
     entitlements.status("alice")  # Initialize entitlement-owned tables before creating the notification.
     entitlements.request_upgrade("alice", "jupiter")
     with storage.connect() as db:
