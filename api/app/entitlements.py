@@ -180,6 +180,8 @@ def accept_trial(owner_id: str) -> dict:
         account = _ensure_account(db, owner_id)
         _lock_account(db, owner_id)
         account = _ensure_account(db, owner_id)
+        if account["plan"] != "free" or account["paid_active"]:
+            raise HTTPException(status_code=409, detail="The optional trial is available only while your account is on the Free plan.")
         if account["trial_used"]:
             raise HTTPException(status_code=409, detail="The optional trial has already been used on this account.")
         config = _plan_config(db, "trial")
