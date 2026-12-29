@@ -2,6 +2,8 @@
 
 This checklist is the release gate for a real public deployment. Repository CI passing is necessary, but it does not mean the service is deployed, externally configured, secure, or ready for public users.
 
+Owner handoff: start with [PRODUCTION_OWNER_QUICKSTART.md](PRODUCTION_OWNER_QUICKSTART.md), then follow [PRODUCTION_OWNER_RUNBOOK.md](PRODUCTION_OWNER_RUNBOOK.md). Do not mark a gate complete without real-environment evidence. The current repository audit is in [FINAL_READINESS_AUDIT.md](FINAL_READINESS_AUDIT.md).
+
 ## 1. Infrastructure owner
 
 - [ ] An authorized account owner has selected and provisioned the production host.
