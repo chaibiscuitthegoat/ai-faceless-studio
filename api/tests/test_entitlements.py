@@ -86,3 +86,29 @@ def test_upgrade_request_does_not_activate_or_charge(tmp_path, monkeypatch):
     assert entitlements.status("request-owner")["plan"] == "free"
     assert any(item["kind"] == "upgrade_requested"
                for item in entitlements.notifications("request-owner"))
+
+
+def test_paid_plan_returns_to_free_without_auto_renewal(tmp_path, monkeypatch):
+    setup_db(tmp_path, monkeypatch)
+    owner = "paid-expiry-owner"
+    entitlements.configure_plan("saturn", video_limit=40, period_days=30)
+    entitlements.activate_paid_plan(owner, "saturn", "verified-payment-reference")
+    expired = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+    with storage.connect() as db:
+        db.execute("UPDATE entitlement_accounts SET period_ends_at=? WHERE owner_id=?", (expired, owner))
+    current = entitlements.status(owner)
+    assert current["plan"] == "free"
+    assert current["paid_active"] is False
+    assert any(item["kind"] == "paid_period_ended" for item in entitlements.notifications(owner))
+
+
+def test_idempotent_reservation_does_not_consume_an_extra_video(tmp_path, monkeypatch):
+    setup_db(tmp_path, monkeypatch)
+    owner = "idempotent-owner"
+    now = datetime.now(timezone.utc).isoformat()
+    first = entitlements.reserve_video(owner, "idempotent-job-1", "same-request-key")
+    add_queued_job(owner, first["job_id"], now)
+    replay = entitlements.reserve_video(owner, "idempotent-job-2", "same-request-key")
+    assert replay["job_id"] == "idempotent-job-1"
+    assert replay["idempotent"] is True
+    assert entitlements.status(owner)["videos_used"] == 1
