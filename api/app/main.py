@@ -1,4 +1,5 @@
 import os
+import hmac
 import json
 import asyncio
 import base64
@@ -16,6 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, HttpUrl
 
 from .auth import require_user
+from . import entitlements
 from . import youtube_integration as youtube
 from . import youtube_monitoring
 from . import youtube_insights
@@ -49,6 +51,7 @@ async def _auto_job_worker(worker_id: str):
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     initialize()
+    entitlements.initialize()
     embedded_worker_enabled = os.getenv("AUTO_STUDIO_EMBEDDED_WORKER", "true").strip().lower() == "true"
     worker = None
     if embedded_worker_enabled:
@@ -906,6 +909,77 @@ async def archive_video_task(task_id: str, payload: VideoArchiveRequest, provide
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+
+# Free / PRO entitlement controls. Paid activation is admin-only and requires
+# an explicit verified-payment reference; no checkout or auto-billing is enabled.
+class UpgradeRequest(BaseModel):
+    plan: str = Field(pattern="^(jupiter|saturn|neptune)$")
+
+
+class PlanLimitUpdate(BaseModel):
+    plan: str = Field(pattern="^(free|trial|jupiter|saturn|neptune)$")
+    video_limit: int | None = Field(default=None, ge=0, le=100000)
+    period_days: int = Field(default=30, ge=1, le=366)
+    trial_days: int = Field(default=0, ge=0, le=30)
+    enabled: bool = True
+
+
+class PaidPlanActivation(BaseModel):
+    owner_id: str = Field(min_length=1, max_length=200)
+    plan: str = Field(pattern="^(jupiter|saturn|neptune)$")
+    payment_reference: str = Field(min_length=4, max_length=200)
+
+
+def require_entitlement_admin(authorization: str | None):
+    configured = os.getenv("STUDIO_ADMIN_SECRET", "").strip()
+    supplied = authorization.removeprefix("Bearer ").strip() if authorization else ""
+    if not configured or not supplied or not hmac.compare_digest(configured, supplied):
+        raise HTTPException(status_code=401, detail="Administrator authorization required.")
+
+
+@app.get("/api/entitlements", tags=["entitlements"])
+async def get_entitlement_status(user: dict = Depends(require_user)):
+    return entitlements.status(user["sub"])
+
+
+@app.post("/api/entitlements/trial/accept", tags=["entitlements"])
+async def accept_pro_trial(user: dict = Depends(require_user)):
+    return entitlements.accept_trial(user["sub"])
+
+
+@app.post("/api/entitlements/upgrade-request", tags=["entitlements"])
+async def create_upgrade_request(payload: UpgradeRequest, user: dict = Depends(require_user)):
+    return entitlements.request_upgrade(user["sub"], payload.plan)
+
+
+@app.get("/api/entitlements/notifications", tags=["entitlements"])
+async def get_entitlement_notifications(user: dict = Depends(require_user)):
+    return {"notifications": entitlements.notifications(user["sub"])}
+
+
+@app.post("/api/entitlements/notifications/{notification_id}/read", tags=["entitlements"])
+async def read_entitlement_notification(notification_id: str, user: dict = Depends(require_user)):
+    if not entitlements.mark_notification_read(user["sub"], notification_id):
+        raise HTTPException(status_code=404, detail="Notification not found.")
+    return {"read": True}
+
+
+@app.put("/api/admin/entitlements/plan-limits", tags=["admin-entitlements"])
+async def update_entitlement_plan_limits(payload: PlanLimitUpdate,
+        authorization: str | None = Header(default=None, alias="Authorization")):
+    require_entitlement_admin(authorization)
+    return entitlements.configure_plan(payload.plan, payload.video_limit,
+        payload.period_days, payload.trial_days, payload.enabled)
+
+
+@app.post("/api/admin/entitlements/activate-paid", tags=["admin-entitlements"])
+async def admin_activate_paid_plan(payload: PaidPlanActivation,
+        authorization: str | None = Header(default=None, alias="Authorization")):
+    require_entitlement_admin(authorization)
+    # Privileged operation: an administrator attests that payment was verified externally.
+    return entitlements.activate_paid_plan(payload.owner_id, payload.plan, payload.payment_reference)
+
+
 class AutoCreateRequest(BaseModel):
     prompt: str = Field(min_length=10, max_length=4000)
     style: str = Field(default="cinematic", pattern="^(cinematic|documentary|anime|illustration|photorealistic|3d|minimal|editorial)$")
@@ -940,8 +1014,12 @@ async def start_auto_job(payload: AutoCreateRequest, idempotency_key: str | None
     except (youtube.YouTubeNotConfigured, LookupError, httpx.HTTPError):
         channel_feedback = {"available": False}
     job_id = str(uuid4())
+    reservation = entitlements.reserve_video(user["sub"], job_id, idempotency_key)
+    job_id = reservation["job_id"]
     now = datetime.now(timezone.utc).isoformat()
     details = {
+        "entitlement_plan": entitlements.status(user["sub"])["plan"],
+        "entitlement_reservation": True,
         "channel_feedback_used": bool(channel_feedback and channel_feedback.get("ready")),
         "channel_feedback_video_count": channel_feedback.get("tracked_video_count", 0) if channel_feedback else 0,
         "channel_feedback_sample_count": channel_feedback.get("performance_sample_count", 0) if channel_feedback else 0,
