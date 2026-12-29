@@ -3,6 +3,12 @@ import pytest
 from app import storage, youtube_integration as youtube
 
 
+@pytest.fixture(autouse=True)
+def oauth_test_db(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "youtube-oauth-tests.db")
+    storage.initialize()
+
+
 def configure(monkeypatch):
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "client-id")
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "client-secret")
@@ -11,10 +17,12 @@ def configure(monkeypatch):
     monkeypatch.setenv("YOUTUBE_OAUTH_STATE_SECRET", "test-state-secret-with-enough-entropy")
 
 
-def test_oauth_state_is_bound_to_owner_and_verifiable(monkeypatch):
+def test_oauth_state_is_bound_to_owner_and_single_use(monkeypatch):
     configure(monkeypatch)
     state = youtube._state("owner-123")
     assert youtube._verify_state(state) == "owner-123"
+    with pytest.raises(ValueError, match="already used"):
+        youtube._verify_state(state)
 
 
 def test_oauth_state_tampering_is_rejected(monkeypatch):
@@ -22,7 +30,7 @@ def test_oauth_state_tampering_is_rejected(monkeypatch):
     state = youtube._state("owner-123")
     raw, signature = state.split(".", 1)
     altered = raw + "." + ("0" if signature[0] != "0" else "1") + signature[1:]
-    with pytest.raises(ValueError, match="invalid or expired"):
+    with pytest.raises(ValueError, match="invalid, expired, or already used"):
         youtube._verify_state(altered)
 
 
