@@ -5,7 +5,7 @@ Repository: `chaibiscuitthegoat/ai-faceless-studio`
 
 ## Latest automated verification
 
-Latest completed CI run: [#863](https://github.com/chaibiscuitthegoat/ai-faceless-studio/actions/runs/52448806308)
+Latest application/code verification run: [#863](https://github.com/chaibiscuitthegoat/ai-faceless-studio/actions/runs/52448806308). The subsequent documentation-only update was also verified by [#865](https://github.com/chaibiscuitthegoat/ai-faceless-studio/actions/runs/52449055598), with all four jobs passing.
 
 All four jobs passed:
 
