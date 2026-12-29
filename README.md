@@ -618,3 +618,8 @@ See [PAYMENT_READINESS.md](./PAYMENT_READINESS.md) for the current offline payme
 - The readiness endpoint returns HTTP 503 when the database or Supabase authentication configuration is unavailable. Optional media-generation services may remain disabled.
 - Production launch still requires the deployment owner to configure Supabase, private object storage, a shared PostgreSQL database, worker processes, provider credentials, trusted output hosts, HTTPS, CORS origins, backups, monitoring and recovery procedures.
 - CI tests and builds do not prove a live deployment. No production database, cloud bucket, worker fleet, provider billing account or YouTube channel was provisioned by this repository change.
+
+
+## Production owner handoff
+
+Use [PRODUCTION_OWNER_RUNBOOK.md](./PRODUCTION_OWNER_RUNBOOK.md) for the ordered host, domain, Supabase, private-storage, deployment, smoke-test, backup and rollback steps. The runbook keeps paid generation and payment activation disabled during initial deployment and distinguishes repository checks from real production evidence.
