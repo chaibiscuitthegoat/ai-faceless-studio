@@ -31,6 +31,7 @@ def test_project_render_creates_durable_mp4_asset(tmp_path, monkeypatch):
     monkeypatch.setattr("app.main.upload_bytes", lambda key, body, content_type: key)
     monkeypatch.setattr("app.main.create_download_url", lambda key: "https://signed.example/final.mp4")
     monkeypatch.setattr("app.video_render.render_video", lambda clips, ratio, audio, subtitles=None, music=None: b"rendered-mp4")
+    monkeypatch.setattr("app.video_render.validate_rendered_mp4", lambda data, expected_scenes: {"status": "passed", "scene_count": expected_scenes})
 
     with TestClient(app) as client:
         response = client.post("/api/projects/project-1/render", json={
@@ -80,6 +81,7 @@ def test_project_render_accepts_owner_scoped_background_music(tmp_path, monkeypa
     monkeypatch.setattr("app.main.create_download_url", lambda key: "https://signed.example/final.mp4")
     calls = []
     monkeypatch.setattr("app.video_render.render_video", lambda clips, ratio, audio, subtitles=None, music=None: calls.append((audio, music)) or b"rendered-mp4")
+    monkeypatch.setattr("app.video_render.validate_rendered_mp4", lambda data, expected_scenes: {"status": "passed", "scene_count": expected_scenes})
 
     with TestClient(app) as client:
         response = client.post("/api/projects/project-1/render", json={
