@@ -1171,9 +1171,28 @@ async def reconcile_auto_job_provider_tasks(job_id: str, user: dict = Depends(re
 
 @app.get("/api/auto/jobs/{job_id}", tags=["auto-studio"])
 async def get_auto_job_status(job_id: str, user: dict = Depends(require_user)):
-    job = get_auto_job(job_id,user["sub"])
-    if job is None: raise HTTPException(status_code=404,detail="Auto Studio job not found.")
-    return {"job":job}
+    job = get_auto_job(job_id, user["sub"])
+    if job is None:
+        raise HTTPException(status_code=404, detail="Auto Studio job not found.")
+    # Persisted presigned URLs expire quickly. Refresh the URL from the
+    # owner-scoped asset record whenever a completed job is read.
+    details = dict(job.get("details") or {})
+    details.pop("download_url", None)
+    final_asset_id = details.get("final_asset_id")
+    if final_asset_id:
+        asset = get_asset(str(final_asset_id), user["sub"])
+        if asset is not None:
+            try:
+                key = validated_private_storage_key(asset)
+                if key:
+                    details["download_url"] = await asyncio.to_thread(create_download_url, key)
+                    details["download_expires_in"] = 300
+                    details["download_endpoint"] = f"/api/assets/{asset['id']}/download"
+            except (HTTPException, MediaStorageNotConfigured, ValueError):
+                # The job remains readable even if storage is temporarily unavailable.
+                pass
+    job["details"] = details
+    return {"job": job}
 
 
 class AutoSceneRetryApproval(BaseModel):
