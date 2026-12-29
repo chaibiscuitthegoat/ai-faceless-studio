@@ -79,7 +79,8 @@ def _ensure_account(db: Any, owner_id: str) -> dict:
     if row is None:
         db.execute("""INSERT INTO entitlement_accounts
             (owner_id,plan,period_started_at,period_ends_at,updated_at)
-            VALUES(?,?,?,?,?)""", (owner_id, "free", _iso(now), _iso(now + timedelta(days=30)), _iso(now)))
+            VALUES(?,?,?,?,?) ON CONFLICT(owner_id) DO NOTHING""",
+            (owner_id, "free", _iso(now), _iso(now + timedelta(days=30)), _iso(now)))
         row = db.execute("SELECT * FROM entitlement_accounts WHERE owner_id=?", (owner_id,)).fetchone()
     account = dict(row)
     if account["plan"] == "trial" and account.get("trial_ends_at"):
@@ -90,11 +91,23 @@ def _ensure_account(db: Any, owner_id: str) -> dict:
             _notify(db, owner_id, "trial_expired", "Your PRO trial has ended",
                     "Your account is now on the Free plan. Choose a paid plan only if you want to upgrade; no payment was taken.")
             account = dict(db.execute("SELECT * FROM entitlement_accounts WHERE owner_id=?", (owner_id,)).fetchone())
+    elif datetime.fromisoformat(account["period_ends_at"]) <= now and account["plan"] in PAID_PLANS:
+        db.execute("""UPDATE entitlement_accounts SET plan='free',paid_active=0,
+            period_started_at=?,period_ends_at=?,updated_at=? WHERE owner_id=?""",
+            (_iso(now), _iso(now + timedelta(days=30)), _iso(now), owner_id))
+        _notify(db, owner_id, "paid_period_ended", "Your paid plan period has ended",
+                "Your account has returned to Free. No automatic renewal or charge was made.")
+        account = dict(db.execute("SELECT * FROM entitlement_accounts WHERE owner_id=?", (owner_id,)).fetchone())
     elif datetime.fromisoformat(account["period_ends_at"]) <= now and account["plan"] == "free":
         db.execute("""UPDATE entitlement_accounts SET period_started_at=?,period_ends_at=?,updated_at=?
             WHERE owner_id=?""", (_iso(now), _iso(now + timedelta(days=30)), _iso(now), owner_id))
         account = dict(db.execute("SELECT * FROM entitlement_accounts WHERE owner_id=?", (owner_id,)).fetchone())
     return account
+
+
+def _lock_account(db: Any, owner_id: str) -> None:
+    if getattr(db, "is_postgres", False):
+        db.execute("SELECT owner_id FROM entitlement_accounts WHERE owner_id=? FOR UPDATE", (owner_id,)).fetchone()
 
 
 def _plan_config(db: Any, plan: str) -> dict:
@@ -132,6 +145,8 @@ def reserve_video(owner_id: str, job_id: str, idempotency_key: str | None = None
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         account = _ensure_account(db, owner_id)
+        _lock_account(db, owner_id)
+        account = _ensure_account(db, owner_id)
         if idempotency_key:
             existing = db.execute("""SELECT job_id FROM entitlement_reservations
                 WHERE owner_id=? AND idempotency_key=?""", (owner_id, idempotency_key)).fetchone()
@@ -160,6 +175,8 @@ def reserve_video(owner_id: str, job_id: str, idempotency_key: str | None = None
 def accept_trial(owner_id: str) -> dict:
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
+        account = _ensure_account(db, owner_id)
+        _lock_account(db, owner_id)
         account = _ensure_account(db, owner_id)
         if account["trial_used"]:
             raise HTTPException(status_code=409, detail="The optional trial has already been used on this account.")
