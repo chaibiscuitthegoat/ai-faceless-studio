@@ -351,14 +351,16 @@ def test_reconcile_final_export_reuses_persisted_asset_after_url_failure(tmp_pat
     storage.create_project("project-url", "URL Recovery", "brief", now, "owner-url")
     final_id = "stable-final-url-asset"
     final_key = f"projects/project-url/renders/{final_id}.mp4"
+    stored_bytes = b"verified-final-mp4"
+    expected_hash = hashlib.sha256(stored_bytes).hexdigest()
     existing = storage.create_asset({
         "id": final_id, "project_id": "project-url", "owner_id": "owner-url",
         "name": "Already archived final", "asset_type": "video",
         "source_url": f"s3://private-test-bucket/{final_key}",
         "provider": "auto-studio-render", "prompt": "brief", "created_at": now,
         "metadata": {"storage_key": final_key, "content_type": "video/mp4",
-                     "size_bytes": 123, "durable": True, "rendered": True,
-                     "quality_report": {"status": "passed"}},
+                     "size_bytes": len(stored_bytes), "durable": True, "rendered": True,
+                     "sha256": expected_hash, "quality_report": {"status": "passed"}},
     })
     storage.create_auto_job({
         "id": "job-url", "owner_id": "owner-url", "prompt": "brief",
@@ -367,14 +369,18 @@ def test_reconcile_final_export_reuses_persisted_asset_after_url_failure(tmp_pat
         "details": {"project_id": "project-url", "final_export_pending": {
             "asset_id": final_id, "storage_key": final_key, "project_id": "project-url",
             "title": "Already archived final", "prompt": "brief",
-            "size_bytes": 123, "source_asset_ids": ["scene-1"],
+            "size_bytes": len(stored_bytes), "source_asset_ids": ["scene-1"],
+            "sha256": expected_hash,
             "quality_report": {"status": "passed"},
             "final_sync_report": {"warnings": []},
         }},
     })
 
+    downloads = []
     monkeypatch.setattr(auto_runner, "download_bytes",
-                        lambda _key: (_ for _ in ()).throw(AssertionError("existing asset must be reused")))
+                        lambda key: downloads.append(key) or stored_bytes)
+    monkeypatch.setattr(auto_runner, "validate_rendered_mp4",
+                        lambda data, count: {"status": "passed", "scene_count": count})
     monkeypatch.setattr(auto_runner, "create_download_url",
                         lambda key: f"https://private.example/{key}")
 
@@ -383,6 +389,7 @@ def test_reconcile_final_export_reuses_persisted_asset_after_url_failure(tmp_pat
     assets = storage.list_assets("project-url", "owner-url")
 
     assert result == {"recovered": 0, "pending": 0, "status": "recovered_final_export"}
+    assert downloads == [final_key]
     assert len(assets) == 1
     assert assets[0]["id"] == existing["id"]
     assert job["status"] == "completed"
