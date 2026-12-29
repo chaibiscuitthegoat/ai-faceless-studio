@@ -5,14 +5,14 @@ Repository: `chaibiscuitthegoat/ai-faceless-studio`
 
 ## Automated verification
 
-Latest completed CI run at audit time: [#851](https://github.com/chaibiscuitthegoat/ai-faceless-studio/actions/runs/52443618526)
+Latest completed CI run: [#854](https://github.com/chaibiscuitthegoat/ai-faceless-studio/actions/runs/52444104536)
 
 - API: passed — 305 tests.
 - Web: production build passed.
 - Deployment configuration: passed.
 - Container build: API, worker and web images built successfully.
 
-The API run reported non-blocking warnings: a Starlette/httpx deprecation, two test-harness un-awaited coroutine warnings (subsequently corrected in commit `78ab93d`), and a GitHub Actions Node runtime deprecation notice. A fresh CI run is required to verify the warning cleanup.
+The API run has one non-blocking Starlette/httpx deprecation warning. The earlier test-harness un-awaited coroutine warnings were eliminated by commits `78ab93d` and `8ef89c0`. GitHub Actions also reports a Node.js 20 deprecation notice for the current checkout/setup actions; this did not fail the build.
 
 The dependency audit workflow is configured to run on dependency-file changes and weekly. This document does not assert that a fresh dependency-audit run is clean.
 
@@ -60,6 +60,6 @@ Do not put credentials, tokens or private URLs in the repository or chat. Do not
 
 **Code and CI readiness: strong; production launch: not yet approved.**
 
-The automated API, web, deployment-config and container checks passed in run #851. Worker recovery safeguards are covered by tests. A new CI run after commit `78ab93d` is still needed to confirm the test-warning cleanup.
+The automated API, web, deployment-config and container checks all passed in run #854. The API suite passed 305 tests. The earlier coroutine warnings are cleared; only non-blocking dependency/tooling deprecation warnings remain. Worker recovery safeguards are covered by tests.
 
 Public production, real provider generation, private storage, live authentication, YouTube connection, backup restore and payments have not been verified in their real environments. Payments must remain offline. This audit is not a penetration test or a certification of production security.
