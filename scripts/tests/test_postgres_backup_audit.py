@@ -25,11 +25,16 @@ class PostgresBackupAuditTests(unittest.TestCase):
         self.checksum.write_text(f"{digest}  {self.backup.name}\n", encoding="utf-8")
 
     def run_audit(self, *args, which=True, restore_returncode=0):
-        with patch.dict(os.environ, {"PATH": os.environ.get("PATH", "")}):
-            with patch("runpy.run_path") as unused:
-                pass
         import runpy
-        with patch("os.access", return_value=which), patch(
+
+        fake_bin = Path(self.temp.name) / "bin"
+        fake_bin.mkdir(exist_ok=True)
+        executable = fake_bin / "pg_restore"
+        executable.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+        executable.chmod(0o700)
+        old_path = os.environ.get("PATH", "")
+        os.environ["PATH"] = str(fake_bin) if which else ""
+        with patch(
             "subprocess.run",
             return_value=subprocess.CompletedProcess(["pg_restore"], restore_returncode, "", "bad archive"),
         ) as run:
@@ -40,6 +45,7 @@ class PostgresBackupAuditTests(unittest.TestCase):
                     runpy.run_path(str(SCRIPT), run_name="__main__")
             finally:
                 sys.argv = old_argv
+                os.environ["PATH"] = old_path
         return exit_context.exception.code, run
 
     def test_clean_backup_passes_checksum_and_archive_validation(self):
