@@ -96,6 +96,38 @@ class ProductionConfigTests(unittest.TestCase):
         errors, _ = validate(self.root, self.api)
         self.assertTrue(any("NEXT_PUBLIC_API_BASE_URL" in item for item in errors))
 
+    def test_insecure_s3_endpoint_fails(self):
+        self.api.update({
+            "S3_BUCKET": "private-bucket",
+            "S3_ACCESS_KEY_ID": "access",
+            "S3_SECRET_ACCESS_KEY": "secret",
+            "S3_ENDPOINT_URL": "http://storage.example.com",
+        })
+        errors, _ = validate(self.root, self.api)
+        self.assertTrue(any("S3_ENDPOINT_URL must be an HTTPS URL" in item for item in errors))
+
+    def test_youtube_redirect_must_match_application_host(self):
+        self.api.update({
+            "GOOGLE_CLIENT_ID": "client-id",
+            "GOOGLE_CLIENT_SECRET": "client-secret",
+            "GOOGLE_REDIRECT_URI": "https://other.example.com/api/youtube/oauth/callback",
+            "YOUTUBE_TOKEN_ENCRYPTION_KEY": "valid-fernet-key",
+            "YOUTUBE_OAUTH_STATE_SECRET": "long-random-state-secret",
+        })
+        errors, _ = validate(self.root, self.api)
+        self.assertTrue(any("hostname must match APP_DOMAIN" in item for item in errors))
+
+    def test_youtube_redirect_requires_exact_callback_path(self):
+        self.api.update({
+            "GOOGLE_CLIENT_ID": "client-id",
+            "GOOGLE_CLIENT_SECRET": "client-secret",
+            "GOOGLE_REDIRECT_URI": "https://studio.example.com/wrong-callback",
+            "YOUTUBE_TOKEN_ENCRYPTION_KEY": "valid-fernet-key",
+            "YOUTUBE_OAUTH_STATE_SECRET": "long-random-state-secret",
+        })
+        errors, _ = validate(self.root, self.api)
+        self.assertTrue(any("exact /api/youtube/oauth/callback path" in item for item in errors))
+
 
 if __name__ == "__main__":
     unittest.main()
