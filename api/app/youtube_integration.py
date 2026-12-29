@@ -204,8 +204,11 @@ async def overview(owner_id: str):
         for video in videos:
             db.execute("""INSERT INTO youtube_video_snapshots
                 (owner_id, video_id, title, published_at, views, likes, comments, observed_at)
-                VALUES(?,?,?,?,?,?,?,?)""",
-                (owner_id, video["id"], video["title"], video["published_at"], video["views"], video["likes"], video["comments"], observed))
+                SELECT ?,?,?,?,?,?,?,?
+                WHERE EXISTS (SELECT 1 FROM youtube_connections WHERE owner_id=?)
+                  AND EXISTS (SELECT 1 FROM youtube_monitoring WHERE owner_id=? AND enabled=1)""",
+                (owner_id, video["id"], video["title"], video["published_at"], video["views"],
+                 video["likes"], video["comments"], observed, owner_id, owner_id))
         db.execute("DELETE FROM youtube_video_snapshots WHERE owner_id=? AND observed_at < ?", (owner_id, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time()-180*86400))))
     return {"channel":{"id":channel_id,"title":channel_item.get("snippet",{}).get("title",row["channel_title"]),"subscribers":int(stats.get("subscriberCount",0)) if not stats.get("hiddenSubscriberCount") else None,"views":int(stats.get("viewCount",0)),"video_count":int(stats.get("videoCount",0))},"videos":videos,"tracking":tracking(owner_id),"analytics_28d":analytics}
 
