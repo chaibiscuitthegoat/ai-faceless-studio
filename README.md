@@ -623,3 +623,8 @@ See [PAYMENT_READINESS.md](./PAYMENT_READINESS.md) for the current offline payme
 ## Production owner handoff
 
 Use [PRODUCTION_OWNER_RUNBOOK.md](./PRODUCTION_OWNER_RUNBOOK.md) for the ordered host, domain, Supabase, private-storage, deployment, smoke-test, backup and rollback steps. The runbook keeps paid generation and payment activation disabled during initial deployment and distinguishes repository checks from real production evidence.
+
+
+## Operations and recovery
+
+- [Auto Studio Job Recovery Runbook](AUTO_STUDIO_RECOVERY_RUNBOOK.md) — evidence-first manual recovery guidance for queued jobs, expired leases, interrupted exports, and dependency outages.
