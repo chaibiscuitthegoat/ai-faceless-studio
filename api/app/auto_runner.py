@@ -492,14 +492,19 @@ async def reconcile_archived_provider_tasks(job_id: str, owner_id: str) -> dict:
                     or final_asset.get("source_url") != expected_source_url
                     or asset_metadata.get("content_type") != "video/mp4"):
                 raise ValueError("Existing final export asset does not match its recovery checkpoint.")
+        # Verify the private object on every recovery, even when its DB asset
+        # record already exists. A record alone does not prove that the object
+        # still exists or matches the bytes produced by the renderer.
+        final_bytes = await asyncio.to_thread(download_bytes, final_key)
+        expected_hash = str(pending_final.get("sha256") or "")
+        if not re.fullmatch(r"[0-9a-f]{64}", expected_hash):
+            raise ValueError("Pending final export checkpoint has no valid SHA-256 checksum.")
+        actual_hash = hashlib.sha256(final_bytes).hexdigest()
+        if actual_hash != expected_hash:
+            raise ValueError("Stored final export checksum does not match its render checkpoint.")
+        expected_scenes = len(pending_final.get("source_asset_ids") or [])
+        quality_report = await asyncio.to_thread(validate_rendered_mp4, final_bytes, expected_scenes)
         if final_asset is None:
-            final_bytes = await asyncio.to_thread(download_bytes, final_key)
-            expected_hash = str(pending_final.get("sha256") or "")
-            actual_hash = hashlib.sha256(final_bytes).hexdigest()
-            if expected_hash and actual_hash != expected_hash:
-                raise ValueError("Stored final export checksum does not match its render checkpoint.")
-            expected_scenes = len(pending_final.get("source_asset_ids") or [])
-            quality_report = await asyncio.to_thread(validate_rendered_mp4, final_bytes, expected_scenes)
             final_asset = create_asset({
                 "id": final_id, "project_id": project_id,
                 "name": str(pending_final.get("title") or "Recovered Auto Studio Final MP4")[:180],
