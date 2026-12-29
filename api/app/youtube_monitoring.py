@@ -44,7 +44,7 @@ def set_enabled(owner_id: str, enabled: bool):
         # This closes the disconnect/enable race after any earlier UI status check.
         cur = db.execute("""INSERT INTO youtube_monitoring(owner_id,enabled,updated_at)
             SELECT ?,?,?
-            WHERE ?=0 OR EXISTS (SELECT 1 FROM youtube_connections WHERE owner_id=?)
+            WHERE ?=1 OR EXISTS (SELECT 1 FROM youtube_connections WHERE owner_id=?)
             ON CONFLICT(owner_id) DO UPDATE SET enabled=excluded.enabled,
                 updated_at=excluded.updated_at,
                 last_error=CASE WHEN excluded.enabled=0 THEN NULL ELSE youtube_monitoring.last_error END""",
