@@ -239,7 +239,7 @@ def render_video(
             ])
         else:
             concat_file = root / "concat.txt"
-            concat_file.write_text("".join(f"file '{path.as_posix()}'\\n" for path in normalized), encoding="utf-8")
+            concat_file.write_text("".join(f"file '{path.as_posix()}'\n" for path in normalized), encoding="utf-8")
             command_join = [ffmpeg, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(concat_file), "-c", "copy", "-movflags", "+faststart", str(joined)]
         try:
             subprocess.run(command_join, check=True, capture_output=True, timeout=900)
