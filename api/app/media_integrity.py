@@ -1,6 +1,5 @@
 """Read-only audit helpers for private media references."""
 from typing import Any, Callable
-from urllib.parse import urlsplit
 
 
 _ALLOWED = {
@@ -20,7 +19,7 @@ def _private_reference(asset: dict[str, Any], bucket: str) -> tuple[str | None, 
         if source_url.startswith("s3://") or metadata.get("durable") is True:
             return None, "missing_storage_key"
         return None, None
-    if not isinstance(key, str) or not key or key.startswith("/") or "\\\\" in key:
+    if not isinstance(key, str) or not key or key.startswith("/") or "\\" in key:
         return None, "invalid_storage_key"
     parts = key.split("/")
     if len(parts) != 4 or parts[0] != "projects" or parts[1] in {"", ".", ".."} or parts[2] not in {"images", "videos", "audio"}:
