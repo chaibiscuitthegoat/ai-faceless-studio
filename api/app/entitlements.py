@@ -102,7 +102,7 @@ def _ensure_account(db: Any, owner_id: str) -> dict:
         account = dict(db.execute("SELECT * FROM entitlement_accounts WHERE owner_id=?", (owner_id,)).fetchone())
     elif datetime.fromisoformat(account["period_ends_at"]) <= now and account["plan"] == "free":
         db.execute("""UPDATE entitlement_accounts SET period_started_at=?,period_ends_at=?,updated_at=?
-            WHERE owner_id=?""", (_iso(now), _iso(now + timedelta(days=30)), _iso(now), owner_id))
+            WHERE owner_id=?""", (_iso(now), _iso(now + timedelta(days=free_period_days)), _iso(now), owner_id))
         account = dict(db.execute("SELECT * FROM entitlement_accounts WHERE owner_id=?", (owner_id,)).fetchone())
     return account
 
