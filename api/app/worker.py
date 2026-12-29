@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 import logging
 import os
 import signal
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -38,12 +39,31 @@ def worker_settings() -> tuple[int, int]:
     return poll_seconds, lease_seconds
 
 
+def recovery_interval_seconds() -> int:
+    try:
+        configured = int(os.getenv("AUTO_STUDIO_WORKER_RECOVERY_INTERVAL_SECONDS", "30"))
+    except ValueError:
+        configured = 30
+    return max(15, min(300, configured))
+
+
 async def worker_loop(stop: asyncio.Event, worker_id: str | None = None) -> None:
     worker_id = worker_id or str(uuid4())
     poll_seconds, lease_seconds = worker_settings()
+    recovery_interval = recovery_interval_seconds()
+    next_recovery_at = 0.0
     logger.info("Auto Studio worker %s started", worker_id)
     record_worker_heartbeat(worker_id, "idle")
     while not stop.is_set():
+        now = time.monotonic()
+        if now >= next_recovery_at:
+            try:
+                recovery = recover_stale_auto_jobs()
+                if recovery.get("requeued_before_generation") or recovery.get("interrupted_after_generation_started"):
+                    logger.warning("Auto Studio stale-job recovery: %s", recovery)
+            except Exception:
+                logger.exception("Auto Studio stale-job recovery check failed")
+            next_recovery_at = time.monotonic() + recovery_interval
         job = claim_next_auto_job(worker_id, lease_seconds=lease_seconds)
         if job is None:
             record_worker_heartbeat(worker_id, "idle")
