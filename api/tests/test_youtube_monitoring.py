@@ -17,6 +17,16 @@ def test_monitoring_requires_connected_channel_for_opt_in(monkeypatch, tmp_path)
     assert youtube_monitoring.settings("owner-a")["enabled"] is False
 
 
+
+def test_monitoring_enable_rechecks_connection_after_stale_status(monkeypatch, tmp_path):
+    use_temp_db(monkeypatch, tmp_path)
+    # Simulate a stale pre-check saying connected after the connection row vanished.
+    monkeypatch.setattr(youtube_monitoring.youtube, "status", lambda owner: {"connected": True})
+    with pytest.raises(LookupError, match="Connect a YouTube channel"):
+        youtube_monitoring.set_enabled("owner-a", True)
+    assert youtube_monitoring.settings("owner-a")["enabled"] is False
+
+
 def test_monitoring_is_opt_in_and_owner_scoped(monkeypatch, tmp_path):
     use_temp_db(monkeypatch, tmp_path)
     monkeypatch.setenv("YOUTUBE_TOKEN_ENCRYPTION_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
