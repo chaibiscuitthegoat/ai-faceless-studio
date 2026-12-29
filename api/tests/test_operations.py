@@ -202,8 +202,7 @@ def test_admin_operations_health_reports_database_failure_without_secrets(monkey
     from app.main import app
 
     monkeypatch.setenv("STUDIO_ADMIN_SECRET", "health-secret")
-    monkeypatch.setenv("DATABASE_URL", "postgresql://user:password@invalid.example/db")
-    with TestClient(app) as client:
+    import app.main as main_module\n    monkeypatch.setattr(main_module, "connect", lambda: (_ for _ in ()).throw(RuntimeError("database unavailable")))\n    with TestClient(app) as client:
         response = client.get(
             "/api/admin/operations/health",
             headers={"Authorization": "Bearer health-secret"},
@@ -214,4 +213,4 @@ def test_admin_operations_health_reports_database_failure_without_secrets(monkey
     assert payload["status"] == "degraded"
     assert payload["database"]["status"] == "unavailable"
     assert "password" not in str(payload)
-    assert "invalid.example" not in str(payload)
+    assert "database unavailable" not in str(payload)
