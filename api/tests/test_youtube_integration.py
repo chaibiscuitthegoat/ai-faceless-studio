@@ -75,7 +75,6 @@ def test_youtube_connections_and_snapshots_are_isolated_by_owner(tmp_path, monke
 
     from app import youtube_monitoring
     monkeypatch.setenv("YOUTUBE_MONITOR_CRON_SECRET", "scheduler-secret")
-    monkeypatch.setattr(youtube_monitoring.youtube, "status", lambda owner: {"connected": True})
     youtube_monitoring.set_enabled("yt-bob", True)
 
     youtube.disconnect("yt-bob")
