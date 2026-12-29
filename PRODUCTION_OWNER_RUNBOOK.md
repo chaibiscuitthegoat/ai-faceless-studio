@@ -55,14 +55,14 @@ YouTube is optional for initial deployment. If enabled later, the channel owner 
 From the repository root, with both environment files populated on the host:
 
 ```bash
-python3 scripts/check-production-config.py
+python3 scripts/check-production-config.py --strict-production
 docker compose -f docker-compose.yml -f docker-compose.production.yml config
 docker compose -f docker-compose.yml -f docker-compose.production.yml build
 docker compose -f docker-compose.yml -f docker-compose.production.yml up -d
 docker compose -f docker-compose.yml -f docker-compose.production.yml ps
 ```
 
-A preflight pass validates configuration structure and consistency; it does not prove credentials, DNS, TLS, database access, object-storage privacy or provider connectivity.
+Strict production preflight requires complete private-storage configuration and a strong admin secret, and rejects payment activation because no verified merchant checkout/webhook integration exists. A pass validates configuration structure and consistency; it does not prove credentials, DNS, TLS, database access, object-storage privacy or provider connectivity.
 
 ### 6. Verify the live environment
 
