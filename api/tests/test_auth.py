@@ -78,7 +78,7 @@ def test_api_routes_require_authentication_unless_explicitly_public():
 
     admin_api_routes = {
         ("/api/admin/entitlements/plan-limits", "PUT"),
-        ("/api/admin/entitlements/activate-paid", "POST"),
+        ("/api/admin/entitlements/activate-paid", "POST"),\n        ("/api/admin/operations/health", "GET"),
     }
 
     unprotected = []
