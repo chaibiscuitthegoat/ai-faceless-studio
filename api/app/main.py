@@ -385,7 +385,8 @@ async def download_asset(asset_id: str, user: dict = Depends(require_user)):
         except MediaStorageNotConfigured as exc:
             raise HTTPException(status_code=503, detail="Media storage is not configured.") from exc
     source_url = asset.get("source_url", "")
-    if source_url.startswith(("https://", "http://")):
+    # External asset downloads must use TLS; never redirect authenticated users to cleartext HTTP.
+    if source_url.startswith("https://"):
         return RedirectResponse(source_url, status_code=307)
     raise HTTPException(status_code=404, detail="This asset has no downloadable source.")
 
