@@ -36,9 +36,9 @@ class ProductionTopologyTests(unittest.TestCase):
         base = BASE_COMPOSE.read_text(encoding="utf-8")
         overlay = PRODUCTION_COMPOSE.read_text(encoding="utf-8")
         self.assertNotRegex(service_block(base, "db"), r"(?m)^\s+ports:")
-        # The production overlay does not add a database service or port mapping;
-        # API/web port removal is asserted separately via Compose's !reset override.
-        self.assertNotRegex(service_block(overlay, "db"), r"(?m)^\s+ports:")
+        # The overlay inherits the database service from the base file unchanged.
+        # Assert it does not declare a separate database service or port mapping.
+        self.assertNotRegex(overlay, r"(?m)^  db:\s*$")
 
     def test_billable_features_default_to_disabled(self):
         env = API_ENV_EXAMPLE.read_text(encoding="utf-8")
