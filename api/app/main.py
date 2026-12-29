@@ -949,6 +949,63 @@ def require_entitlement_admin(authorization: str | None = Header(default=None, a
         raise HTTPException(status_code=401, detail="Administrator authorization required.")
 
 
+@app.get("/api/admin/operations/health", tags=["admin", "operations"])
+async def get_admin_operations_health(_: None = Depends(require_entitlement_admin)):
+    """Return a secret-free operational snapshot for the authorized operator."""
+    database = {"status": "unknown"}
+    queue = {"queued": 0, "running": 0, "failed": 0}
+    workers = {"active": 0, "stale": 0}
+    try:
+        with connect() as db:
+            db.execute("SELECT 1").fetchone()
+            database = {"status": "healthy", "backend": "postgres" if getattr(db, "is_postgres", False) else "sqlite"}
+            for row in db.execute("SELECT status, COUNT(*) AS total FROM auto_studio_jobs GROUP BY status").fetchall():
+                if row["status"] in queue:
+                    queue[row["status"]] = int(row["total"])
+            heartbeat_rows = db.execute("SELECT last_seen_at FROM worker_heartbeats").fetchall()
+            now = datetime.now(timezone.utc)
+            for row in heartbeat_rows:
+                try:
+                    seen = datetime.fromisoformat(row["last_seen_at"])
+                    if seen.tzinfo is None:
+                        seen = seen.replace(tzinfo=timezone.utc)
+                    if (now - seen).total_seconds() <= 180:
+                        workers["active"] += 1
+                    else:
+                        workers["stale"] += 1
+                except (TypeError, ValueError):
+                    workers["stale"] += 1
+    except Exception as exc:
+        database = {"status": "unavailable", "error": type(exc).__name__}
+
+    storage_config = storage_status()
+    checks = {
+        "database": database["status"] == "healthy",
+        "authentication_configured": bool(os.getenv("SUPABASE_URL", "").strip()),
+        "private_storage_configured": bool(storage_config.get("configured")),
+        "payments_offline": os.getenv("STUDIO_PAYMENTS_ENABLED", "false").strip().lower() != "true",
+    }
+    overall = "healthy" if checks["database"] and checks["authentication_configured"] else "degraded"
+    return {
+        "status": overall,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "checks": checks,
+        "database": database,
+        "queue": queue,
+        "workers": workers,
+        "integrations": {
+            "private_storage_provider": storage_config.get("provider", "s3-compatible"),
+            "youtube_oauth_configured": bool(os.getenv("YOUTUBE_CLIENT_ID", "").strip() and os.getenv("YOUTUBE_CLIENT_SECRET", "").strip()),
+            "payments_enabled": os.getenv("STUDIO_PAYMENTS_ENABLED", "false").strip().lower() == "true",
+        },
+        "notes": [
+            "Storage reports configuration only; no object is read or modified.",
+            "Worker liveness uses a 180-second heartbeat window.",
+            "No credentials, tokens, database URLs, or storage endpoints are returned.",
+        ],
+    }
+
+
 @app.get("/api/entitlements", tags=["entitlements"])
 async def get_entitlement_status(user: dict = Depends(require_user)):
     return entitlements.status(user["sub"])
