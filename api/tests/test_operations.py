@@ -87,6 +87,9 @@ def test_operations_summary_emits_worker_backlog_and_expired_lease_alerts(tmp_pa
     assert "worker_offline" in codes
     assert "expired_job_lease" in codes
     assert summary["stale_running_jobs"] == 1
+    for alert in summary["alerts"]:
+        assert alert["severity"] in {"warning", "critical"}
+        assert alert["recommended_action"]
 
 
 def test_stale_job_recovery_creates_owner_scoped_incident_and_review_is_idempotent(tmp_path, monkeypatch):
