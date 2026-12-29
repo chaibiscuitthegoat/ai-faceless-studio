@@ -120,10 +120,9 @@ def _plan_config(db: Any, plan: str) -> dict:
 
 
 def _usage(db: Any, owner_id: str, period_start: str) -> int:
-    row = db.execute("""SELECT COUNT(*) AS total FROM entitlement_reservations r
-        JOIN auto_studio_jobs j ON j.id=r.job_id
-        WHERE r.owner_id=? AND r.period_started_at=?
-        AND j.status IN ('queued','running','completed')""", (owner_id, period_start)).fetchone()
+    # Count accepted generation submissions, not planning-only blueprints or renders.
+    row = db.execute("""SELECT COUNT(*) AS total FROM entitlement_reservations
+        WHERE owner_id=? AND period_started_at=?""", (owner_id, period_start)).fetchone()
     return int(row["total"] if row else 0)
 
 
@@ -178,6 +177,12 @@ def reserve_video(owner_id: str, job_id: str, idempotency_key: str | None = None
     if limit_error is not None:
         raise HTTPException(status_code=402, detail=limit_error)
     return result
+
+
+def release_video_reservation(owner_id: str, job_id: str) -> None:
+    """Release a reservation only when the provider definitively rejected submission."""
+    with connect() as db:
+        db.execute("DELETE FROM entitlement_reservations WHERE owner_id=? AND job_id=?", (owner_id, job_id))
 
 
 def accept_trial(owner_id: str) -> dict:
