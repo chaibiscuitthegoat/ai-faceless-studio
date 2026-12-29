@@ -1,8 +1,7 @@
-from fastapi.testclient import TestClient
-
 from app import entitlements, storage
 from app.auth import require_user
 from app.main import app
+from fastapi.testclient import TestClient
 
 
 def test_auto_jobs_and_operations_are_isolated_between_accounts(tmp_path, monkeypatch):
@@ -44,7 +43,13 @@ def test_auto_jobs_and_operations_are_isolated_between_accounts(tmp_path, monkey
 def test_entitlement_notifications_are_private_between_accounts(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "DB_PATH", tmp_path / "account-notification-isolation.db")
     storage.initialize()
-    notification = entitlements.request_upgrade("alice", "jupiter")["notification"]
+    entitlements.request_upgrade("alice", "jupiter")
+    with storage.connect() as db:
+        notification = db.execute(
+            "SELECT id FROM entitlement_notifications WHERE owner_id=? ORDER BY created_at DESC LIMIT 1",
+            ("alice",),
+        ).fetchone()
+    assert notification is not None
 
     try:
         app.dependency_overrides[require_user] = lambda: {"sub": "bob"}
@@ -56,4 +61,3 @@ def test_entitlement_notifications_are_private_between_accounts(tmp_path, monkey
             assert read.status_code == 404
     finally:
         app.dependency_overrides.pop(require_user, None)
-
