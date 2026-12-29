@@ -546,7 +546,9 @@ def test_worker_continues_when_idle_heartbeat_telemetry_fails(monkeypatch):
         if status == "idle" and heartbeat_calls.count("idle") >= 2:
             raise OSError("temporary heartbeat telemetry outage")
 
-    async def immediate_timeout(_awaitable, timeout):
+    async def immediate_timeout(awaitable, timeout):
+        if hasattr(awaitable, "close"):
+            awaitable.close()
         raise asyncio.TimeoutError
 
     monkeypatch.setattr(worker, "claim_next_auto_job", claim)
