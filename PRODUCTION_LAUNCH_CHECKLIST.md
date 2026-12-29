@@ -29,6 +29,7 @@ This checklist is the release gate for a real public deployment. Repository CI p
 - [ ] API/worker storage configuration is complete and tested with a non-sensitive test object.
 - [ ] Object lifecycle, retention, capacity and backup policy are documented.
 - [ ] PostgreSQL backups run on an owner-approved schedule and are copied to encrypted off-host storage.
+- [ ] `scripts/audit-postgres-backups.py` runs on an owner-approved schedule and alerts on integrity or freshness findings.
 - [ ] A restore has been tested in a separate/staging environment and the recovery result recorded.
 - [ ] Media backup/restore expectations are tested separately from PostgreSQL metadata recovery.
 
