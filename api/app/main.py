@@ -1476,8 +1476,9 @@ async def youtube_oauth_callback(code: str | None = None, state: str | None = No
     try:
         await youtube.oauth_callback(code, state)
         return RedirectResponse(frontend + "?youtube=connected")
-    except (youtube.YouTubeNotConfigured, ValueError, httpx.HTTPError) as exc:
-        return RedirectResponse(frontend + "?youtube=connection_error&reason=" + quote(str(exc)[:180]))
+    except (youtube.YouTubeNotConfigured, ValueError, httpx.HTTPError):
+        # Provider exception text can contain request details; keep callback URLs and browser messages generic.
+        return RedirectResponse(frontend + "?youtube=connection_error&reason=oauth_failed")
 
 
 @app.delete("/api/youtube/connection", tags=["youtube"])
