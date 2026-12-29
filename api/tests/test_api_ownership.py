@@ -34,6 +34,7 @@ def test_project_and_asset_routes_enforce_account_ownership(tmp_path, monkeypatc
         assert client.get("/api/projects").json()["projects"] == []
         assert client.get(f"/api/projects/{project_id}").status_code == 404
         assert client.get("/api/assets").json()["assets"] == []
+        assert client.get(f"/api/assets/{asset_id}/preview").status_code == 404
         assert client.get(f"/api/assets/{asset_id}/download").status_code == 404
         assert client.patch(f"/api/assets/{asset_id}", json={"name": "Stolen"}).status_code == 404
         cross_link = client.post("/api/assets", json={
