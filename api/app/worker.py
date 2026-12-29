@@ -122,6 +122,11 @@ async def worker_loop(stop: asyncio.Event, worker_id: str | None = None) -> None
                     await background_task
                 except asyncio.CancelledError:
                     pass
+                except Exception:
+                    # A heartbeat backend error must not silently terminate the
+                    # worker loop. Production was already stopped when the
+                    # heartbeat task completed before the job task.
+                    logger.exception("Auto Studio worker background task failed")
             record_worker_heartbeat(worker_id, "idle")
     record_worker_heartbeat(worker_id, "stopping")
     logger.info("Auto Studio worker %s stopped", worker_id)
