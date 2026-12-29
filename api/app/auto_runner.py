@@ -637,6 +637,23 @@ async def reconcile_archived_provider_tasks(job_id: str, owner_id: str) -> dict:
                     "status": "manual_review_required" if uncertain_scene_records else "scene_retry_reconciled"}
 
     tasks = list(details.get("provider_tasks") or [])
+    uncertain_submissions = [
+        record for record in tasks
+        if isinstance(record, dict)
+        and record.get("status") == "provider_submission_started"
+        and not record.get("task_id")
+    ]
+    if uncertain_submissions:
+        # The provider may have accepted the request before the response was lost.
+        # Never automatically resubmit an ambiguous submission.
+        for record in uncertain_submissions:
+            record["recovery_status"] = "manual_review_required"
+        details["provider_tasks"] = tasks
+        update_auto_job(job_id, owner_id, {"details": details, "updated_at": _now(),
+            "stage": "provider_submission_uncertain",
+            "message": "A provider submission may have started but its task ID was not saved. Manual provider review is required; no duplicate was submitted."})
+        return {"recovered": 0, "pending": len(uncertain_submissions),
+                "status": "manual_review_required"}
     if not project_id or not tasks:
         return {"recovered": 0, "pending": 0,
                 "status": "recovered_final_export" if recovered_final else "no_recoverable_tasks"}
@@ -769,17 +786,35 @@ async def run_auto_job(job_id: str, owner_id: str, prompt: str, style: str, outp
                 "Maintain continuity with the same characters, wardrobe, environment, props, color language and screen direction "
                 "across the sequence. Do not add unrequested text, logos, watermarks, extra characters or unrelated objects."
             )
-            task = await create_video_task(full_prompt[:1000], ratio)
+            current_job = get_auto_job(job_id, owner_id) or {}
+            details = current_job.get("details") or {}
+            provider_tasks = list(details.get("provider_tasks") or [])
+            submission_record = {
+                "scene_number": index, "provider": active_provider, "task_id": None,
+                "prompt": full_prompt, "status": "provider_submission_started",
+                "submission_started_at": _now(), "asset_id": None,
+            }
+            provider_tasks.append(submission_record)
+            _progress(job_id, owner_id, "running", "provider_submission_started",
+                10 + int((index - 1) / len(scenes) * 55),
+                f"Saving the submission checkpoint for scene {index} before contacting the video provider.",
+                {"provider_tasks": provider_tasks})
+            # No provider idempotency contract is assumed here. If the response is
+            # lost after acceptance, recovery leaves this intent for manual review.
+            task = await create_video_task(full_prompt[:1000], ratio, provider=active_provider)
             task_id = task["task_id"]
-            provider_name = task.get("provider", "runway")
+            provider_name = task.get("provider", active_provider)
             register_video_provider_task(provider_name, task_id, owner_id)
             current_job = get_auto_job(job_id, owner_id) or {}
             details = current_job.get("details") or {}
             provider_tasks = list(details.get("provider_tasks") or [])
-            provider_tasks.append({
-                "scene_number": index, "provider": provider_name, "task_id": task_id,
-                "prompt": full_prompt, "status": "submitted", "asset_id": None,
-            })
+            for record in reversed(provider_tasks):
+                if (record.get("scene_number") == index
+                        and record.get("status") == "provider_submission_started"
+                        and not record.get("task_id")):
+                    record.update({"provider": provider_name, "task_id": task_id,
+                                   "status": "submitted", "submitted_at": _now()})
+                    break
             _progress(job_id, owner_id, "running", "generating_video", 10 + int((index - 1) / len(scenes) * 55),
                 f"Scene {index} of {len(scenes)} submitted to video provider.",
                 {"current_task_id": task_id, "provider_tasks": provider_tasks})
