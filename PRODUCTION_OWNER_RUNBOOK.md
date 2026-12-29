@@ -99,3 +99,13 @@ Record the deployed commit, operator, timestamp, smoke result, backup identifier
 ## What this runbook does not do
 
 It does not provision or pay for hosting, domains, Supabase, object storage or AI providers; it does not create credentials; it does not deploy the application; and it does not certify legal, security or production readiness. Those actions require the authorized account owner and real-environment evidence.
+
+### Backup integrity monitoring
+
+After backups are being created, configure the approved host scheduler to run:
+
+```bash
+python3 scripts/audit-postgres-backups.py --max-age-hours 24
+```
+
+Adjust the freshness threshold to the approved recovery-point objective. Alert on any non-zero exit status and investigate missing checksums, invalid archives, stale backups or missing local tooling. The audit is read-only and does not prove restore success; retain encrypted off-host copies and perform restore rehearsals against a separate staging database. A bounded scan using `--max-backups` does not inspect older backup generations.
