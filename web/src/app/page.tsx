@@ -474,7 +474,7 @@ export default function Home() {
         body: JSON.stringify({ prompt: autoPrompt.trim(), style: autoStyle, output_format: autoFormat }),
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || 'Auto Studio could not start production.');
+      if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : data.detail?.message || "Auto Studio could not start production.");
       setAutoJob(data.job); setAutoJobId(data.job.id);
       setNotice('Auto Studio production started. You can return later to check its saved progress.');
     } catch (error) { setNotice(error instanceof Error ? error.message : 'Auto Studio could not start production.'); }
