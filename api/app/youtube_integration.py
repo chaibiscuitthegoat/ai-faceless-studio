@@ -104,8 +104,14 @@ def _connection(owner_id: str):
 
 
 def disconnect(owner_id: str):
+    # Stop scheduled collection and remove cached snapshots in the same transaction.
+    from . import youtube_monitoring
+    youtube_monitoring._ensure_table()
     with connect() as db:
         db.execute("DELETE FROM youtube_connections WHERE owner_id=?", (owner_id,))
+        db.execute("DELETE FROM youtube_video_snapshots WHERE owner_id=?", (owner_id,))
+        db.execute("""UPDATE youtube_monitoring SET enabled=0,last_error=NULL,updated_at=?
+            WHERE owner_id=?""", (datetime.now(timezone.utc).isoformat(), owner_id))
 
 
 def status(owner_id: str):
