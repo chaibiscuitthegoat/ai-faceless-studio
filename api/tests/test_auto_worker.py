@@ -526,3 +526,35 @@ def test_worker_survives_heartbeat_task_exception_after_stopping_job(monkeypatch
 
     assert calls == ["production_cancelled"]
     assert claim_count["value"] == 2
+
+
+def test_worker_continues_when_idle_heartbeat_telemetry_fails(monkeypatch):
+    stop = asyncio.Event()
+    claims = {"count": 0}
+    heartbeat_calls = []
+
+    def claim(_worker_id, *, lease_seconds):
+        claims["count"] += 1
+        if claims["count"] >= 2:
+            stop.set()
+        return None
+
+    def heartbeat(_worker_id, status, *_args, **_kwargs):
+        heartbeat_calls.append(status)
+        if status == "idle":
+            raise OSError("temporary heartbeat telemetry outage")
+
+    async def immediate_timeout(_awaitable, timeout):
+        raise asyncio.TimeoutError
+
+    monkeypatch.setattr(worker, "claim_next_auto_job", claim)
+    monkeypatch.setattr(worker, "record_worker_heartbeat", heartbeat)
+    monkeypatch.setattr(worker, "recover_stale_auto_jobs", lambda: {})
+    monkeypatch.setattr(worker, "asyncio", worker.asyncio)
+    monkeypatch.setattr(worker.asyncio, "wait_for", immediate_timeout)
+
+    asyncio.run(worker.worker_loop(stop, worker_id="worker-idle-heartbeat-error"))
+
+    assert claims["count"] == 2
+    assert heartbeat_calls.count("idle") >= 2
+    assert "stopping" in heartbeat_calls
