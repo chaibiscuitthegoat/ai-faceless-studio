@@ -19,6 +19,8 @@ Do not create public DNS records or deploy until the domain and hosting owner ap
 
 ### 2. Prepare the host
 
+The web container uses the Node.js 24 LTS line. Keep CI, local web development and container builds aligned on Node.js 24 when validating a release. The locked Next.js 15 line has a support deadline of 2027-01-31; schedule and test a separate Next.js 16 migration before then rather than combining an unreviewed framework major upgrade with the first production deployment.
+
 On the selected Linux host:
 - Install Docker Engine and Docker Compose plugin v2.24 or newer.
 - Configure host/cloud firewall rules for inbound TCP 80 and 443 (UDP 443 is optional for HTTP/3).
