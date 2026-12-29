@@ -85,6 +85,33 @@ class PostgresBackupAuditTests(unittest.TestCase):
         self.assertEqual(code, 0)
         run.assert_called_once()
 
+    def test_symlink_checksum_is_not_followed(self):
+        target = self.directory / "checksum-target"
+        target.write_text(self.checksum.read_text(encoding="utf-8"), encoding="utf-8")
+        self.checksum.unlink()
+        self.checksum.symlink_to(target)
+        code, run = self.run_audit()
+        self.assertEqual(code, 1)
+        run.assert_not_called()
+
+    def test_empty_backup_is_reported(self):
+        self.backup.write_bytes(b"")
+        code, run = self.run_audit()
+        self.assertEqual(code, 1)
+        run.assert_not_called()
+
+    def test_non_finite_freshness_threshold_is_rejected(self):
+        import runpy
+
+        old_argv = sys.argv
+        sys.argv = [str(SCRIPT), "--directory", str(self.directory), "--max-age-hours", "inf"]
+        try:
+            with self.assertRaises(SystemExit) as exit_context:
+                runpy.run_path(str(SCRIPT), run_name="__main__")
+        finally:
+            sys.argv = old_argv
+        self.assertEqual(exit_context.exception.code, 2)
+
     def test_no_backups_is_operational_error(self):
         self.backup.unlink()
         self.checksum.unlink()
