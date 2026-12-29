@@ -73,9 +73,17 @@ def test_youtube_connections_and_snapshots_are_isolated_by_owner(tmp_path, monke
     assert [item["video_id"] for item in youtube.tracking("yt-alice")] == ["alice-video"]
     assert youtube.tracking("yt-bob") == []
 
+    from app import youtube_monitoring
+    monkeypatch.setenv("YOUTUBE_MONITOR_CRON_SECRET", "scheduler-secret")
+    monkeypatch.setattr(youtube_monitoring.youtube, "status", lambda owner: {"connected": True})
+    youtube_monitoring.set_enabled("yt-bob", True)
+
     youtube.disconnect("yt-bob")
     assert youtube.status("yt-bob")["connected"] is False
     assert youtube.status("yt-alice")["connected"] is True
+    assert youtube.tracking("yt-bob") == []
+    assert youtube.tracking("yt-alice")[0]["video_id"] == "alice-video"
+    assert youtube_monitoring.settings("yt-bob")["enabled"] is False
 
 
 
