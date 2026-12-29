@@ -473,7 +473,7 @@ def test_worker_periodically_checks_for_stale_jobs_without_restart(monkeypatch):
     monkeypatch.setattr(worker, "recover_stale_auto_jobs", recover)
     monkeypatch.setattr(worker, "claim_next_auto_job", claim)
     monkeypatch.setattr(worker, "record_worker_heartbeat", lambda *args, **kwargs: None)
-    monkeypatch.setattr(worker.time, "monotonic", lambda: next(monotonic_values))
+    monkeypatch.setattr(worker, "time", type("Clock", (), {"monotonic": staticmethod(lambda: next(monotonic_values))})())
     monkeypatch.setattr(worker.asyncio, "wait_for", immediate_timeout)
 
     asyncio.run(worker.worker_loop(stop, worker_id="worker-periodic-recovery"))
