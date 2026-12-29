@@ -47,6 +47,14 @@ def recovery_interval_seconds() -> int:
     return max(15, min(300, configured))
 
 
+def _safe_record_worker_heartbeat(worker_id: str, status: str) -> None:
+    """Best-effort idle/stopping telemetry; never mask job outcome during cleanup."""
+    try:
+        record_worker_heartbeat(worker_id, status)
+    except Exception:
+        logger.exception("Could not record Auto Studio worker %s heartbeat", status)
+
+
 async def worker_loop(stop: asyncio.Event, worker_id: str | None = None) -> None:
     worker_id = worker_id or str(uuid4())
     poll_seconds, lease_seconds = worker_settings()
@@ -66,7 +74,7 @@ async def worker_loop(stop: asyncio.Event, worker_id: str | None = None) -> None
             next_recovery_at = time.monotonic() + recovery_interval
         job = claim_next_auto_job(worker_id, lease_seconds=lease_seconds)
         if job is None:
-            record_worker_heartbeat(worker_id, "idle")
+            _safe_record_worker_heartbeat(worker_id, "idle")
             try:
                 await asyncio.wait_for(stop.wait(), timeout=poll_seconds)
             except asyncio.TimeoutError:
@@ -127,8 +135,8 @@ async def worker_loop(stop: asyncio.Event, worker_id: str | None = None) -> None
                     # worker loop. Production was already stopped when the
                     # heartbeat task completed before the job task.
                     logger.exception("Auto Studio worker background task failed")
-            record_worker_heartbeat(worker_id, "idle")
-    record_worker_heartbeat(worker_id, "stopping")
+            _safe_record_worker_heartbeat(worker_id, "idle")
+    _safe_record_worker_heartbeat(worker_id, "stopping")
     logger.info("Auto Studio worker %s stopped", worker_id)
 
 
