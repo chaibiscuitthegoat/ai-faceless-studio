@@ -4,6 +4,12 @@ This checklist is the release gate for a real public deployment. Repository CI p
 
 Owner handoff: start with [PRODUCTION_OWNER_QUICKSTART.md](PRODUCTION_OWNER_QUICKSTART.md), then follow [PRODUCTION_OWNER_RUNBOOK.md](PRODUCTION_OWNER_RUNBOOK.md). Do not mark a gate complete without real-environment evidence. The current repository audit is in [FINAL_READINESS_AUDIT.md](FINAL_READINESS_AUDIT.md).
 
+## Current repository verification (2026-12-29)
+
+- Latest completed CI run: [#863](https://github.com/chaibiscuitthegoat/ai-faceless-studio/actions/runs/52448806308) — API (305 tests), web production build, deployment configuration and container build all passed.
+- This is repository-level evidence only. All infrastructure, credentials, live-service, backup/restore, provider and real-device checks below remain unchecked until the authorized owner records actual results.
+- Payments remain offline; do not enable checkout or paid activation.
+
 ## 1. Infrastructure owner
 
 - [ ] An authorized account owner has selected and provisioned the production host.
