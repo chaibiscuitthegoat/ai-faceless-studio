@@ -978,6 +978,9 @@ async def update_entitlement_plan_limits(payload: PlanLimitUpdate,
 @app.post("/api/admin/entitlements/activate-paid", tags=["admin-entitlements"])
 async def admin_activate_paid_plan(payload: PaidPlanActivation,
         _: None = Depends(require_entitlement_admin)):
+    # Defense in depth: manual activation is unavailable while the cash system is offline.
+    if os.getenv("STUDIO_PAYMENTS_ENABLED", "false").strip().lower() != "true":
+        raise HTTPException(status_code=503, detail="Paid activation is offline. No payment can be accepted or used to unlock PRO.")
     # Privileged operation: an administrator attests that payment was verified externally.
     return entitlements.activate_paid_plan(payload.owner_id, payload.plan, payload.payment_reference)
 
