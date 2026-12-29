@@ -934,7 +934,7 @@ class PaidPlanActivation(BaseModel):
     payment_reference: str = Field(min_length=4, max_length=200)
 
 
-def require_entitlement_admin(authorization: str | None):
+def require_entitlement_admin(authorization: str | None = Header(default=None, alias="Authorization")):
     configured = os.getenv("STUDIO_ADMIN_SECRET", "").strip()
     supplied = authorization.removeprefix("Bearer ").strip() if authorization else ""
     if not configured or not supplied or not hmac.compare_digest(configured, supplied):
@@ -970,16 +970,14 @@ async def read_entitlement_notification(notification_id: str, user: dict = Depen
 
 @app.put("/api/admin/entitlements/plan-limits", tags=["admin-entitlements"])
 async def update_entitlement_plan_limits(payload: PlanLimitUpdate,
-        authorization: str | None = Header(default=None, alias="Authorization")):
-    require_entitlement_admin(authorization)
+        _: None = Depends(require_entitlement_admin)):
     return entitlements.configure_plan(payload.plan, payload.video_limit,
         payload.period_days, payload.trial_days, payload.enabled)
 
 
 @app.post("/api/admin/entitlements/activate-paid", tags=["admin-entitlements"])
 async def admin_activate_paid_plan(payload: PaidPlanActivation,
-        authorization: str | None = Header(default=None, alias="Authorization")):
-    require_entitlement_admin(authorization)
+        _: None = Depends(require_entitlement_admin)):
     # Privileged operation: an administrator attests that payment was verified externally.
     return entitlements.activate_paid_plan(payload.owner_id, payload.plan, payload.payment_reference)
 
