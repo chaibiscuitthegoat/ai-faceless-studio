@@ -51,3 +51,17 @@ def test_private_render_asset_preview_and_download_are_available(tmp_path, monke
             assert download.headers["location"] == f"https://signed.example.test/{key}"
     finally:
         app.dependency_overrides.pop(require_user, None)
+
+
+
+def test_external_asset_download_rejects_cleartext_http(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "http-external-asset.db")
+    with TestClient(app) as client:
+        created = client.post("/api/assets", json={
+            "name": "Insecure external asset", "asset_type": "image",
+            "source_url": "http://example.com/image.png",
+        })
+        assert created.status_code == 201
+        asset_id = created.json()["asset"]["id"]
+        assert client.get(f"/api/assets/{asset_id}/preview").status_code == 404
+        assert client.get(f"/api/assets/{asset_id}/download", follow_redirects=False).status_code == 404
