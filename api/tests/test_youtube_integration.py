@@ -141,3 +141,27 @@ async def test_refresh_preserves_refresh_token_when_google_omits_rotation(monkey
     )
     assert token["access_token"] == "new-access"
     assert token["refresh_token"] == "long-lived-refresh"
+
+
+def test_oauth_state_rejects_owner_mismatch(monkeypatch):
+    configure(monkeypatch)
+    state = youtube._state("owner-123")
+    raw, signature = state.split(".", 1)
+    payload = __import__("json").loads(
+        __import__("base64").urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
+    )
+    state_hash = __import__("hashlib").sha256(state.encode()).hexdigest()
+    with storage.connect() as db:
+        db.execute(
+            "UPDATE youtube_oauth_states SET owner_id=? WHERE state_hash=?",
+            ("different-owner", state_hash),
+        )
+    with pytest.raises(ValueError, match="invalid, expired, or already used"):
+        youtube._verify_state(state)
+
+
+def test_short_oauth_state_secret_is_rejected(monkeypatch):
+    configure(monkeypatch)
+    monkeypatch.setenv("YOUTUBE_OAUTH_STATE_SECRET", "too-short")
+    with pytest.raises(youtube.YouTubeNotConfigured, match="at least 32 characters"):
+        youtube.authorization_url("owner-123")
