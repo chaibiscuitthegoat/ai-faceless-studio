@@ -449,3 +449,43 @@ def test_embedded_api_worker_uses_shared_lease_safe_worker_loop(monkeypatch):
 
     assert calls == [(False, "embedded-worker-test")]
 
+
+
+def test_worker_periodically_checks_for_stale_jobs_without_restart(monkeypatch):
+    recoveries = []
+    claims = {"count": 0}
+    monotonic_values = iter([0.0, 0.0, 31.0, 31.0])
+    stop = asyncio.Event()
+
+    def recover():
+        recoveries.append("checked")
+        return {"requeued_before_generation": 0, "interrupted_after_generation_started": 0}
+
+    def claim(_worker_id, *, lease_seconds):
+        claims["count"] += 1
+        if claims["count"] == 2:
+            stop.set()
+        return None
+
+    async def immediate_timeout(_awaitable, timeout):
+        raise asyncio.TimeoutError
+
+    monkeypatch.setattr(worker, "recover_stale_auto_jobs", recover)
+    monkeypatch.setattr(worker, "claim_next_auto_job", claim)
+    monkeypatch.setattr(worker, "record_worker_heartbeat", lambda *args, **kwargs: None)
+    monkeypatch.setattr(worker.time, "monotonic", lambda: next(monotonic_values))
+    monkeypatch.setattr(worker.asyncio, "wait_for", immediate_timeout)
+
+    asyncio.run(worker.worker_loop(stop, worker_id="worker-periodic-recovery"))
+
+    assert recoveries == ["checked", "checked"]
+    assert claims["count"] == 2
+
+
+def test_worker_recovery_interval_is_bounded(monkeypatch):
+    monkeypatch.setenv("AUTO_STUDIO_WORKER_RECOVERY_INTERVAL_SECONDS", "1")
+    assert worker.recovery_interval_seconds() == 15
+    monkeypatch.setenv("AUTO_STUDIO_WORKER_RECOVERY_INTERVAL_SECONDS", "9999")
+    assert worker.recovery_interval_seconds() == 300
+    monkeypatch.setenv("AUTO_STUDIO_WORKER_RECOVERY_INTERVAL_SECONDS", "invalid")
+    assert worker.recovery_interval_seconds() == 30
