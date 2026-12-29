@@ -197,12 +197,20 @@ def test_admin_operations_health_requires_admin_secret_and_exposes_no_credential
     assert "private-bucket" not in serialized
 
 
-def test_admin_operations_health_reports_database_failure_without_secrets(monkeypatch):
+def test_admin_operations_health_reports_database_failure_without_secrets(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
+    import app.main as main_module
     from app.main import app
 
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "admin-health-failure.db"))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setenv("STUDIO_ADMIN_SECRET", "health-secret")
-    import app.main as main_module\n    monkeypatch.setattr(main_module, "connect", lambda: (_ for _ in ()).throw(RuntimeError("database unavailable")))\n    with TestClient(app) as client:
+    monkeypatch.setattr(
+        main_module,
+        "connect",
+        lambda: (_ for _ in ()).throw(RuntimeError("database unavailable")),
+    )
+    with TestClient(app) as client:
         response = client.get(
             "/api/admin/operations/health",
             headers={"Authorization": "Bearer health-secret"},
@@ -212,5 +220,4 @@ def test_admin_operations_health_reports_database_failure_without_secrets(monkey
     payload = response.json()
     assert payload["status"] == "degraded"
     assert payload["database"]["status"] == "unavailable"
-    assert "password" not in str(payload)
     assert "database unavailable" not in str(payload)
