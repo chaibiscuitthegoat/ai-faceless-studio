@@ -89,11 +89,11 @@ To restore, first stop API and worker writes, then supply the exact dump path an
 
 ```bash
 docker compose stop api worker
-bash scripts/restore-postgres.sh backups/ai-faceless-studio-YYYYMMDDTHHMMSSZ.dump --confirm
+bash scripts/restore-postgres.sh backups/ai-faceless-studio-YYYYMMDDTHHMMSSZ.dump --confirm --confirm-target-db ai_faceless_studio
 docker compose up -d api worker
 ```
 
-Restore verifies the adjacent checksum and uses PostgreSQL custom-format restore with clean/if-exists options. It changes the configured database and can replace existing objects; only use a trusted backup during a planned recovery window. Verify API health, application records and media references before reopening traffic. The scripts do not upload backups off-host, encrypt backup files, schedule jobs, or prove a successful recovery test; configure those operational controls separately.
+Restore requires an explicit target database name, verifies that it matches the configured PostgreSQL database, refuses to run while API or worker containers are running, verifies the checksum, and validates the archive before changing data. It uses PostgreSQL custom-format restore with clean/if-exists options and can replace existing objects; only use a trusted backup during a planned recovery window. Stop API and worker first, confirm the database name carefully, and rehearse the exact procedure against a separate staging database before production recovery. Verify API health, application records and media references before reopening traffic. The scripts do not upload backups off-host, encrypt backup files, schedule jobs, or prove a successful recovery test; configure those operational controls separately.
 
 Back up PostgreSQL regularly and test restoration. Configure external TLS termination, firewall rules, domain routing, log retention, alerting, object-storage lifecycle/backup policies, and secret rotation before public launch. Do not expose PostgreSQL publicly.
 
