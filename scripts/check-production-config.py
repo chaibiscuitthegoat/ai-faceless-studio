@@ -81,7 +81,7 @@ def normalized_url(value: str) -> str:
     return value.strip().rstrip("/").lower()
 
 
-def validate(root_env: dict[str, str], api_env: dict[str, str]) -> tuple[list[str], list[str]]:
+def validate(root_env: dict[str, str], api_env: dict[str, str], *, strict_production: bool = False) -> tuple[list[str], list[str]]:
     errors: list[str] = []
     warnings: list[str] = []
 
@@ -156,6 +156,9 @@ def validate(root_env: dict[str, str], api_env: dict[str, str]) -> tuple[list[st
     elif not any(storage_present):
         warnings.append("Private media storage is not configured; generated media will not have durable private archival.")
 
+    if strict_production and not all(storage_present):
+        errors.append("Strict production preflight requires complete private S3 storage configuration")
+
     storage_endpoint = api_env.get("S3_ENDPOINT_URL")
     if usable(storage_endpoint) and not https_url(storage_endpoint):
         errors.append("S3_ENDPOINT_URL must be an HTTPS URL with a hostname (no credentials)")
@@ -177,6 +180,21 @@ def validate(root_env: dict[str, str], api_env: dict[str, str]) -> tuple[list[st
         if usable(domain) and redirect.hostname and redirect.hostname.lower() != domain.lower():
             errors.append("GOOGLE_REDIRECT_URI hostname must match APP_DOMAIN")
 
+    payment_flag = api_env.get("STUDIO_PAYMENTS_ENABLED", "false").strip().lower()
+    if payment_flag not in {"true", "false"}:
+        errors.append("STUDIO_PAYMENTS_ENABLED must be either true or false")
+    elif payment_flag == "true":
+        errors.append("STUDIO_PAYMENTS_ENABLED must remain false; no verified merchant checkout/webhook integration is configured")
+
+    admin_secret = api_env.get("STUDIO_ADMIN_SECRET", "")
+    if usable(admin_secret) and len(admin_secret) < 32:
+        errors.append("STUDIO_ADMIN_SECRET must contain at least 32 characters")
+    elif not usable(admin_secret):
+        if strict_production:
+            errors.append("Strict production preflight requires a unique STUDIO_ADMIN_SECRET of at least 32 characters")
+        else:
+            warnings.append("STUDIO_ADMIN_SECRET is not configured; protected operator endpoints will remain unavailable.")
+
     if api_env.get("AUTO_STUDIO_GENERATION_ENABLED", "false").strip().lower() == "true":
         warnings.append("Auto Studio provider generation is enabled; confirm the account owner's billing approval before deployment.")
     else:
@@ -189,6 +207,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root-env", type=Path, default=Path(".env"))
     parser.add_argument("--api-env", type=Path, default=Path("api/.env"))
+    parser.add_argument("--strict-production", action="store_true", help="require private storage and an admin secret for a production deployment")
     args = parser.parse_args()
 
     for path in (args.root_env, args.api_env):
@@ -201,7 +220,7 @@ def main() -> int:
         print(f"ERROR: could not safely read environment configuration ({type(exc).__name__}).")
         return 1
 
-    errors, warnings = validate(root_env, api_env)
+    errors, warnings = validate(root_env, api_env, strict_production=args.strict_production)
     for warning in warnings:
         print(f"WARNING: {warning}")
     for error in errors:
