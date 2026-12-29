@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from app import storage, youtube_monitoring
+from app import storage, youtube_monitoring, youtube_integration as youtube
 
 
 def use_temp_db(monkeypatch, tmp_path):
@@ -19,7 +19,8 @@ def test_monitoring_requires_connected_channel_for_opt_in(monkeypatch, tmp_path)
 
 def test_monitoring_is_opt_in_and_owner_scoped(monkeypatch, tmp_path):
     use_temp_db(monkeypatch, tmp_path)
-    monkeypatch.setattr(youtube_monitoring.youtube, "status", lambda owner: {"connected": True})
+    monkeypatch.setenv("YOUTUBE_TOKEN_ENCRYPTION_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+    youtube._save("owner-a", {"access_token": "test-token"}, {"id": "channel-a", "title": "Channel A"})
     assert youtube_monitoring.set_enabled("owner-a", True)["enabled"] is True
     assert youtube_monitoring.settings("owner-b")["enabled"] is False
 
