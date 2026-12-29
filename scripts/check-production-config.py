@@ -156,6 +156,11 @@ def validate(root_env: dict[str, str], api_env: dict[str, str]) -> tuple[list[st
     elif not any(storage_present):
         warnings.append("Private media storage is not configured; generated media will not have durable private archival.")
 
+    storage_endpoint = api_env.get("S3_ENDPOINT_URL")
+    if usable(storage_endpoint) and not https_url(storage_endpoint):
+        errors.append("S3_ENDPOINT_URL must be an HTTPS URL with a hostname (no credentials)")
+
+
     google_keys = ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI",
                    "YOUTUBE_TOKEN_ENCRYPTION_KEY", "YOUTUBE_OAUTH_STATE_SECRET")
     google_present = [usable(api_env.get(key)) for key in google_keys]
@@ -165,6 +170,12 @@ def validate(root_env: dict[str, str], api_env: dict[str, str]) -> tuple[list[st
         warnings.append("YouTube channel OAuth is not configured; channel intelligence cannot connect to a real channel.")
     elif not https_url(api_env.get("GOOGLE_REDIRECT_URI")):
         errors.append("GOOGLE_REDIRECT_URI must use HTTPS in production")
+    else:
+        redirect = urlsplit(api_env["GOOGLE_REDIRECT_URI"].strip())
+        if redirect.path != "/api/youtube/oauth/callback" or redirect.query or redirect.fragment:
+            errors.append("GOOGLE_REDIRECT_URI must use the exact /api/youtube/oauth/callback path without query or fragment")
+        if usable(domain) and redirect.hostname and redirect.hostname.lower() != domain.lower():
+            errors.append("GOOGLE_REDIRECT_URI hostname must match APP_DOMAIN")
 
     if api_env.get("AUTO_STUDIO_GENERATION_ENABLED", "false").strip().lower() == "true":
         warnings.append("Auto Studio provider generation is enabled; confirm the account owner's billing approval before deployment.")
