@@ -109,3 +109,8 @@ python3 scripts/audit-postgres-backups.py --max-age-hours 24
 ```
 
 Adjust the freshness threshold to the approved recovery-point objective. Alert on any non-zero exit status and investigate missing checksums, invalid archives, stale backups or missing local tooling. The audit is read-only and does not prove restore success; retain encrypted off-host copies and perform restore rehearsals against a separate staging database. A bounded scan using `--max-backups` does not inspect older backup generations.
+
+
+## YouTube OAuth key handling
+
+YouTube OAuth tokens are encrypted in the application database with `YOUTUBE_TOKEN_ENCRYPTION_KEY`. Keep that key in the server's secret manager, separate from the database and backups; never commit it, expose it as a browser variable, or paste it into chat. Losing the key makes existing encrypted channel tokens unreadable and requires affected channel owners to reconnect. Replacing the key without first re-encrypting existing rows also makes those tokens unreadable. For planned rotation, use a reviewed maintenance procedure that decrypts and re-encrypts every connection row with controlled old/new keys, verifies all rows, then switches the active key; do not simply replace the environment value. The current app does not provide an automated key-rotation command. Disconnect removes the owner's stored encrypted token and channel connection record. Google OAuth remains read-only; publishing is not enabled.
