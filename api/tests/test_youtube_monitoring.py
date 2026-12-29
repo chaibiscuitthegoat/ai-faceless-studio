@@ -28,7 +28,8 @@ def test_monitoring_is_opt_in_and_owner_scoped(monkeypatch, tmp_path):
 def test_daily_runner_only_processes_opted_in_channel_and_is_daily(monkeypatch, tmp_path):
     use_temp_db(monkeypatch, tmp_path)
     monkeypatch.setenv("YOUTUBE_MONITOR_CRON_SECRET", "scheduler-secret")
-    monkeypatch.setattr(youtube_monitoring.youtube, "status", lambda owner: {"connected": True})
+    monkeypatch.setenv("YOUTUBE_TOKEN_ENCRYPTION_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+    youtube._save("owner-a", {"access_token": "test-token"}, {"id": "channel-a", "title": "Channel A"})
     youtube_monitoring.set_enabled("owner-a", True)
     youtube_monitoring.set_enabled("owner-b", False)
     calls = []
