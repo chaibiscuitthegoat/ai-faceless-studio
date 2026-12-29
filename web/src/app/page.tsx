@@ -190,8 +190,12 @@ export default function Home() {
   const [youtubeStrategy, setYoutubeStrategy] = useState<string>("");
   const [youtubeTitleTopic, setYoutubeTitleTopic] = useState("");
   const [youtubeTitleIdeas, setYoutubeTitleIdeas] = useState("");
+  const [entitlement, setEntitlement] = useState<any>(null);
+  const [entitlementNotifications, setEntitlementNotifications] = useState<any[]>([]);
+  const [entitlementBusy, setEntitlementBusy] = useState(false);
   useEffect(() => {
     if (active === "YouTube Intelligence" && userId) void loadYouTubeStatus();
+    if (active === "Plans & Usage" && userId) void loadEntitlements();
   }, [active, userId]);
 
   useEffect(() => {
@@ -208,8 +212,43 @@ export default function Home() {
     }
   }, []);
 
-  const nav = [{label:"Overview",icon:Compass},{label:"Auto Studio",icon:WandSparkles},{label:"YouTube Intelligence",icon:Youtube},{label:"Production Pipeline",icon:ListChecks},{label:"Chat Studio",icon:Mic2},{label:"AI Director",icon:Sparkles},{label:"Image Studio",icon:Image}, {label:"Design Studio",icon:Layers3},{label:"Storyboard Studio",icon:Clapperboard},{label:"Audio Studio",icon:AudioLines},{label:"Animation Studio",icon:WandSparkles}, {label:"Video Studio",icon:Clapperboard},{label:"Character Studio",icon:UserRound},{label:"World Studio",icon:Globe2},{label:"My Projects",icon:FolderOpen},{label:"My Assets",icon:Image},{label:"Studios",icon:Layers3}];
+  const nav = [{label:"Overview",icon:Compass},{label:"Auto Studio",icon:WandSparkles},{label:"Plans & Usage",icon:Sparkles},{label:"YouTube Intelligence",icon:Youtube},{label:"Production Pipeline",icon:ListChecks},{label:"Chat Studio",icon:Mic2},{label:"AI Director",icon:Sparkles},{label:"Image Studio",icon:Image}, {label:"Design Studio",icon:Layers3},{label:"Storyboard Studio",icon:Clapperboard},{label:"Audio Studio",icon:AudioLines},{label:"Animation Studio",icon:WandSparkles}, {label:"Video Studio",icon:Clapperboard},{label:"Character Studio",icon:UserRound},{label:"World Studio",icon:Globe2},{label:"My Projects",icon:FolderOpen},{label:"My Assets",icon:Image},{label:"Studios",icon:Layers3}];
 
+
+  async function loadEntitlements() {
+    try {
+      const [statusResponse, notificationsResponse] = await Promise.all([
+        apiFetch(API + "/api/entitlements"),
+        apiFetch(API + "/api/entitlements/notifications"),
+      ]);
+      const status = await statusResponse.json();
+      const notifications = await notificationsResponse.json();
+      if (!statusResponse.ok) throw new Error(status.detail || "Could not load plan usage.");
+      setEntitlement(status);
+      setEntitlementNotifications(notifications.notifications || []);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not load plan usage.");
+    }
+  }
+
+  async function submitEntitlementAction(path: string, body?: Record<string, string>) {
+    setEntitlementBusy(true);
+    try {
+      const response = await apiFetch(API + path, {
+        method: "POST",
+        headers: body ? { "Content-Type": "application/json" } : undefined,
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : result.detail?.message || "Could not update your plan.");
+      setNotice(result.message || "Plan updated.");
+      await loadEntitlements();
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not update your plan.");
+    } finally {
+      setEntitlementBusy(false);
+    }
+  }
 
   async function loadYouTubeStatus() {
     try {
@@ -1115,6 +1154,21 @@ export default function Home() {
           {!supabase && <p className="auth-message">Supabase is not configured yet. Add the two public web environment variables to enable sign-in.</p>}
         </section>
         
+        {active === "Plans & Usage" && <section className="idea-panel production-panel">
+          <div className="panel-top"><div><span className="eyebrow">MEMBERSHIP</span><h2>Plans & usage</h2><p>Three free videos per 30-day period. Trials are optional and never convert into paid subscriptions automatically.</p></div><button className="secondary-button" onClick={() => void loadEntitlements()} disabled={entitlementBusy}>Refresh</button></div>
+          {entitlement && <div className="production-board-fields">
+            <div><span className="eyebrow">CURRENT PLAN</span><h3>{entitlement.plan_label}</h3></div>
+            <div><span className="eyebrow">VIDEOS USED</span><h3>{entitlement.videos_used} / {entitlement.video_limit ?? "Configured quota"}</h3></div>
+            <div><span className="eyebrow">REMAINING</span><h3>{entitlement.videos_remaining ?? "—"}</h3></div>
+            <div><span className="eyebrow">RENEWAL / END</span><h3>{entitlement.period_ends_at ? new Date(entitlement.period_ends_at).toLocaleDateString() : "—"}</h3></div>
+          </div>}
+          <div className="plan-grid">
+            <article className="plan-card"><span className="eyebrow">OPTION 1</span><h3>Trial</h3><p>7 days of PRO access, only when you choose to start it. Returns to Free automatically; no charge.</p><strong>7 days</strong><button className="primary-button" disabled={entitlementBusy || !entitlement?.trial_eligible || entitlement?.plan === "trial"} onClick={() => void submitEntitlementAction("/api/entitlements/trial/accept")}>{entitlement?.trial_eligible ? "Start optional trial" : "Trial already used"}</button></article>
+            {(["jupiter","saturn","neptune"] as const).map((plan, index) => <article className="plan-card" key={plan}><span className="eyebrow">OPTION {index + 2}</span><h3>{plan[0].toUpperCase()+plan.slice(1)}</h3><p>Paid PRO tier. Video allowance and pricing are set by the studio administrator.</p><strong>{entitlement?.plan === plan ? "Active" : "Quota set by admin"}</strong><button className="secondary-button" disabled={entitlementBusy || entitlement?.plan === plan} onClick={() => void submitEntitlementAction("/api/entitlements/upgrade-request", {plan})}>Request upgrade</button></article>)}
+          </div>
+          <p className="plan-footnote">No automatic billing is enabled. Upgrade requests do not charge you or unlock paid features. Paid access requires administrator-confirmed, verified payment. Payment processing is not connected yet.</p>
+          <div className="analytics-breakdown"><strong>Account notifications</strong>{entitlementNotifications.length ? entitlementNotifications.map((item:any) => <div key={item.id}><span>{item.title}</span><span>{item.message}</span></div>) : <p>No plan notifications yet.</p>}</div>
+        </section>}
         {active === "YouTube Intelligence" && <section className="idea-panel production-panel">
           <div className="panel-top"><div><span className="eyebrow">CHANNEL INTELLIGENCE</span><h2>Your YouTube channel, understood by your AI studio.</h2><p>Connect your channel to review recent uploads, track available analytics, research public topic trends, and generate original titles in your channel's style.</p></div><div className="sparkle-icon"><Youtube size={21}/></div></div>
           <div className="image-provider-row"><span className="module-status">{youtubeStatus?.connected ? "CHANNEL CONNECTED · READ ONLY" : "CHANNEL NOT CONNECTED"}</span><span className="subhead">No upload, edit, comment, or delete permissions are requested.</span></div>
