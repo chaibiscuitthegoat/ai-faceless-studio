@@ -164,7 +164,7 @@ def reserve_video(owner_id: str, job_id: str, idempotency_key: str | None = None
             _notify(db, owner_id, "limit_reached", "You've reached your video limit",
                     "Your current plan allowance is used. You can request a plan upgrade; no automatic payment or charge will occur.")
             limit_error = {"code": "VIDEO_LIMIT_REACHED",
-                "message": "Your video allowance is used for this period.",
+                "message": "Your video allowance is used for this period. Visit Plans & Usage to start the optional 7-day Trial or request a paid tier.",
                 "plan": account["plan"], "videos_used": used, "video_limit": limit,
                 "upgrade_options": ["trial", "jupiter", "saturn", "neptune"]}
         else:
