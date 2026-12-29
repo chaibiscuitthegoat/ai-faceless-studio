@@ -32,9 +32,13 @@ class BackupRestoreScriptTests(unittest.TestCase):
     def test_restore_requires_explicit_confirmation_and_checksum(self):
         source = RESTORE.read_text(encoding="utf-8")
         self.assertIn('"--confirm"', source)
+        self.assertIn('"--confirm-target-db"', source)
+        self.assertIn("configured_database", source)
+        self.assertIn("Refusing restore: stop the $service service first", source)
+        self.assertIn("pg_restore --list", source)
         self.assertIn('sha256sum --check', source)
         self.assertIn("pg_restore --clean --if-exists", source)
-        self.assertIn("Stop API and worker services first", source)
+        self.assertIn("Refusing restore: stop the $service service first", source)
 
     def test_restore_rejects_missing_or_empty_backup(self):
         source = RESTORE.read_text(encoding="utf-8")
