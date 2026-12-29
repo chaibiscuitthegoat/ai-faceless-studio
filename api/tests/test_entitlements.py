@@ -113,3 +113,23 @@ def test_idempotent_reservation_does_not_consume_an_extra_video(tmp_path, monkey
     assert replay["job_id"] == "idempotent-job-1"
     assert replay["idempotent"] is True
     assert entitlements.status(owner)["videos_used"] == 1
+
+
+def test_video_studio_reservations_count_without_auto_studio_jobs(tmp_path, monkeypatch):
+    setup_db(tmp_path, monkeypatch)
+    owner = "video-studio-owner"
+    for index in range(3):
+        entitlements.reserve_video(owner, f"provider-task-reservation-{index}")
+    assert entitlements.status(owner)["videos_used"] == 3
+    with pytest.raises(HTTPException) as error:
+        entitlements.reserve_video(owner, "provider-task-reservation-over-limit")
+    assert error.value.status_code == 402
+
+
+def test_releasing_provider_rejection_restores_quota(tmp_path, monkeypatch):
+    setup_db(tmp_path, monkeypatch)
+    owner = "provider-rejected-owner"
+    entitlements.reserve_video(owner, "rejected-task")
+    assert entitlements.status(owner)["videos_used"] == 1
+    entitlements.release_video_reservation(owner, "rejected-task")
+    assert entitlements.status(owner)["videos_used"] == 0
