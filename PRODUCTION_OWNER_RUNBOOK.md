@@ -90,7 +90,7 @@ Payments remain offline until a properly approved merchant account and a server-
 
 ### 8. Backups, rollback and incident response
 
-Create a PostgreSQL backup using `bash scripts/backup-postgres.sh`, copy it to encrypted access-controlled off-host storage, and retain multiple generations. Test restore using a separate staging database before relying on it.
+Create a PostgreSQL backup using `bash scripts/backup-postgres.sh`, copy it to encrypted access-controlled off-host storage, and retain multiple generations. Test restore using a separate staging database before relying on it. The restore script requires `--confirm --confirm-target-db <exact-database-name>`, verifies the checksum and archive, checks that the target name matches the configured database, and refuses to run while API or worker containers are active.
 
 For a routine application rollback, deploy a previously reviewed commit/image and run the same health and smoke checks. Do not delete the PostgreSQL volume as a rollback shortcut. For data recovery, stop API/worker writes, follow `DEPLOYMENT.md` restore instructions, verify records and media references, then reopen traffic.
 
