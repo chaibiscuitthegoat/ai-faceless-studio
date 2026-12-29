@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import math
 import os
 import re
 import subprocess
@@ -30,7 +31,7 @@ def parse_args() -> argparse.Namespace:
         help="Optional cap on newest backup files inspected.",
     )
     args = parser.parse_args()
-    if args.max_age_hours is not None and args.max_age_hours <= 0:
+    if args.max_age_hours is not None and (not math.isfinite(args.max_age_hours) or args.max_age_hours <= 0):
         parser.error("--max-age-hours must be greater than zero")
     if args.max_backups is not None and args.max_backups <= 0:
         parser.error("--max-backups must be greater than zero")
