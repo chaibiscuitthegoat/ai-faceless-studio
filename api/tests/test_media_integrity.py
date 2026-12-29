@@ -68,3 +68,23 @@ def test_external_assets_are_ignored():
     )
     assert report["findings"] == []
     assert report["private_objects_checked"] == 0
+
+
+def test_storage_permission_or_outage_errors_propagate_instead_of_becoming_missing_objects():
+    def unavailable(_key):
+        raise RuntimeError("storage unavailable")
+
+    import pytest
+    with pytest.raises(RuntimeError, match="storage unavailable"):
+        audit_private_assets([_asset()], "private-bucket", unavailable)
+
+
+def test_audit_rejects_backslash_storage_keys_without_storage_calls():
+    calls = []
+    report = audit_private_assets(
+        [_asset(key="projects/project-1\\\\videos/asset-1.mp4")],
+        "private-bucket",
+        lambda key: calls.append(key) or True,
+    )
+    assert report["findings"] == [{"asset_id": "asset-1", "issue": "invalid_storage_key"}]
+    assert calls == []
