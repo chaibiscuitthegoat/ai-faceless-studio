@@ -111,7 +111,7 @@ The Production Pipeline connects saved projects and media into a persistent prod
 
 ## Plans, usage limits and optional PRO trial
 
-The API enforces Auto Studio video quotas server-side. The default Free plan includes **3 videos per rolling 30-day period**. A signed-in user can explicitly start a **7-day Trial**; it is single-use, does not require payment details, and returns to Free at expiry without an automatic paid conversion. Trial and paid plan notifications are stored per account.
+The API enforces video-generation quotas server-side across Auto Studio, Video Studio and approved scene retries. The default Free plan includes **3 video submissions per 30-day period**; planning-only blueprints and rendering previously generated assets do not consume a video-generation allowance. A signed-in user can explicitly start a **7-day Trial**; it is single-use, does not require payment details, and returns to Free at expiry without an automatic paid conversion. Trial and paid plan notifications are stored per account.
 
 The Plans & Usage workspace offers four choices: **Trial, Jupiter, Saturn and Neptune**. Jupiter, Saturn and Neptune are paid-tier names only; their video limits and billing periods remain unconfigured until an administrator sets them. No prices are invented and no checkout, recurring billing or automatic charge is enabled.
 
