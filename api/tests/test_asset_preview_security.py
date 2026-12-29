@@ -127,3 +127,35 @@ def test_private_asset_key_must_match_its_project(tmp_path, monkeypatch):
             assert client.get(f"/api/assets/{asset_id}/download").status_code == 409
     finally:
         app.dependency_overrides.pop(require_user, None)
+
+
+
+def test_private_render_documents_can_be_downloaded(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    from app.auth import require_user
+    from app import main
+
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "private-render-document.db")
+    monkeypatch.setenv("S3_BUCKET", "private-media")
+    monkeypatch.setattr(main, "create_download_url", lambda key, *args: f"https://signed.example.test/{key}")
+    owner_id = "document-owner"
+    now = datetime.now(timezone.utc).isoformat()
+    storage.initialize()
+    storage.create_project("document-project", "Project", "Private", now, owner_id)
+    asset_id = "sound-design-doc"
+    key = f"projects/document-project/renders/{asset_id}.sound-design.json"
+    storage.create_asset({
+        "id": asset_id, "project_id": "document-project", "owner_id": owner_id,
+        "name": "Sound design cues", "asset_type": "document",
+        "source_url": f"s3://private-media/{key}", "provider": "test",
+        "prompt": "", "created_at": now,
+        "metadata": {"storage_key": key, "content_type": "application/json", "durable": True},
+    })
+    app.dependency_overrides[require_user] = lambda: {"sub": owner_id}
+    try:
+        with TestClient(app) as client:
+            response = client.get(f"/api/assets/{asset_id}/download", follow_redirects=False)
+            assert response.status_code == 307
+            assert response.headers["location"] == f"https://signed.example.test/{key}"
+    finally:
+        app.dependency_overrides.pop(require_user, None)
