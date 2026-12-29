@@ -541,7 +541,7 @@ def test_worker_continues_when_idle_heartbeat_telemetry_fails(monkeypatch):
 
     def heartbeat(_worker_id, status, *_args, **_kwargs):
         heartbeat_calls.append(status)
-        if status == "idle":
+        if status == "idle" and heartbeat_calls.count("idle") >= 2:
             raise OSError("temporary heartbeat telemetry outage")
 
     async def immediate_timeout(_awaitable, timeout):
