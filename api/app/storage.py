@@ -963,13 +963,13 @@ def get_owner_operations_summary(owner_id: str) -> dict[str, Any]:
     stale_count = int(stale_running["total"] or 0) if stale_running else 0
     alerts = []
     if counts["queued"] and active_count == 0:
-        alerts.append({"code": "worker_offline", "severity": "critical", "message": "Queued productions are waiting because no worker heartbeat is active."})
+        alerts.append({"code": "worker_offline", "severity": "critical", "message": "Queued productions are waiting because no worker heartbeat is active.", "recommended_action": "Check the worker process, deployment health, database connectivity, and worker logs before restarting it."})
     if oldest_queued is not None and oldest_queued >= 300:
-        alerts.append({"code": "queue_wait", "severity": "warning", "message": "The oldest queued production has been waiting for at least five minutes."})
+        alerts.append({"code": "queue_wait", "severity": "warning", "message": "The oldest queued production has been waiting for at least five minutes.", "recommended_action": "Check active worker capacity and provider availability; avoid submitting duplicate jobs."})
     if counts["queued"] >= 5:
-        alerts.append({"code": "queue_backlog", "severity": "warning", "message": "The queue has five or more productions waiting."})
+        alerts.append({"code": "queue_backlog", "severity": "warning", "message": "The queue has five or more productions waiting.", "recommended_action": "Review worker capacity and provider rate limits before increasing concurrency."})
     if stale_count:
-        alerts.append({"code": "expired_job_lease", "severity": "critical", "message": f"{stale_count} running production(s) have an expired or missing worker lease. Review before retrying."})
+        alerts.append({"code": "expired_job_lease", "severity": "critical", "message": f"{stale_count} running production(s) have an expired or missing worker lease. Review before retrying.", "recommended_action": "Inspect the production incident and provider task state before manually retrying; generation may already have started."})
     return {
         "jobs": counts,
         "total_jobs": sum(counts.values()),
