@@ -75,26 +75,28 @@ def _notify(db: Any, owner_id: str, kind: str, title: str, message: str) -> None
 
 def _ensure_account(db: Any, owner_id: str) -> dict:
     now = _now()
+    free_config = db.execute("SELECT period_days FROM entitlement_plan_limits WHERE plan='free'").fetchone()
+    free_period_days = int(free_config["period_days"]) if free_config else 30
     row = db.execute("SELECT * FROM entitlement_accounts WHERE owner_id=?", (owner_id,)).fetchone()
     if row is None:
         db.execute("""INSERT INTO entitlement_accounts
             (owner_id,plan,period_started_at,period_ends_at,updated_at)
             VALUES(?,?,?,?,?) ON CONFLICT(owner_id) DO NOTHING""",
-            (owner_id, "free", _iso(now), _iso(now + timedelta(days=30)), _iso(now)))
+            (owner_id, "free", _iso(now), _iso(now + timedelta(days=free_period_days)), _iso(now)))
         row = db.execute("SELECT * FROM entitlement_accounts WHERE owner_id=?", (owner_id,)).fetchone()
     account = dict(row)
     if account["plan"] == "trial" and account.get("trial_ends_at"):
         if datetime.fromisoformat(account["trial_ends_at"]) <= now:
             db.execute("""UPDATE entitlement_accounts SET plan='free',paid_active=0,
                 period_started_at=?,period_ends_at=?,updated_at=? WHERE owner_id=?""",
-                (_iso(now), _iso(now + timedelta(days=30)), _iso(now), owner_id))
+                (_iso(now), _iso(now + timedelta(days=free_period_days)), _iso(now), owner_id))
             _notify(db, owner_id, "trial_expired", "Your PRO trial has ended",
                     "Your account is now on the Free plan. Choose a paid plan only if you want to upgrade; no payment was taken.")
             account = dict(db.execute("SELECT * FROM entitlement_accounts WHERE owner_id=?", (owner_id,)).fetchone())
     elif datetime.fromisoformat(account["period_ends_at"]) <= now and account["plan"] in PAID_PLANS:
         db.execute("""UPDATE entitlement_accounts SET plan='free',paid_active=0,
             period_started_at=?,period_ends_at=?,updated_at=? WHERE owner_id=?""",
-            (_iso(now), _iso(now + timedelta(days=30)), _iso(now), owner_id))
+            (_iso(now), _iso(now + timedelta(days=free_period_days)), _iso(now), owner_id))
         _notify(db, owner_id, "paid_period_ended", "Your paid plan period has ended",
                 "Your account has returned to Free. No automatic renewal or charge was made.")
         account = dict(db.execute("SELECT * FROM entitlement_accounts WHERE owner_id=?", (owner_id,)).fetchone())
