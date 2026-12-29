@@ -3,18 +3,20 @@
 Audit date: 2026-12-29  
 Repository: `chaibiscuitthegoat/ai-faceless-studio`
 
-## Automated verification
+## Latest automated verification
 
-Latest completed CI run: [#854](https://github.com/chaibiscuitthegoat/ai-faceless-studio/actions/runs/52444104536)
+Latest completed CI run: [#863](https://github.com/chaibiscuitthegoat/ai-faceless-studio/actions/runs/52448806308)
 
-- API: passed — 305 tests.
-- Web: production build passed.
-- Deployment configuration: passed.
-- Container build: API, worker and web images built successfully.
+All four jobs passed:
 
-The API run has one non-blocking Starlette/httpx deprecation warning. The earlier test-harness un-awaited coroutine warnings were eliminated by commits `78ab93d` and `8ef89c0`. GitHub Actions also reports a Node.js 20 deprecation notice for the current checkout/setup actions; this did not fail the build.
+- **API:** passed — 305 tests.
+- **Web:** production build passed.
+- **Deployment configuration:** passed.
+- **Container build:** API, worker and web images built successfully.
 
-The dependency audit workflow is configured to run on dependency-file changes and weekly. This document does not assert that a fresh dependency-audit run is clean.
+The API test run has one non-blocking Starlette/httpx deprecation warning. The pytest-asyncio fixture-loop configuration warning was removed by explicitly setting `asyncio_default_fixture_loop_scope = function` in `api/pytest.ini`. The web CSS Autoprefixer warning was fixed by changing the unsupported mixed `align-items: end` value to `align-items: flex-end`; the later web build completed without that warning. Container builds may still print standard pip root-user notices; they do not fail the build.
+
+GitHub Actions uses the current v7 checkout, setup-python and setup-node actions. The dependency audit workflow is configured to run on dependency-file changes and weekly. This document does not claim that a fresh dependency-audit run is clean.
 
 ## Worker and recovery review
 
@@ -39,7 +41,7 @@ These are code/test findings, not proof of behavior against a live provider or p
 - Production preflight rejects browser-exposed secrets, malformed HTTPS origins, incomplete private-storage settings and weak admin secrets.
 - Private media URLs are short-lived; media integrity audit is read-only.
 - YouTube OAuth state is single-use, tokens are encrypted at rest, and disconnect disables monitoring and purges cached snapshots.
-- Payments remain OFFLINE. Keep `STUDIO_PAYMENTS_ENABLED=false`; no hosted checkout or verified signed payment webhook is implemented.
+- Payments remain **OFFLINE**. Keep `STUDIO_PAYMENTS_ENABLED=false`; no hosted checkout or verified signed payment webhook is implemented.
 - Auto Studio generation remains disabled until the authorized account owner approves provider costs and provisions credentials.
 
 ## Launch blockers requiring the authorized account owner
@@ -56,10 +58,14 @@ The repository is not deployed to public production. Before launch, the authoriz
 
 Do not put credentials, tokens or private URLs in the repository or chat. Do not bypass provider age or identity requirements.
 
+## Owner handoff
+
+The concise setup sequence is documented in [PRODUCTION_OWNER_QUICKSTART.md](PRODUCTION_OWNER_QUICKSTART.md). Follow it together with [PRODUCTION_OWNER_RUNBOOK.md](PRODUCTION_OWNER_RUNBOOK.md), and record real-environment evidence in [PRODUCTION_LAUNCH_CHECKLIST.md](PRODUCTION_LAUNCH_CHECKLIST.md). The checklist is a release gate; CI results must not be used to mark live infrastructure checks complete.
+
 ## Verdict
 
 **Code and CI readiness: strong; production launch: not yet approved.**
 
-The automated API, web, deployment-config and container checks all passed in run #854. The API suite passed 305 tests. The earlier coroutine warnings are cleared; only non-blocking dependency/tooling deprecation warnings remain. Worker recovery safeguards are covered by tests.
+CI run #863 passed the API suite (305 tests), web production build, deployment configuration checks and API/worker/web container build. The asyncio and CSS compatibility warnings addressed in this milestone no longer appear in their respective successful checks; one non-blocking Starlette/httpx deprecation warning remains in API tests. Worker recovery safeguards are covered by tests.
 
 Public production, real provider generation, private storage, live authentication, YouTube connection, backup restore and payments have not been verified in their real environments. Payments must remain offline. This audit is not a penetration test or a certification of production security.
