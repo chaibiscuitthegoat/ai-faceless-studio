@@ -133,3 +133,20 @@ def test_releasing_provider_rejection_restores_quota(tmp_path, monkeypatch):
     assert entitlements.status(owner)["videos_used"] == 1
     entitlements.release_video_reservation(owner, "rejected-task")
     assert entitlements.status(owner)["videos_used"] == 0
+
+
+def test_admin_paid_activation_endpoint_stays_offline_by_default(tmp_path, monkeypatch):
+    import asyncio
+    from app.main import PaidPlanActivation, admin_activate_paid_plan
+
+    setup_db(tmp_path, monkeypatch)
+    monkeypatch.delenv("STUDIO_PAYMENTS_ENABLED", raising=False)
+    payload = PaidPlanActivation(
+        owner_id="offline-owner",
+        plan="jupiter",
+        payment_reference="test-reference",
+    )
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(admin_activate_paid_plan(payload, None))
+    assert error.value.status_code == 503
+    assert entitlements.status("offline-owner")["plan"] == "free"
