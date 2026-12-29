@@ -181,7 +181,6 @@ def test_disconnect_prevents_later_snapshot_writes(monkeypatch):
     youtube._save("yt-owner", {"access_token": "token"}, {
         "id": "channel-1", "title": "Test Channel",
     })
-    monkeypatch.setattr(youtube_monitoring.youtube, "status", lambda owner: {"connected": True})
     youtube_monitoring.set_enabled("yt-owner", True)
     youtube.disconnect("yt-owner")
 
