@@ -65,3 +65,65 @@ def test_external_asset_download_rejects_cleartext_http(tmp_path, monkeypatch):
         asset_id = created.json()["asset"]["id"]
         assert client.get(f"/api/assets/{asset_id}/preview").status_code == 404
         assert client.get(f"/api/assets/{asset_id}/download", follow_redirects=False).status_code == 404
+
+
+
+def test_private_audio_asset_preview_and_download_are_supported(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    from app.auth import require_user
+    from app import main
+
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "private-audio-download.db")
+    monkeypatch.setenv("S3_BUCKET", "private-media")
+    monkeypatch.setattr(main, "create_download_url", lambda key, *args: f"https://signed.example.test/{key}")
+    owner_id = "audio-owner"
+    now = datetime.now(timezone.utc).isoformat()
+    storage.initialize()
+    asset_id = "private-audio-123"
+    key = f"projects/unassigned/audio/{asset_id}.mp3"
+    storage.create_asset({
+        "id": asset_id, "project_id": None, "owner_id": owner_id,
+        "name": "Private narration", "asset_type": "audio",
+        "source_url": f"s3://private-media/{key}", "provider": "test",
+        "prompt": "", "created_at": now,
+        "metadata": {"storage_key": key, "content_type": "audio/mpeg", "durable": True},
+    })
+    app.dependency_overrides[require_user] = lambda: {"sub": owner_id}
+    try:
+        with TestClient(app) as client:
+            preview = client.get(f"/api/assets/{asset_id}/preview")
+            assert preview.status_code == 200
+            assert preview.json() == {"url": f"https://signed.example.test/{key}", "expires_in": 300}
+            download = client.get(f"/api/assets/{asset_id}/download", follow_redirects=False)
+            assert download.status_code == 307
+            assert download.headers["location"] == f"https://signed.example.test/{key}"
+    finally:
+        app.dependency_overrides.pop(require_user, None)
+
+
+def test_private_asset_key_must_match_its_project(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    from app.auth import require_user
+
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "wrong-project-key.db")
+    monkeypatch.setenv("S3_BUCKET", "private-media")
+    owner_id = "project-owner"
+    now = datetime.now(timezone.utc).isoformat()
+    storage.initialize()
+    storage.create_project("project-owned", "Owned project", "Private", now, owner_id)
+    asset_id = "wrong-project-asset"
+    key = f"projects/another-project/images/{asset_id}.png"
+    storage.create_asset({
+        "id": asset_id, "project_id": "project-owned", "owner_id": owner_id,
+        "name": "Mismatched private asset", "asset_type": "image",
+        "source_url": f"s3://private-media/{key}", "provider": "test",
+        "prompt": "", "created_at": now,
+        "metadata": {"storage_key": key, "content_type": "image/png", "durable": True},
+    })
+    app.dependency_overrides[require_user] = lambda: {"sub": owner_id}
+    try:
+        with TestClient(app) as client:
+            assert client.get(f"/api/assets/{asset_id}/preview").status_code == 409
+            assert client.get(f"/api/assets/{asset_id}/download").status_code == 409
+    finally:
+        app.dependency_overrides.pop(require_user, None)
