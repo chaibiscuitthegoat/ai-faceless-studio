@@ -38,14 +38,19 @@ def settings(owner_id: str):
 
 def set_enabled(owner_id: str, enabled: bool):
     _ensure_table()
-    if enabled and not youtube.status(owner_id)["connected"]:
-        raise LookupError("Connect a YouTube channel before enabling scheduled monitoring.")
     now = datetime.now(timezone.utc).isoformat()
     with connect() as db:
-        db.execute("""INSERT INTO youtube_monitoring(owner_id,enabled,updated_at) VALUES(?,?,?)
-            ON CONFLICT(owner_id) DO UPDATE SET enabled=excluded.enabled, updated_at=excluded.updated_at,
-            last_error=CASE WHEN excluded.enabled=0 THEN NULL ELSE youtube_monitoring.last_error END""",
-            (owner_id, int(enabled), now))
+        # Enabling is conditional on a live connection in the same SQL statement.
+        # This closes the disconnect/enable race after any earlier UI status check.
+        cur = db.execute("""INSERT INTO youtube_monitoring(owner_id,enabled,updated_at)
+            SELECT ?,?,?
+            WHERE ?=0 OR EXISTS (SELECT 1 FROM youtube_connections WHERE owner_id=?)
+            ON CONFLICT(owner_id) DO UPDATE SET enabled=excluded.enabled,
+                updated_at=excluded.updated_at,
+                last_error=CASE WHEN excluded.enabled=0 THEN NULL ELSE youtube_monitoring.last_error END""",
+            (owner_id, int(enabled), now, int(not enabled), owner_id))
+        if enabled and cur.rowcount != 1:
+            raise LookupError("Connect a YouTube channel before enabling scheduled monitoring.")
     return settings(owner_id)
 
 
