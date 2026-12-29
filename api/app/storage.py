@@ -213,6 +213,12 @@ def initialize() -> None:
             thumbnail_url TEXT,
             connected_at TEXT NOT NULL
         )""")
+        db.execute("""CREATE TABLE IF NOT EXISTS youtube_oauth_states (
+            state_hash TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL,
+            expires_at INTEGER NOT NULL
+        )""")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_youtube_oauth_states_expiry ON youtube_oauth_states(expires_at)")
         db.execute("""CREATE TABLE IF NOT EXISTS worker_heartbeats (
             worker_id TEXT PRIMARY KEY,
             status TEXT NOT NULL,
@@ -1032,3 +1038,23 @@ def release_final_rebuild_lock(job_id: str, owner_id: str, lock_token: str) -> b
             (job_id, owner_id, lock_token),
         ).rowcount
     return bool(changed)
+
+
+def issue_youtube_oauth_state(state_hash: str, owner_id: str, expires_at: int, now: int) -> None:
+    """Persist one short-lived OAuth state nonce for single-use callback validation."""
+    with connect() as db:
+        db.execute("DELETE FROM youtube_oauth_states WHERE expires_at < ?", (now,))
+        db.execute(
+            "INSERT INTO youtube_oauth_states(state_hash, owner_id, expires_at) VALUES(?,?,?)",
+            (state_hash, owner_id, expires_at),
+        )
+
+
+def consume_youtube_oauth_state(state_hash: str, owner_id: str, now: int) -> bool:
+    """Atomically consume a valid state; replayed or expired states fail."""
+    with connect() as db:
+        result = db.execute(
+            "DELETE FROM youtube_oauth_states WHERE state_hash=? AND owner_id=? AND expires_at>=?",
+            (state_hash, owner_id, now),
+        )
+        return result.rowcount == 1
