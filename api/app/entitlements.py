@@ -175,7 +175,7 @@ def accept_trial(owner_id: str) -> dict:
             (_iso(now), _iso(end), _iso(now), _iso(end), _iso(now), owner_id))
         _notify(db, owner_id, "trial_started", "Your 7-day PRO trial has started",
                 "Your optional trial is active. It will end automatically and return to Free; it will not convert to a paid plan.")
-        return status(owner_id)
+    return status(owner_id)
 
 
 def request_upgrade(owner_id: str, plan: str) -> dict:
