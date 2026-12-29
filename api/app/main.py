@@ -357,25 +357,21 @@ def validated_private_storage_key(asset: dict) -> str | None:
     parts = str(key).split("/")
     filename = parts[-1] if parts else ""
     asset_type = asset.get("asset_type")
-    allowed_directories = {
-        "image": {"images"},
-        "video": {"videos", "renders"},
-        "audio": {"audio"},
-    }
-    allowed_extensions = {
-        "images": {"png", "jpg", "webp"},
-        "videos": {"mp4"},
-        "renders": {"mp4"},
-        "audio": {"mp3", "wav", "ogg", "aac", "flac"},
+    allowed_paths = {
+        "image": {"images": {"png", "jpg", "webp"}},
+        "video": {"videos": {"mp4"}, "renders": {"mp4"}},
+        "audio": {"audio": {"mp3", "wav", "ogg", "aac", "flac"}},
+        "document": {"renders": {"srt", "json"}},
     }
     expected_project = str(asset.get("project_id") or "unassigned")
+    allowed_extensions = allowed_paths.get(asset_type, {}).get(parts[2], set()) if len(parts) == 4 else set()
     valid = (
         len(parts) == 4
         and parts[0] == "projects"
         and parts[1] == expected_project
-        and parts[2] in allowed_directories.get(asset_type, set())
+        and bool(allowed_extensions)
         and filename.startswith(str(asset.get("id", "")) + ".")
-        and filename.rsplit(".", 1)[-1] in allowed_extensions.get(parts[2], set())
+        and filename.rsplit(".", 1)[-1] in allowed_extensions
         and asset.get("source_url") == f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}"
     )
     if not valid:
