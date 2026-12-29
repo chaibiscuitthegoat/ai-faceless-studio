@@ -356,15 +356,26 @@ def validated_private_storage_key(asset: dict) -> str | None:
         return None
     parts = str(key).split("/")
     filename = parts[-1] if parts else ""
+    asset_type = asset.get("asset_type")
+    allowed_directories = {
+        "image": {"images"},
+        "video": {"videos", "renders"},
+        "audio": {"audio"},
+    }
+    allowed_extensions = {
+        "images": {"png", "jpg", "webp"},
+        "videos": {"mp4"},
+        "renders": {"mp4"},
+        "audio": {"mp3", "wav", "ogg", "aac", "flac"},
+    }
+    expected_project = str(asset.get("project_id") or "unassigned")
     valid = (
         len(parts) == 4
         and parts[0] == "projects"
-        and parts[1] not in {"", ".", ".."}
-        and parts[2] in {"images", "videos", "renders"}
+        and parts[1] == expected_project
+        and parts[2] in allowed_directories.get(asset_type, set())
         and filename.startswith(str(asset.get("id", "")) + ".")
-        and filename.rsplit(".", 1)[-1] in (
-            {"mp4"} if parts[2] in {"videos", "renders"} else {"png", "jpg", "webp"}
-        )
+        and filename.rsplit(".", 1)[-1] in allowed_extensions.get(parts[2], set())
         and asset.get("source_url") == f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}"
     )
     if not valid:
