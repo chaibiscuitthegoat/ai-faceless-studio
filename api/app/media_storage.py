@@ -6,6 +6,9 @@ import boto3
 from botocore.config import Config
 
 
+MAX_SIGNED_DOWNLOAD_TTL_SECONDS = 300
+
+
 class MediaStorageNotConfigured(Exception):
     pass
 
@@ -63,7 +66,11 @@ def upload_bytes(key: str, body: bytes, content_type: str) -> str:
     return key
 
 
-def create_download_url(key: str, expires_seconds: int = 300) -> str:
+def create_download_url(key: str, expires_seconds: int = MAX_SIGNED_DOWNLOAD_TTL_SECONDS) -> str:
+    if isinstance(expires_seconds, bool) or not isinstance(expires_seconds, int) or not 1 <= expires_seconds <= MAX_SIGNED_DOWNLOAD_TTL_SECONDS:
+        raise ValueError(f"Signed download URLs must expire within {MAX_SIGNED_DOWNLOAD_TTL_SECONDS} seconds.")
+    if not key or key.startswith("/") or ".." in key.split("/"):
+        raise ValueError("Invalid storage object key.")
     settings = _settings()
     if not storage_status()["configured"]:
         raise MediaStorageNotConfigured
