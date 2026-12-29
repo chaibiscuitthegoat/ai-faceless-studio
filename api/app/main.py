@@ -848,8 +848,9 @@ async def render_project_video(project_id: str, payload: VideoRenderRequest, use
         clips = [await asyncio.to_thread(download_bytes, key) for _, key in selected]
         narration = await asyncio.to_thread(download_bytes, audio_key, 200 * 1024 * 1024) if audio_key else None
         music = await asyncio.to_thread(download_bytes, music_key, 200 * 1024 * 1024) if music_key else None
-        from .video_render import VideoRenderError, render_video
+        from .video_render import VideoRenderError, render_video, validate_rendered_mp4
         rendered = await asyncio.to_thread(render_video, clips, payload.ratio, narration, None, music)
+        quality_report = await asyncio.to_thread(validate_rendered_mp4, rendered, len(clips))
         asset_id = str(uuid4())
         key = f"projects/{project_id}/renders/{asset_id}.mp4"
         await asyncio.to_thread(upload_bytes, key, rendered, "video/mp4")
@@ -861,11 +862,11 @@ async def render_project_video(project_id: str, payload: VideoRenderRequest, use
             "source_url": f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}",
             "provider": "studio-renderer", "prompt": "",
             "created_at": now,
-            "metadata": {"storage_key": key, "content_type": "video/mp4", "size_bytes": len(rendered), "durable": True, "rendered": True, "source_asset_ids": payload.asset_ids, "audio_asset_id": payload.audio_asset_id, "music_asset_id": payload.music_asset_id, "ratio": payload.ratio},
+            "metadata": {"storage_key": key, "content_type": "video/mp4", "size_bytes": len(rendered), "durable": True, "rendered": True, "quality_report": quality_report, "source_asset_ids": payload.asset_ids, "audio_asset_id": payload.audio_asset_id, "music_asset_id": payload.music_asset_id, "ratio": payload.ratio},
             "owner_id": owner_id,
         })
         download_url = await asyncio.to_thread(create_download_url, key)
-        return {"status": "completed", "asset": asset, "download_url": download_url, "size_bytes": len(rendered), "format": "mp4"}
+        return {"status": "completed", "asset": asset, "download_url": download_url, "size_bytes": len(rendered), "format": "mp4", "quality_report": quality_report}
     except MediaStorageNotConfigured as exc:
         raise HTTPException(status_code=503, detail="Private media storage is not configured correctly.") from exc
     except ValueError as exc:
