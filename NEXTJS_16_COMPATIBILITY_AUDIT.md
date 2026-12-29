@@ -62,5 +62,5 @@ This audit is repository inspection only. It does not prove runtime compatibilit
 ## Follow-up tracking and baseline CI
 
 - GitHub issue [#14 — Prepare the web lint toolchain before the Next.js 16 upgrade](https://github.com/chaibiscuitthegoat/ai-faceless-studio/issues/14) tracks the implementation acceptance criteria.
-- The audit documentation commit `6b6bd3ef39b86d4a1c4cb2538af15eec424cd483` passed CI run `52454410805` (run #877): API tests, web production build, deployment configuration and API/worker/web container build all completed successfully.
+- The audit documentation commit `6b6bd3ef39b86d4a1c4cb2538af15eec424cd483` passed CI run #877. The subsequent documentation commit `39888f26be32743bc3e930bf7e66951168c51194` also passed CI run `52459334854` (run #878): API tests, web `npm ci` + production build, deployment configuration and API/worker/web container build all completed successfully.
 - No dependency or lockfile edits were made during this follow-up. A package-manager execution environment is required to generate and verify a consistent npm lockfile; preserving the green baseline is safer than committing an untested dependency change.
