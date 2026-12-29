@@ -109,6 +109,24 @@ The Production Pipeline connects saved projects and media into a persistent prod
 - Endpoints: `GET /api/projects/{project_id}/production` and `PUT /api/projects/{project_id}/production`.
 - The timeline is a production tracker and export-preparation foundation. The separate Auto Studio workflow and authenticated render endpoints provide automated scene assembly and MP4 export; this board itself is not a full nonlinear multitrack editor.
 
+## Plans, usage limits and optional PRO trial
+
+The API enforces Auto Studio video quotas server-side. The default Free plan includes **3 videos per rolling 30-day period**. A signed-in user can explicitly start a **7-day Trial**; it is single-use, does not require payment details, and returns to Free at expiry without an automatic paid conversion. Trial and paid plan notifications are stored per account.
+
+The Plans & Usage workspace offers four choices: **Trial, Jupiter, Saturn and Neptune**. Jupiter, Saturn and Neptune are paid-tier names only; their video limits and billing periods remain unconfigured until an administrator sets them. No prices are invented and no checkout, recurring billing or automatic charge is enabled.
+
+Administrator configuration requires the API environment variable `STUDIO_ADMIN_SECRET` and a bearer token:
+- `PUT /api/admin/entitlements/plan-limits` — set a plan's `video_limit`, `period_days`, `trial_days` and `enabled`.
+- `POST /api/admin/entitlements/activate-paid` — manually activate a paid tier after an authorized administrator has independently verified payment and supplies its reference. This is an administrator attestation, not an integrated payment gateway.
+
+Authenticated user endpoints:
+- `GET /api/entitlements` — current tier and usage.
+- `POST /api/entitlements/trial/accept` — explicitly accept the optional trial.
+- `POST /api/entitlements/upgrade-request` — request Jupiter, Saturn or Neptune; this does not activate access or charge the user.
+- `GET /api/entitlements/notifications` — account plan notifications.
+
+Paid tier activation is deliberately unavailable to ordinary users. Configure a strong, private admin secret on the API host; never put it in browser environment variables. For any eventual payment gateway, use a server-side signed webhook and independently verify provider events before activating access. Account-owner/guardian approval is required before configuring commercial services or payment accounts.
+
 ## Current limitations and deployment boundary
 
 The repository contains substantial Auto Studio orchestration, scene generation adapters, private-media archival, FFmpeg final rendering, YouTube read-only channel intelligence, worker recovery, and production deployment tooling. These capabilities are configuration-dependent: they do not become live merely because their code and CI tests exist. A real deployment still needs owner-provisioned infrastructure, Supabase and private object-storage configuration, approved provider credentials, Google OAuth consent and channel authorization, and end-to-end validation against those services. YouTube publishing is not available. Character/world continuity is reference-guided and cannot guarantee identical generated characters or locations. Layer-based design editing, advanced clipping, and game-engine integrations remain outside the current shipped scope.
