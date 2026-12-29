@@ -46,25 +46,40 @@ def _fernet():
 
 def _state(owner_id: str):
     cfg = _config()
-    payload = {"sub": owner_id, "exp": int(time.time()) + 600, "nonce": secrets.token_urlsafe(18)}
+    now = int(time.time())
+    expires_at = now + 600
+    payload = {"sub": owner_id, "exp": expires_at, "nonce": secrets.token_urlsafe(24)}
     raw = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
     sig = hmac.new(cfg["YOUTUBE_OAUTH_STATE_SECRET"].encode(), raw.encode(), hashlib.sha256).hexdigest()
-    return raw + "." + sig
+    state = raw + "." + sig
+    state_hash = hashlib.sha256(state.encode()).hexdigest()
+    from .storage import issue_youtube_oauth_state
+    issue_youtube_oauth_state(state_hash, owner_id, expires_at, now)
+    return state
 
 
 def _verify_state(state: str):
     cfg = _config()
     try:
+        if not isinstance(state, str) or len(state) > 2048:
+            raise ValueError()
         raw, signature = state.split(".", 1)
         expected = hmac.new(cfg["YOUTUBE_OAUTH_STATE_SECRET"].encode(), raw.encode(), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(signature, expected):
             raise ValueError()
         payload = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
-        if int(payload["exp"]) < int(time.time()) or not payload.get("sub") or not payload.get("nonce"):
+        owner_id = payload.get("sub")
+        now = int(time.time())
+        if (not isinstance(owner_id, str) or not owner_id or int(payload["exp"]) < now
+                or not isinstance(payload.get("nonce"), str) or len(payload["nonce"]) < 16):
             raise ValueError()
-        return payload["sub"]
+        state_hash = hashlib.sha256(state.encode()).hexdigest()
+        from .storage import consume_youtube_oauth_state
+        if not consume_youtube_oauth_state(state_hash, owner_id, now):
+            raise ValueError()
+        return owner_id
     except Exception as exc:
-        raise ValueError("OAuth state is invalid or expired.") from exc
+        raise ValueError("OAuth state is invalid, expired, or already used.") from exc
 
 
 def _save(owner_id: str, token: dict, channel: dict):
