@@ -18,6 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, HttpUrl
 
 from .auth import require_user
+from .game_studio import router as game_studio_router
 from . import entitlements
 from . import youtube_integration as youtube
 from . import youtube_monitoring
@@ -72,6 +73,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="AI Faceless Studio API", version="0.3.0", lifespan=lifespan)
+app.include_router(game_studio_router)
 origins = [
     origin.strip()
     for origin in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",")

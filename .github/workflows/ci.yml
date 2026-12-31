@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/game-development-studio-workflow]
   pull_request:
     branches: [main, feat/story-studio-workflow]
 
@@ -38,6 +38,7 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
+      - run: node --experimental-strip-types --test tests/game-studio.test.mjs
       - run: npm run lint
       - run: npm run build
 
