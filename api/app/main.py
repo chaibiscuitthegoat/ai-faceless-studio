@@ -2,6 +2,7 @@ import os
 import hmac
 import json
 import asyncio
+import tempfile
 import base64
 import binascii
 from contextlib import asynccontextmanager
