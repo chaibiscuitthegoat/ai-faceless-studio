@@ -24,6 +24,7 @@ from . import youtube_insights
 from . import youtube_brain
 from . import youtube_content
 from .director import create_plan
+from .story_studio import generate_story
 from .chat_studio import provider_status as chat_provider_status, reply as chat_reply
 
 from .character_studio import create_character_profile, create_world_profile
@@ -551,6 +552,35 @@ async def image_generate(payload: ImageRequest, user: dict = Depends(require_use
         raise HTTPException(status_code=502, detail="The image provider could not complete the request. Check provider configuration and try again.") from exc
     except (ValueError, KeyError, TypeError) as exc:
         raise HTTPException(status_code=502, detail="The image provider returned an unsupported response.") from exc
+
+class StoryGenerationRequest(BaseModel):
+    concept: str = Field(min_length=5, max_length=4000)
+    genre: str = Field(default="Adventure", min_length=2, max_length=80)
+    tone: str = Field(default="Hopeful", min_length=2, max_length=80)
+    audience: str = Field(default="General", min_length=2, max_length=80)
+    format: str = Field(default="Short film", min_length=2, max_length=80)
+    target_length: str = Field(default="5–10 minutes", min_length=2, max_length=80)
+
+
+@app.post("/api/story/generate", tags=["story-studio"])
+async def story_generate(payload: StoryGenerationRequest, user: dict = Depends(require_user)):
+    try:
+        story, provider = await generate_story(
+            payload.concept.strip(),
+            payload.genre.strip(),
+            payload.tone.strip(),
+            payload.audience.strip(),
+            payload.format.strip(),
+            payload.target_length.strip(),
+        )
+        return {"story": story, "provider": provider, "mode": story.get("mode", "provider")}
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=502, detail="The configured AI provider rejected the story request.") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="The AI provider could not complete the story request.") from exc
+    except (ValueError, KeyError, TypeError, IndexError) as exc:
+        raise HTTPException(status_code=502, detail="The AI provider returned an invalid story package.") from exc
+
 
 class StoryboardRequest(BaseModel):
     brief: str = Field(min_length=5, max_length=4000)
