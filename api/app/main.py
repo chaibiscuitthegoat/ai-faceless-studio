@@ -2,6 +2,7 @@ import os
 import hmac
 import json
 import asyncio
+import tempfile
 import base64
 import binascii
 from contextlib import asynccontextmanager
@@ -25,6 +26,7 @@ from . import youtube_brain
 from . import youtube_content
 from .director import create_plan
 from .story_studio import generate_story
+from .clipping_studio import ClipProcessingError, probe_video, render_clip
 from .chat_studio import provider_status as chat_provider_status, reply as chat_reply
 
 from .character_studio import create_character_profile, create_world_profile
@@ -1424,6 +1426,84 @@ async def put_project_production(project_id: str, payload: ProductionBoardUpdate
         message = str(exc)
         raise HTTPException(status_code=404 if message == "Project not found." else 422, detail=message) from exc
     return {"board": board}
+
+
+
+class ClipCreateRequest(BaseModel):
+    source_asset_id: str = Field(min_length=1, max_length=80)
+    start_seconds: float = Field(ge=0, le=86400)
+    duration_seconds: float = Field(ge=1, le=180)
+
+
+@app.post("/api/clips", status_code=201, tags=["clipping-studio"])
+async def create_video_clip(payload: ClipCreateRequest, user: dict = Depends(require_user)):
+    """Create a real MP4 excerpt from an owned, privately archived source video."""
+    source_asset = get_asset(payload.source_asset_id, user["sub"])
+    if source_asset is None:
+        raise HTTPException(status_code=404, detail="Source video not found.")
+    if source_asset.get("asset_type") != "video":
+        raise HTTPException(status_code=422, detail="Choose a video asset as the clip source.")
+    if not storage_status()["configured"]:
+        raise HTTPException(status_code=503, detail="Private media storage must be configured to create and save clips.")
+    source_key = validated_private_storage_key(source_asset)
+    if not source_key:
+        raise HTTPException(status_code=422, detail="Archive this video to private My Assets storage before clipping it.")
+    if payload.start_seconds + payload.duration_seconds > 86400:
+        raise HTTPException(status_code=422, detail="Clip end time is outside the supported source duration.")
+
+    clip_id = str(uuid4())
+    project_id = source_asset.get("project_id")
+    key = f"projects/{project_id or 'unassigned'}/videos/{clip_id}.mp4"
+    uploaded = False
+    try:
+        source_bytes = await asyncio.to_thread(download_bytes, source_key, 500 * 1024 * 1024)
+        with tempfile.TemporaryDirectory(prefix="studio-clip-") as temp_dir:
+            source_path = Path(temp_dir) / "source.mp4"
+            output_path = Path(temp_dir) / "clip.mp4"
+            source_path.write_bytes(source_bytes)
+            video_info = await asyncio.to_thread(probe_video, source_path)
+            if payload.start_seconds + payload.duration_seconds > video_info["duration_seconds"] + 0.05:
+                raise HTTPException(status_code=422, detail="Clip end time exceeds the source video's duration.")
+            await asyncio.to_thread(render_clip, source_path, output_path, payload.start_seconds, payload.duration_seconds)
+            if output_path.stat().st_size > 500 * 1024 * 1024:
+                raise HTTPException(status_code=413, detail="Rendered clip exceeds the 500 MB storage limit.")
+            clip_bytes = output_path.read_bytes()
+        await asyncio.to_thread(upload_bytes, key, clip_bytes, "video/mp4")
+        uploaded = True
+        now = datetime.now(timezone.utc).isoformat()
+        asset = create_asset({
+            "id": clip_id, "project_id": project_id,
+            "name": f"{source_asset.get('name', 'Video')[:70]} · Clip",
+            "asset_type": "video",
+            "source_url": f"s3://{os.getenv('S3_BUCKET', '').strip()}/{key}",
+            "provider": "ffmpeg", "prompt": "",
+            "created_at": now,
+            "metadata": {
+                "storage_key": key, "content_type": "video/mp4",
+                "size_bytes": len(clip_bytes), "durable": True,
+                "source_asset_id": source_asset["id"],
+                "clip_start_seconds": payload.start_seconds,
+                "clip_duration_seconds": payload.duration_seconds,
+                "processing": "ffmpeg-h264-aac",
+            },
+            "owner_id": user["sub"],
+        })
+        return {"asset": asset, "clip": {"start_seconds": payload.start_seconds,
+                "duration_seconds": payload.duration_seconds, "size_bytes": len(clip_bytes)},
+                "message": "MP4 clip rendered and saved to My Assets."}
+    except ClipProcessingError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except MediaStorageNotConfigured as exc:
+        raise HTTPException(status_code=503, detail="Private media storage is not configured.") from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        if uploaded:
+            try:
+                await asyncio.to_thread(delete_object, key)
+            except Exception:
+                pass
+        raise HTTPException(status_code=502, detail="The clip could not be saved. The source asset was preserved.") from exc
 
 
 class AnimationPlanRequest(BaseModel):
