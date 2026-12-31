@@ -100,7 +100,7 @@ def test_story_validation_rejects_incomplete_provider_response():
         story_studio._validate_story({"title": "Incomplete"})
 
 
-def test_story_generation_endpoint_requires_auth_and_returns_scaffold(monkeypatch):
+def test_story_generation_endpoint_returns_scaffold_for_authenticated_user(monkeypatch):
     from fastapi.testclient import TestClient
 
     from app.main import app
