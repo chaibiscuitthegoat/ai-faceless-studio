@@ -105,6 +105,20 @@ def initialize() -> None:
         """)
         db.execute("CREATE INDEX IF NOT EXISTS idx_story_documents_owner_updated ON story_documents(owner_id, updated_at DESC)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_story_documents_project_updated ON story_documents(project_id, updated_at DESC)")
+
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS game_documents (
+                id TEXT PRIMARY KEY,
+                project_id TEXT,
+                owner_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                document_json TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE SET NULL
+            )
+        """)
+        db.execute("CREATE INDEX IF NOT EXISTS idx_game_documents_owner_updated ON game_documents(owner_id, updated_at DESC)")
         db.execute("""
             CREATE TABLE IF NOT EXISTS assets (
                 id TEXT PRIMARY KEY,
@@ -440,6 +454,10 @@ def delete_project(project_id: str, owner_id: str) -> bool:
         # Preserve the owner's assets; deleting a project only unassigns them.
         db.execute(
             "UPDATE assets SET project_id = NULL WHERE project_id = ? AND owner_id = ?",
+            (project_id, owner_id),
+        )
+        db.execute(
+            "UPDATE game_documents SET project_id = NULL WHERE project_id = ? AND owner_id = ?",
             (project_id, owner_id),
         )
         db.execute(

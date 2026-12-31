@@ -2,6 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import GameStudio from "./game-studio";
+import type { GameHandoff } from "@/lib/game-studio-model";
+import { Gamepad2 } from "lucide-react";
 import { AudioLines, Clapperboard, Scissors, Compass, FolderOpen, Image, Layers3, Menu, Mic2, Plus, Search, Settings2, Sparkles, Globe2, UserRound, WandSparkles, X, ListChecks, Youtube } from "lucide-react";
 
 type Project = { id: string; name: string; brief: string; status: string; created_at: string; character_reference?: StudioProfile | null; world_reference?: StudioProfile | null };
@@ -258,7 +261,7 @@ export default function Home() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  const nav = [{label:"Overview",icon:Compass},{label:"Auto Studio",icon:WandSparkles},{label:"Plans & Usage",icon:Sparkles},{label:"YouTube Intelligence",icon:Youtube},{label:"Production Pipeline",icon:ListChecks},{label:"Chat Studio",icon:Mic2},{label:"AI Director",icon:Sparkles},{label:"Image Studio",icon:Image}, {label:"Design Studio",icon:Layers3},{label:"Story Studio",icon:Clapperboard},{label:"Storyboard Studio",icon:Clapperboard},{label:"Audio Studio",icon:AudioLines},{label:"Animation Studio",icon:WandSparkles}, {label:"Video Studio",icon:Clapperboard},{label:"Clipping Studio",icon:Scissors},{label:"Character Studio",icon:UserRound},{label:"World Studio",icon:Globe2},{label:"My Projects",icon:FolderOpen},{label:"My Assets",icon:Image},{label:"Studios",icon:Layers3}];
+  const nav = [{label:"Overview",icon:Compass},{label:"Auto Studio",icon:WandSparkles},{label:"Plans & Usage",icon:Sparkles},{label:"YouTube Intelligence",icon:Youtube},{label:"Production Pipeline",icon:ListChecks},{label:"Chat Studio",icon:Mic2},{label:"AI Director",icon:Sparkles},{label:"Image Studio",icon:Image}, {label:"Design Studio",icon:Layers3},{label:"Story Studio",icon:Clapperboard},{label:"Storyboard Studio",icon:Clapperboard},{label:"Game Development Studio",icon:Gamepad2},{label:"Audio Studio",icon:AudioLines},{label:"Animation Studio",icon:WandSparkles}, {label:"Video Studio",icon:Clapperboard},{label:"Clipping Studio",icon:Scissors},{label:"Character Studio",icon:UserRound},{label:"World Studio",icon:Globe2},{label:"My Projects",icon:FolderOpen},{label:"My Assets",icon:Image},{label:"Studios",icon:Layers3}];
 
 
   async function loadEntitlements() {
@@ -550,6 +553,26 @@ async function createClip() {
     } finally { setClipBusy(false); }
   }
 
+
+  function handoffGame(target: GameHandoff, brief: string, projectId: string | null) {
+    const project = projects.find(item => item.id === projectId);
+    setSelectedProjectId(projectId || "");
+    setCharacterReference(project?.character_reference || null);
+    setWorldReference(project?.world_reference || null);
+    if (target === "Character Studio" || target === "World Studio") {
+      setProfileBrief(brief.slice(0, 2000));
+      setStudioProfile(null);
+    } else if (target === "Story Studio" || target === "Storyboard Studio") {
+      setStoryBrief(brief);
+      setStoryResult(null);
+      setStoryboard(null);
+    } else if (target === "Image Studio") {
+      setImagePrompt(brief);
+      setGeneratedImage(null);
+    }
+    setActive(target); setMenuOpen(false);
+    setNotice(`Game Studio brief sent to ${target}.`);
+  }
 
   async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
     if (!supabase) throw new Error("Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY to enable sign-in.");
@@ -1139,6 +1162,7 @@ async function createClip() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Could not save this reference.");
+      setProjects(current => current.map(project => project.id === selectedProjectId ? data.project : project));
       setNotice(`${kind === "character" ? "Character" : "World"} reference saved to project.`);
     } catch (error) { setNotice(error instanceof Error ? error.message : "Could not save the reference."); }
     finally { setSavingReference(false); }
@@ -1323,6 +1347,10 @@ async function createClip() {
     <section className="main-area">
       <header className="topbar"><button className="icon-button mobile-menu" onClick={() => setMenuOpen(true)} aria-label="Open navigation" aria-controls="studio-sidebar" aria-expanded={menuOpen}><Menu/></button><div className="breadcrumb">Workspace <span>/</span> {active}</div><div className="top-actions"><div className="search-pill"><Search size={16}/><span>Search your studio</span><kbd>⌘ K</kbd></div><div className="avatar small-avatar">AF</div></div></header>
       <div className="content">
+        <div hidden={active !== "Game Development Studio"}>
+          <GameStudio key={userId || "guest"} api={API} authenticated={Boolean(userId)} request={apiFetch}
+            projects={projects} assets={assets} onHandoff={handoffGame}/>
+        </div>
         <section className="auth-panel">
           <div><span className="eyebrow">ACCOUNT SECURITY</span><h2>{userId ? "Your private workspace is active" : "Sign in to your studio"}</h2><p>{userId ? "Your saved projects and assets are linked to your account." : "Use a secure email sign-in link to access your saved projects and assets."}</p></div>
           {userId ? <button className="primary-button" onClick={() => void signOut()}>Sign out</button> : <div className="auth-controls"><input type="email" value={authEmail} onChange={e => setAuthEmail(e.target.value)} placeholder="you@example.com" aria-label="Email address" disabled={!authReady || authBusy}/><button className="primary-button" onClick={() => void sendMagicLink()} disabled={!authReady || authBusy || !supabase}>{authBusy ? "Sending…" : "Email me a sign-in link"}</button></div>}
