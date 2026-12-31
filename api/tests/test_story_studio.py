@@ -120,3 +120,66 @@ def test_story_generation_endpoint_returns_scaffold_for_authenticated_user(monke
     assert payload["provider"] == "starter-story"
     assert payload["story"]["title"] == "A young cartographer discovers a hidden island."
     assert payload["mode"] == "setup"
+
+
+
+def test_story_documents_save_and_reload_with_project_scope(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import storage
+    from app.main import app
+
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "story-documents.db")
+    story = {
+        "title": "The Hidden Island",
+        "logline": "A mapmaker follows a clue.",
+        "synopsis": "A young mapmaker discovers an island.",
+        "genre": "Adventure",
+        "tone": "Hopeful",
+        "characters": [{"name": "Mira", "role": "Lead", "description": "A curious mapmaker."}],
+        "acts": [{"name": "Act I", "summary": "A clue appears.", "beats": ["Mira finds a map."]}],
+        "script": "Mira unfolds the map.",
+        "provider": "test-model",
+        "mode": "provider",
+    }
+
+    with TestClient(app) as client:
+        project = client.post(
+            "/api/projects",
+            json={"brief": "A story project for saved drafts"},
+        ).json()["project"]
+        saved = client.post(
+            "/api/story-documents",
+            json={"title": story["title"], "project_id": project["id"], "story": story},
+        )
+        assert saved.status_code == 201
+        document = saved.json()["document"]
+        assert document["story"] == story
+        assert document["project_id"] == project["id"]
+
+        listed = client.get("/api/story-documents", params={"project_id": project["id"]})
+        assert listed.status_code == 200
+        assert [item["id"] for item in listed.json()["documents"]] == [document["id"]]
+
+        loaded = client.get(f"/api/story-documents/{document['id']}")
+        assert loaded.status_code == 200
+        assert loaded.json()["document"]["story"] == story
+
+
+def test_story_documents_reject_unowned_project(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import storage
+    from app.main import app
+
+    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "story-documents-owner.db")
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/story-documents",
+            json={
+                "title": "Private story",
+                "project_id": "not-owned",
+                "story": {"title": "Private story"},
+            },
+        )
+    assert response.status_code == 404
