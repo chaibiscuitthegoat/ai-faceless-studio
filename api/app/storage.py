@@ -92,6 +92,20 @@ def initialize() -> None:
                 db.execute(f"ALTER TABLE projects ADD COLUMN {column} TEXT")
 
         db.execute("""
+            CREATE TABLE IF NOT EXISTS story_documents (
+                id TEXT PRIMARY KEY,
+                project_id TEXT,
+                owner_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                story_json TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE SET NULL
+            )
+        """)
+        db.execute("CREATE INDEX IF NOT EXISTS idx_story_documents_owner_updated ON story_documents(owner_id, updated_at DESC)")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_story_documents_project_updated ON story_documents(project_id, updated_at DESC)")
+        db.execute("""
             CREATE TABLE IF NOT EXISTS assets (
                 id TEXT PRIMARY KEY,
                 project_id TEXT,
@@ -1058,3 +1072,76 @@ def consume_youtube_oauth_state(state_hash: str, owner_id: str, now: int) -> boo
             (state_hash, owner_id, now),
         )
         return result.rowcount == 1
+
+
+
+def create_story_document(document: dict[str, Any]) -> dict[str, Any]:
+    import json
+
+    with connect() as db:
+        project_id = document.get("project_id")
+        if project_id:
+            project = db.execute(
+                "SELECT id FROM projects WHERE id = ? AND owner_id = ?",
+                (project_id, document["owner_id"]),
+            ).fetchone()
+            if project is None:
+                raise ValueError("Project not found")
+        db.execute(
+            """INSERT INTO story_documents
+               (id, project_id, owner_id, title, story_json, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (
+                document["id"],
+                project_id,
+                document["owner_id"],
+                document["title"],
+                json.dumps(document["story"], ensure_ascii=False),
+                document["created_at"],
+                document["updated_at"],
+            ),
+        )
+        row = db.execute(
+            "SELECT * FROM story_documents WHERE id = ? AND owner_id = ?",
+            (document["id"], document["owner_id"]),
+        ).fetchone()
+    result = dict(row)
+    result["story"] = json.loads(result.pop("story_json"))
+    return result
+
+
+def list_story_documents(owner_id: str, project_id: str | None = None) -> list[dict[str, Any]]:
+    import json
+
+    with connect() as db:
+        if project_id:
+            rows = db.execute(
+                "SELECT * FROM story_documents WHERE owner_id = ? AND project_id = ? ORDER BY updated_at DESC",
+                (owner_id, project_id),
+            ).fetchall()
+        else:
+            rows = db.execute(
+                "SELECT * FROM story_documents WHERE owner_id = ? ORDER BY updated_at DESC",
+                (owner_id,),
+            ).fetchall()
+    documents = []
+    for row in rows:
+        document = dict(row)
+        document["story"] = json.loads(document.pop("story_json"))
+        documents.append(document)
+    return documents
+
+
+def get_story_document(document_id: str, owner_id: str) -> dict[str, Any] | None:
+    import json
+
+    with connect() as db:
+        row = db.execute(
+            "SELECT * FROM story_documents WHERE id = ? AND owner_id = ?",
+            (document_id, owner_id),
+        ).fetchone()
+    if row is None:
+        return None
+    document = dict(row)
+    document["story"] = json.loads(document.pop("story_json"))
+    return document
