@@ -12,6 +12,8 @@ type AnimationPlan = { title: string; summary: string; provider: string; estimat
 type VideoTask = { task_id: string; status: string; provider: string; model?: string; output_url?: string | null; estimated_cost?: { credits?: number } | null; failure?: string | null };
 type AudioPlan = { title: string; summary: string; provider: string; segments: { scene_number: number; title: string; narration: string; delivery: string; music: string; sound_effects: string[]; mix_notes: string }[]; production_notes: string[] };
 type Storyboard = { title: string; summary: string; provider: string; project_id?: string | null; continuity?: { character: boolean; world: boolean }; scenes: { scene_number: number; title: string; visual: string; narration: string; shot: string; studio: string; image_url?: string }[] };
+type StoryDocument = { title: string; logline: string; synopsis: string; genre: string; tone: string; characters: { name: string; role: string; description: string }[]; acts: { name: string; summary: string; beats: string[] }[]; script: string; provider: string; mode: string; constraints?: { audience?: string; format?: string; target_length?: string } };
+type SavedStoryDocument = { id: string; title: string; project_id?: string | null; story: StoryDocument; created_at: string; updated_at: string };
 type StudioProfile = { name: string; brief: string; style: string; [key: string]: unknown };
 type Plan = { project_title: string; summary: string; audience: string; creative_directions: string[]; workflow: { step: string; studio: string; action: string }[]; deliverables: string[] };
 type ChatConversation = { id: string; title: string; created_at: string; updated_at: string; last_message?: string; message_count?: number };
@@ -74,7 +76,7 @@ function AssetThumbnail({ asset }: { asset: Asset }) {
 }
 const modules = [
   { name: "Image Studio", detail: "Create visual concepts and assets", icon: Image, status: "Workspace foundation" },
-  { name: "Story Studio", detail: "Turn an idea into a structured story", icon: Clapperboard, status: "Workspace foundation" },
+  { name: "Story Studio", detail: "Develop original stories, characters, acts and scripts", icon: Clapperboard, status: "Story builder" },
   { name: "Audio Studio", detail: "Plan voice, sound, and music workflows", icon: AudioLines, status: "Workspace foundation" },
   { name: "Animation Studio", detail: "Prepare scenes for motion", icon: WandSparkles, status: "Workspace foundation" },
   { name: "Character Studio", detail: "Build reusable character references", icon: UserRound, status: "Profile builder" },
@@ -110,6 +112,15 @@ export default function Home() {
   const [generatedImage, setGeneratedImage] = useState<GeneratedImage | null>(null);
   const [storyBrief, setStoryBrief] = useState("");
   const [storyBusy, setStoryBusy] = useState(false);
+  const [storyGenerationBusy, setStoryGenerationBusy] = useState(false);
+  const [storyResult, setStoryResult] = useState<StoryDocument | null>(null);
+  const [storyGenre, setStoryGenre] = useState("Adventure");
+  const [storyTone, setStoryTone] = useState("Hopeful");
+  const [storyAudience, setStoryAudience] = useState("General");
+  const [storyFormat, setStoryFormat] = useState("Short film");
+  const [storyTargetLength, setStoryTargetLength] = useState("5–10 minutes");
+  const [storySaveBusy, setStorySaveBusy] = useState(false);
+  const [storyLoadBusy, setStoryLoadBusy] = useState(false);
   const [sceneImageBusy, setSceneImageBusy] = useState<Record<number, boolean>>({});
   const [profileImageBusy, setProfileImageBusy] = useState(false);
   const [storyboard, setStoryboard] = useState<Storyboard | null>(null);
@@ -241,7 +252,7 @@ export default function Home() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  const nav = [{label:"Overview",icon:Compass},{label:"Auto Studio",icon:WandSparkles},{label:"Plans & Usage",icon:Sparkles},{label:"YouTube Intelligence",icon:Youtube},{label:"Production Pipeline",icon:ListChecks},{label:"Chat Studio",icon:Mic2},{label:"AI Director",icon:Sparkles},{label:"Image Studio",icon:Image}, {label:"Design Studio",icon:Layers3},{label:"Storyboard Studio",icon:Clapperboard},{label:"Audio Studio",icon:AudioLines},{label:"Animation Studio",icon:WandSparkles}, {label:"Video Studio",icon:Clapperboard},{label:"Character Studio",icon:UserRound},{label:"World Studio",icon:Globe2},{label:"My Projects",icon:FolderOpen},{label:"My Assets",icon:Image},{label:"Studios",icon:Layers3}];
+  const nav = [{label:"Overview",icon:Compass},{label:"Auto Studio",icon:WandSparkles},{label:"Plans & Usage",icon:Sparkles},{label:"YouTube Intelligence",icon:Youtube},{label:"Production Pipeline",icon:ListChecks},{label:"Chat Studio",icon:Mic2},{label:"AI Director",icon:Sparkles},{label:"Image Studio",icon:Image}, {label:"Design Studio",icon:Layers3},{label:"Story Studio",icon:Clapperboard},{label:"Storyboard Studio",icon:Clapperboard},{label:"Audio Studio",icon:AudioLines},{label:"Animation Studio",icon:WandSparkles}, {label:"Video Studio",icon:Clapperboard},{label:"Character Studio",icon:UserRound},{label:"World Studio",icon:Globe2},{label:"My Projects",icon:FolderOpen},{label:"My Assets",icon:Image},{label:"Studios",icon:Layers3}];
 
 
   async function loadEntitlements() {
@@ -942,6 +953,56 @@ export default function Home() {
     }
   }
 
+  async function generateStory() {
+    if (storyBrief.trim().length < 5) { setNotice("Describe your story idea before generating."); return; }
+    setStoryGenerationBusy(true); setNotice(""); setStoryResult(null);
+    try {
+      const response = await apiFetch(API + "/api/story/generate", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ concept: storyBrief.trim(), genre: storyGenre, tone: storyTone, audience: storyAudience, format: storyFormat, target_length: storyTargetLength })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Story generation failed.");
+      setStoryResult(data.story);
+      setActive("Story Studio");
+      setNotice(data.mode === "setup" ? "A structured story scaffold is ready. Configure the AI provider for a full generated story draft." : "Your original story draft is ready. Review and edit it before production.");
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not reach Story Studio."); }
+    finally { setStoryGenerationBusy(false); }
+  }
+
+  async function saveStoryDocument() {
+    if (!storyResult) return;
+    if (!selectedProjectId) { setNotice("Choose a project first to save this story."); return; }
+    setStorySaveBusy(true); setNotice("");
+    try {
+      const response = await apiFetch(API + "/api/story-documents", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: storyResult.title, project_id: selectedProjectId, story: storyResult })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not save this story.");
+      setNotice("Story saved to the selected project. You can load it again from Story Studio.");
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not save this story."); }
+    finally { setStorySaveBusy(false); }
+  }
+
+  async function loadLatestStoryDocument() {
+    if (!selectedProjectId) { setNotice("Choose a project first to load its saved story."); return; }
+    setStoryLoadBusy(true); setNotice("");
+    try {
+      const response = await apiFetch(API + "/api/story-documents?project_id=" + encodeURIComponent(selectedProjectId));
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not load saved stories.");
+      const latest = (data.documents as SavedStoryDocument[])[0];
+      if (!latest) { setNotice("There are no saved stories in this project yet."); return; }
+      setStoryResult(latest.story);
+      setStoryBrief(latest.story.title + "\n\n" + latest.story.logline);
+      setActive("Story Studio");
+      setNotice("Loaded saved story: " + latest.title);
+    } catch (error) { setNotice(error instanceof Error ? error.message : "Could not load saved story."); }
+    finally { setStoryLoadBusy(false); }
+  }
+
   async function generateStoryboard() {
     if (storyBrief.trim().length < 5) { setNotice("Describe the story before generating scenes."); return; }
     setStoryBusy(true); setNotice(""); setStoryboard(null);
@@ -1352,6 +1413,8 @@ export default function Home() {
             </div>
           </>}
         </section>}
+        {active === "Story Studio" && <section className="idea-panel"><div className="panel-top"><div><span className="eyebrow">STORY STUDIO</span><h2>Build the story before the scenes.</h2><p>Develop an original premise into a logline, synopsis, character cast, three-act structure and script draft. Your story can then move into Storyboard Studio.</p></div><div className="sparkle-icon"><Clapperboard size={21}/></div></div><textarea className="image-prompt" value={storyBrief} onChange={e => setStoryBrief(e.target.value)} placeholder="A young cartographer discovers a hidden island that appears only at sunrise…" aria-label="Story concept"/><div className="image-options"><label>Genre<select className="profile-style" value={storyGenre} onChange={e => setStoryGenre(e.target.value)}><option>Adventure</option><option>Fantasy</option><option>Science fiction</option><option>Mystery</option><option>Comedy</option><option>Drama</option><option>Documentary-style</option></select></label><label>Tone<select className="profile-style" value={storyTone} onChange={e => setStoryTone(e.target.value)}><option>Hopeful</option><option>Whimsical</option><option>Suspenseful</option><option>Inspirational</option><option>Lighthearted</option><option>Reflective</option></select></label><label>Audience<select className="profile-style" value={storyAudience} onChange={e => setStoryAudience(e.target.value)}><option>General</option><option>Children</option><option>Family</option><option>Teen</option></select></label><label>Format<select className="profile-style" value={storyFormat} onChange={e => setStoryFormat(e.target.value)}><option>Short film</option><option>YouTube video</option><option>Animated short</option><option>Series episode</option><option>Game narrative</option><option>Audio story</option></select></label><label>Target length<select className="profile-style" value={storyTargetLength} onChange={e => setStoryTargetLength(e.target.value)}><option>1–3 minutes</option><option>5–10 minutes</option><option>10–20 minutes</option><option>20–30 minutes</option><option>Feature-length outline</option></select></label></div><div className="image-actions"><span>Original story · character and act structure</span><button onClick={() => void generateStory()} disabled={storyGenerationBusy}><Sparkles size={16}/>{storyGenerationBusy ? "Developing story…" : "Develop story"}</button></div></section>}
+        {storyResult && active === "Story Studio" && <section className="plan-panel"><div className="section-heading"><div><span className="eyebrow">STORY DRAFT · {storyResult.provider}</span><h2>{storyResult.title}</h2></div></div><p className="subhead">{storyResult.logline}</p><div className="audio-detail"><strong>SYNOPSIS</strong><p>{storyResult.synopsis}</p></div><div className="story-scene-top"><span>{storyResult.genre.toUpperCase()}</span><span>{storyResult.tone.toUpperCase()}</span></div><h3>Characters</h3><div className="profile-reference-grid">{storyResult.characters.map(character => <article className="profile-reference-card" key={character.name}><strong>{character.name} · {character.role}</strong><p>{character.description}</p></article>)}</div><h3>Story structure</h3><div className="audio-segment-list">{storyResult.acts.map((act,index) => <article className="audio-segment" key={act.name}><div className="story-scene-top"><span>ACT {index+1}</span></div><h3>{act.name}</h3><p>{act.summary}</p><ul className="deliverables">{act.beats.map(beat => <li key={beat}>{beat}</li>)}</ul></article>)}</div><h3>Script draft</h3><textarea className="image-prompt" value={storyResult.script} onChange={e => setStoryResult(current => current ? { ...current, script: e.target.value } : current)} aria-label="Editable story script" rows={14}/><div className="image-actions"><span>{storyResult.mode === "setup" ? "Starter scaffold · AI provider not configured" : "AI-generated draft · review before production"}</span><button onClick={() => void saveStoryDocument()} disabled={storySaveBusy || !selectedProjectId}>{storySaveBusy ? "Saving…" : "Save to selected project"}</button><button onClick={() => void loadLatestStoryDocument()} disabled={storyLoadBusy || !selectedProjectId}>{storyLoadBusy ? "Loading…" : "Load latest saved story"}</button><button onClick={() => { const brief = [storyResult.title, "LOGLINE: " + storyResult.logline, "SYNOPSIS: " + storyResult.synopsis, "SCRIPT DRAFT: " + storyResult.script.slice(0,1600), "CHARACTERS: " + storyResult.characters.map(character => character.name + " (" + character.role + "): " + character.description).join(" | "), ...storyResult.acts.map(act => act.name + ": " + act.summary + " " + act.beats.join(" "))].join("\n\n").slice(0,3900); setStoryBrief(brief); setActive("Storyboard Studio"); setNotice("Story structure transferred to Storyboard Studio. Generate scenes when ready."); }}>Create storyboard from story ↗</button></div></section>}
         {active === "Storyboard Studio" && <section className="idea-panel"><div className="panel-top"><div><span className="eyebrow">STORYBOARD STUDIO</span><h2>Turn your idea into scenes.</h2><p>Generate a six-scene outline with narration, shot suggestions and production handoffs. {characterReference || worldReference ? "Saved creative references will guide scene continuity." : "Build Character or World references first to reuse them here."}</p></div><div className="sparkle-icon"><Clapperboard size={21}/></div></div><textarea className="image-prompt" value={storyBrief} onChange={e => setStoryBrief(e.target.value)} placeholder="A short animated story about an explorer discovering a hidden city..." aria-label="Storyboard story brief"/><div className="image-actions"><span>6 scenes · planning outline</span><button onClick={() => void generateStoryboard()} disabled={storyBusy}><Sparkles size={16}/>{storyBusy ? "Building scenes…" : "Generate storyboard"}</button></div></section>}
         {storyboard && active === "Storyboard Studio" && <section className="plan-panel"><div className="section-heading"><div><span className="eyebrow">STORYBOARD · {storyboard.provider}</span><h2>{storyboard.title}</h2></div></div><p className="subhead">{storyboard.summary}</p><div className="story-scene-grid">{storyboard.scenes.map(scene => <article className="story-scene" key={scene.scene_number}><div className="story-scene-top"><span>SCENE {String(scene.scene_number).padStart(2,"0")}</span><span>{scene.shot}</span></div><h3>{scene.title}</h3><p>{scene.visual}</p><div className="scene-narration"><strong>NARRATION</strong><p>{scene.narration}</p></div><span className="scene-studio">{scene.studio}</span><div className="storyboard-frame-actions"><button className="copy-prompt" onClick={() => void generateStoryboardSceneImage(scene)} disabled={Boolean(sceneImageBusy[scene.scene_number])}>{sceneImageBusy[scene.scene_number] ? "Generating frame…" : scene.image_url ? "Regenerate frame" : "Generate scene frame"}</button></div>{scene.image_url && <img className="storyboard-frame-preview" src={scene.image_url} alt={`Generated storyboard frame for scene ${scene.scene_number}: ${scene.title}`} loading="lazy"/>}</article>)}</div></section>}
 
@@ -1415,7 +1478,7 @@ export default function Home() {
         </section>}
         {plan && <section className="plan-panel"><div className="section-heading"><div><span className="eyebrow">DIRECTOR&apos;S BLUEPRINT · {planSource}</span><h2>{plan.project_title}</h2></div><div className="sparkle-icon"><ListChecks size={20}/></div></div><p className="subhead">{plan.summary}</p><p className="plan-audience"><strong>Audience:</strong> {plan.audience}</p><h3>Creative directions</h3><div className="direction-grid">{plan.creative_directions.map((direction,index) => <article className="direction-card" key={index}><span>0{index+1}</span><p>{direction}</p></article>)}</div><h3>Production workflow</h3><div className="workflow-list">{plan.workflow.map((step,index) => <article className="workflow-step" key={index}><div className="workflow-number">{index+1}</div><div><strong>{step.step}</strong><span>{step.studio}</span><p>{step.action}</p></div></article>)}</div><h3>Deliverables</h3><ul className="deliverables">{plan.deliverables.map(item => <li key={item}>{item}</li>)}</ul><p className="plan-footnote">{planSource === "starter-planner" ? "Starter planning mode: add an OpenAI-compatible provider configuration to enable model-generated plans." : "AI-generated plan. Review and adjust before production."}</p></section>}
         <div className="section-heading"><div><span className="eyebrow">YOUR TOOLKIT</span><h2>{active === "My Projects" ? "Your projects" : "Creative studios"}</h2></div><button className="text-button" onClick={() => setActive("Studios")}>Explore studios <span>↗</span></button></div>
-        {active === "My Projects" ? <div className="module-grid">{projects.length ? projects.map(project => <article className="module-card" key={project.id}><div className="module-status">SAVED PROJECT · {project.status.toUpperCase()}</div>{editingProjectId === project.id ? <div className="asset-edit-row"><input value={projectNameDraft} onChange={e => setProjectNameDraft(e.target.value)} aria-label="Project name"/><textarea value={projectBriefDraft} onChange={e => setProjectBriefDraft(e.target.value)} aria-label="Project brief"/><button onClick={() => void updateProjectDetails(project.id)} disabled={projectBusy || !projectNameDraft.trim() || projectBriefDraft.trim().length < 3}>Save changes</button><button className="text-button" onClick={() => setEditingProjectId(null)}>Cancel</button></div> : <><h3>{project.name}</h3><p>{project.brief}</p></>}<div className="project-reference-tags">{project.id === selectedProjectId ? "SELECTED FOR REFERENCES" : ""}</div><button className="card-link" onClick={() => void selectProjectForReferences(project.id)}>Use for creative references ↗</button>{editingProjectId !== project.id && <button className="text-button" onClick={() => { setEditingProjectId(project.id); setProjectNameDraft(project.name); setProjectBriefDraft(project.brief); setConfirmDeleteProjectId(null); }}>Edit project</button>}{confirmDeleteProjectId === project.id ? <div className="asset-edit-row"><span>Delete this project? Saved assets will be preserved.</span><button onClick={() => void deleteProject(project.id)} disabled={projectBusy}>Confirm delete</button><button className="text-button" onClick={() => setConfirmDeleteProjectId(null)}>Keep project</button></div> : <button className="text-button" onClick={() => { setConfirmDeleteProjectId(project.id); setEditingProjectId(null); }}>Delete project</button>}<span className="card-link">{new Date(project.created_at).toLocaleString()}</span></article>) : <p className="subhead">No projects yet. Add an idea above to create your first project.</p>}</div> : <div className="module-grid">{modules.map((module,index) => <article className="module-card" key={module.name}><div className={`module-icon tone-${index+1}`}><module.icon size={20}/></div><div className="module-status">{module.status}</div><h3>{module.name}</h3><p>{module.detail}</p><button className="card-link" onClick={() => { if (module.name === "Image Studio" || module.name === "Character Studio" || module.name === "World Studio" || module.name === "Audio Studio" || module.name === "Animation Studio") setActive(module.name); else setNotice(`${module.name} will be connected in a future milestone.`); }}>Open workspace <span>↗</span></button></article>)}</div>}
+        {active === "My Projects" ? <div className="module-grid">{projects.length ? projects.map(project => <article className="module-card" key={project.id}><div className="module-status">SAVED PROJECT · {project.status.toUpperCase()}</div>{editingProjectId === project.id ? <div className="asset-edit-row"><input value={projectNameDraft} onChange={e => setProjectNameDraft(e.target.value)} aria-label="Project name"/><textarea value={projectBriefDraft} onChange={e => setProjectBriefDraft(e.target.value)} aria-label="Project brief"/><button onClick={() => void updateProjectDetails(project.id)} disabled={projectBusy || !projectNameDraft.trim() || projectBriefDraft.trim().length < 3}>Save changes</button><button className="text-button" onClick={() => setEditingProjectId(null)}>Cancel</button></div> : <><h3>{project.name}</h3><p>{project.brief}</p></>}<div className="project-reference-tags">{project.id === selectedProjectId ? "SELECTED FOR REFERENCES" : ""}</div><button className="card-link" onClick={() => void selectProjectForReferences(project.id)}>Use for creative references ↗</button>{editingProjectId !== project.id && <button className="text-button" onClick={() => { setEditingProjectId(project.id); setProjectNameDraft(project.name); setProjectBriefDraft(project.brief); setConfirmDeleteProjectId(null); }}>Edit project</button>}{confirmDeleteProjectId === project.id ? <div className="asset-edit-row"><span>Delete this project? Saved assets will be preserved.</span><button onClick={() => void deleteProject(project.id)} disabled={projectBusy}>Confirm delete</button><button className="text-button" onClick={() => setConfirmDeleteProjectId(null)}>Keep project</button></div> : <button className="text-button" onClick={() => { setConfirmDeleteProjectId(project.id); setEditingProjectId(null); }}>Delete project</button>}<span className="card-link">{new Date(project.created_at).toLocaleString()}</span></article>) : <p className="subhead">No projects yet. Add an idea above to create your first project.</p>}</div> : <div className="module-grid">{modules.map((module,index) => <article className="module-card" key={module.name}><div className={`module-icon tone-${index+1}`}><module.icon size={20}/></div><div className="module-status">{module.status}</div><h3>{module.name}</h3><p>{module.detail}</p><button className="card-link" onClick={() => { if (module.name === "Story Studio" || module.name === "Image Studio" || module.name === "Character Studio" || module.name === "World Studio" || module.name === "Audio Studio" || module.name === "Animation Studio") setActive(module.name); else setNotice(`${module.name} will be connected in a future milestone.`); }}>Open workspace <span>↗</span></button></article>)}</div>}
         </>}
         <footer><span>AI FACELESS STUDIO</span><span>Built for ideas without limits.</span></footer>
       </div>

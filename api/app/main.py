@@ -24,6 +24,7 @@ from . import youtube_insights
 from . import youtube_brain
 from . import youtube_content
 from .director import create_plan
+from .story_studio import generate_story
 from .chat_studio import provider_status as chat_provider_status, reply as chat_reply
 
 from .character_studio import create_character_profile, create_world_profile
@@ -33,7 +34,7 @@ from .animation_studio import create_animation_plan
 from .video_provider_router import VideoProviderNotConfigured, create_video_task, get_video_task, video_provider_status, selected_video_provider
 from .image_studio import ImageProviderNotConfigured, generate_image
 from .media_storage import MediaStorageNotConfigured, create_download_url, delete_object, download_bytes, storage_status, upload_bytes
-from .storage import create_chat_conversation, list_chat_conversations, get_chat_conversation, list_chat_messages, add_chat_message, update_chat_title, delete_chat_conversation, asset_library_stats, create_asset, create_asset_folder, create_project, delete_asset, delete_asset_folder, delete_project, get_asset, get_project, initialize, list_asset_folders, list_assets, list_projects, save_project_reference, update_asset, update_asset_folder, update_assets_bulk, update_project, get_production_board, save_production_board, create_auto_job, get_auto_job, list_auto_jobs, update_auto_job, claim_next_auto_job, request_auto_job_cancel, recover_stale_auto_jobs, get_owner_operations_summary, record_worker_heartbeat, list_owner_auto_incidents, review_auto_incident, get_owner_auto_analytics, register_video_provider_task, owns_video_provider_task, connect
+from .storage import create_chat_conversation, list_chat_conversations, get_chat_conversation, list_chat_messages, add_chat_message, update_chat_title, delete_chat_conversation, asset_library_stats, create_asset, create_asset_folder, create_project, create_story_document, list_story_documents, get_story_document, delete_asset, delete_asset_folder, delete_project, get_asset, get_project, initialize, list_asset_folders, list_assets, list_projects, save_project_reference, update_asset, update_asset_folder, update_assets_bulk, update_project, get_production_board, save_production_board, create_auto_job, get_auto_job, list_auto_jobs, update_auto_job, claim_next_auto_job, request_auto_job_cancel, recover_stale_auto_jobs, get_owner_operations_summary, record_worker_heartbeat, list_owner_auto_incidents, review_auto_incident, get_owner_auto_analytics, register_video_provider_task, owns_video_provider_task, connect
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -551,6 +552,74 @@ async def image_generate(payload: ImageRequest, user: dict = Depends(require_use
         raise HTTPException(status_code=502, detail="The image provider could not complete the request. Check provider configuration and try again.") from exc
     except (ValueError, KeyError, TypeError) as exc:
         raise HTTPException(status_code=502, detail="The image provider returned an unsupported response.") from exc
+
+class StoryGenerationRequest(BaseModel):
+    concept: str = Field(min_length=5, max_length=4000)
+    genre: str = Field(default="Adventure", min_length=2, max_length=80)
+    tone: str = Field(default="Hopeful", min_length=2, max_length=80)
+    audience: str = Field(default="General", min_length=2, max_length=80)
+    format: str = Field(default="Short film", min_length=2, max_length=80)
+    target_length: str = Field(default="5–10 minutes", min_length=2, max_length=80)
+
+
+@app.post("/api/story/generate", tags=["story-studio"])
+async def story_generate(payload: StoryGenerationRequest, user: dict = Depends(require_user)):
+    try:
+        story, provider = await generate_story(
+            payload.concept.strip(),
+            payload.genre.strip(),
+            payload.tone.strip(),
+            payload.audience.strip(),
+            payload.format.strip(),
+            payload.target_length.strip(),
+        )
+        return {"story": story, "provider": provider, "mode": story.get("mode", "provider")}
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(status_code=502, detail="The configured AI provider rejected the story request.") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="The AI provider could not complete the story request.") from exc
+    except (ValueError, KeyError, TypeError, IndexError) as exc:
+        raise HTTPException(status_code=502, detail="The AI provider returned an invalid story package.") from exc
+
+
+class StoryDocumentCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    project_id: str | None = Field(default=None, max_length=80)
+    story: dict
+
+
+@app.post("/api/story-documents", status_code=201, tags=["story-studio"])
+async def save_story_document(payload: StoryDocumentCreate, user: dict = Depends(require_user)):
+    if len(json.dumps(payload.story, ensure_ascii=False)) > 50000:
+        raise HTTPException(status_code=413, detail="Story document is too large to save.")
+    now = datetime.now(timezone.utc).isoformat()
+    document = {
+        "id": str(uuid4()),
+        "project_id": payload.project_id,
+        "owner_id": user["sub"],
+        "title": payload.title.strip(),
+        "story": payload.story,
+        "created_at": now,
+        "updated_at": now,
+    }
+    try:
+        return {"document": create_story_document(document)}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Project not found.") from exc
+
+
+@app.get("/api/story-documents", tags=["story-studio"])
+async def get_story_documents(project_id: str | None = None, user: dict = Depends(require_user)):
+    return {"documents": list_story_documents(user["sub"], project_id)}
+
+
+@app.get("/api/story-documents/{document_id}", tags=["story-studio"])
+async def get_story_document_detail(document_id: str, user: dict = Depends(require_user)):
+    document = get_story_document(document_id, user["sub"])
+    if document is None:
+        raise HTTPException(status_code=404, detail="Story document not found.")
+    return {"document": document}
+
 
 class StoryboardRequest(BaseModel):
     brief: str = Field(min_length=5, max_length=4000)
