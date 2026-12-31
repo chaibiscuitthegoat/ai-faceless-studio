@@ -527,6 +527,30 @@ export default function Home() {
     finally { setAutoBusy(false); }
   }
 
+async function createClip() {
+    if (!clipSourceAssetId) { setNotice("Choose a privately archived video from My Assets first."); return; }
+    setClipBusy(true); setClipResult(null); setNotice("");
+    try {
+      const response = await apiFetch(API + "/api/clips", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source_asset_id: clipSourceAssetId,
+          start_seconds: Number(clipStartSeconds),
+          duration_seconds: Number(clipDurationSeconds),
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Could not render this clip.");
+      setClipResult(data.asset);
+      setAssets(current => [data.asset, ...current.filter(asset => asset.id !== data.asset.id)]);
+      setNotice(data.message || "Clip rendered and saved to My Assets.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not render this clip.");
+    } finally { setClipBusy(false); }
+  }
+
+
   async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
     if (!supabase) throw new Error("Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY to enable sign-in.");
     const { data } = await supabase.auth.getSession();
@@ -1428,28 +1452,6 @@ export default function Home() {
         {animationPlan && active === "Animation Studio" && <section className="plan-panel"><div className="section-heading"><div><span className="eyebrow">ANIMATION BLUEPRINT · {animationPlan.provider}</span><h2>{animationPlan.title}</h2></div></div><p className="subhead">{animationPlan.summary}</p><div className="animation-summary"><strong>{animationPlan.shots.length} shots</strong><strong>{animationPlan.estimated_duration_seconds}s estimated runtime</strong></div><div className="audio-segment-list">{animationPlan.shots.map(shot => <article className="audio-segment" key={shot.scene_number}><div className="story-scene-top"><span>SHOT {String(shot.scene_number).padStart(2,"0")}</span><span>{shot.duration_seconds}s · {shot.shot}</span></div><h3>{shot.title}</h3><p>{shot.visual}</p><div className="audio-detail"><strong>CAMERA MOVEMENT</strong><p>{shot.camera_movement}</p></div><div className="audio-detail"><strong>CHARACTER / ENVIRONMENT MOTION</strong><p>{shot.character_motion}</p></div><div className="audio-detail"><strong>TRANSITION</strong><p>{shot.transition}</p></div><div className="audio-detail"><strong>PROVIDER-READY ANIMATION PROMPT</strong><p>{shot.animation_prompt}</p></div><div className="audio-detail"><strong>CONTINUITY CHECK</strong><p>{shot.continuity_checklist.join(" · ")}</p></div><button className="copy-prompt" onClick={() => { void navigator.clipboard?.writeText(shot.animation_prompt); setNotice("Animation prompt copied."); }}>Copy animation prompt</button></article>)}</div><div className="video-generation-panel"><div className="story-scene-top"><span>VIDEO GENERATION</span><span>{videoProviderReady ? "RUNWAY API CONFIGURED" : "PROVIDER SETUP REQUIRED"}</span></div><p>{videoProviderReady ? "Generate a real clip from a selected animation shot." : "The Runway Developer API key is not configured on the server yet. The ChatGPT Runway connection is separate."}</p><textarea className="image-prompt video-prompt-editor" value={videoPromptOverride || animationPlan.shots.find(shot => shot.scene_number === selectedShotNumber)?.animation_prompt || ""} onChange={e => setVideoPromptOverride(e.target.value)} aria-label="Editable video generation prompt" rows={4}/><div className="video-controls"><select className="profile-style" value={selectedShotNumber} onChange={e => {setSelectedShotNumber(Number(e.target.value));setVideoPromptOverride("");}}>{animationPlan.shots.map(shot => <option key={shot.scene_number} value={shot.scene_number}>Shot {shot.scene_number}: {shot.title}</option>)}</select><select className="profile-style" value={videoRatio} onChange={e => setVideoRatio(e.target.value)}><option value="1280:720">Landscape 16:9</option><option value="720:1280">Portrait 9:16</option></select><button onClick={() => void generateVideoClip()} disabled={!videoProviderReady || videoBusy}>{videoBusy ? "Working…" : "Generate selected clip"}</button></div>{videoTask && <div className="video-task-status"><strong>Task {videoTask.task_id}</strong><span>Status: {videoTask.status}</span>{videoTask.model && <span>Model: {videoTask.model}</span>}{videoTask.estimated_cost?.credits != null && <span>Estimated cost: {videoTask.estimated_cost.credits} credits</span>}{videoTask.failure && <p>{videoTask.failure}</p>}{videoTask.output_url && <a href={videoTask.output_url} target="_blank" rel="noreferrer">Open generated clip</a>}{videoTask.status === "SUCCEEDED" && <button className="copy-prompt" onClick={() => void archiveVideoTask()} disabled={videoBusy || !storageReady}>{videoBusy ? "Archiving…" : storageReady ? "Archive permanently to My Assets" : "Configure private storage to archive"}</button>}<button className="copy-prompt" onClick={() => void saveAsset("video", `Animation shot ${selectedShotNumber}`, videoTask.output_url || "", "runway", animationPlan?.shots.find(shot => shot.scene_number === selectedShotNumber)?.animation_prompt || "", { task_id: videoTask.task_id, temporary_source: true })} disabled={savingAsset}>{savingAsset ? "Saving…" : "Save reference to My Assets"}</button><button className="copy-prompt" onClick={() => void refreshVideoTask()} disabled={videoBusy}>Refresh task status</button></div>}</div><h3>Production notes</h3><ul className="deliverables">{animationPlan.production_notes.map(note => <li key={note}>{note}</li>)}</ul></section>}
         {active === "Video Studio" && <section className="idea-panel"><div className="panel-top"><div><span className="eyebrow">VIDEO STUDIO</span><h2>Generate and manage video clips.</h2><p>Start with a standalone prompt or send a selected animation shot from Animation Studio. Runway task status, output preview and private archival are available here.</p></div><div className="sparkle-icon"><Clapperboard size={21}/></div></div><div className="image-provider-row"><span className="module-status">{videoProviderReady ? "RUNWAY PROVIDER READY" : "RUNWAY SETUP REQUIRED"}</span><span className="module-status">{storageReady ? "PRIVATE ARCHIVE READY" : "TEMPORARY PROVIDER OUTPUT"}</span></div><textarea className="image-prompt video-prompt-editor" value={videoPromptOverride} onChange={e => setVideoPromptOverride(e.target.value)} placeholder="Describe subject, setting, action, camera movement, lighting and visual style…" aria-label="Video generation prompt" rows={5}/><div className="video-controls"><select className="profile-style" value={videoRatio} onChange={e => setVideoRatio(e.target.value)}><option value="1280:720">Landscape 16:9</option><option value="720:1280">Portrait 9:16</option></select><button onClick={() => void generateVideoFromPrompt()} disabled={!videoProviderReady || videoBusy}>{videoBusy ? "Submitting…" : "Generate video clip"}</button></div>{!videoProviderReady && <p className="plan-footnote">Configure RUNWAYML_API_SECRET on the API server. This is separate from ChatGPT&apos;s Runway connection. Generation may use paid provider credits.</p>}{videoTask && <div className="video-task-status"><strong>Task {videoTask.task_id}</strong><span>Status: {videoTask.status}</span>{videoTask.model && <span>Model: {videoTask.model}</span>}{videoTask.estimated_cost?.credits != null && <span>Estimated cost: {videoTask.estimated_cost.credits} credits</span>}{videoTask.failure && <p>{videoTask.failure}</p>}{videoTask.output_url && <><video controls src={videoTask.output_url} preload="metadata" className="video-output-preview"/><a href={videoTask.output_url} target="_blank" rel="noreferrer">Open generated clip</a></>}{videoTask.status === "SUCCEEDED" && <button className="copy-prompt" onClick={() => void archiveVideoTask()} disabled={videoBusy || !storageReady}>{videoBusy ? "Archiving…" : storageReady ? "Archive permanently to My Assets" : "Configure private storage to archive"}</button>}<button className="copy-prompt" onClick={() => void refreshVideoTask()} disabled={videoBusy}>Refresh task status</button></div>}</section>}
 
-  async function createClip() {
-    if (!clipSourceAssetId) { setNotice("Choose a privately archived video from My Assets first."); return; }
-    setClipBusy(true); setClipResult(null); setNotice("");
-    try {
-      const response = await apiFetch(API + "/api/clips", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          source_asset_id: clipSourceAssetId,
-          start_seconds: Number(clipStartSeconds),
-          duration_seconds: Number(clipDurationSeconds),
-        }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || "Could not render this clip.");
-      setClipResult(data.asset);
-      setAssets(current => [data.asset, ...current.filter(asset => asset.id !== data.asset.id)]);
-      setNotice(data.message || "Clip rendered and saved to My Assets.");
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Could not render this clip.");
-    } finally { setClipBusy(false); }
-  }
 
 
         {active === "Clipping Studio" && <section className="idea-panel">
