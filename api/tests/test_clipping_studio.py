@@ -70,3 +70,62 @@ def test_render_clip_reports_missing_output(monkeypatch, tmp_path):
     )
     with pytest.raises(ClipProcessingError, match="did not produce"):
         render_clip(tmp_path / "source.mp4", tmp_path / "clip.mp4", 0, 5)
+
+
+def test_clip_endpoint_creates_owned_asset_from_private_source(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+
+    source = {
+        "id": "source-1", "asset_type": "video", "project_id": "project-1",
+        "name": "Source video", "metadata": {"storage_key": "projects/project-1/videos/source-1.mp4"},
+    }
+    uploaded = {}
+    monkeypatch.setattr(main, "get_asset", lambda asset_id, owner_id: source if asset_id == "source-1" else None)
+    monkeypatch.setattr(main, "storage_status", lambda: {"configured": True})
+    monkeypatch.setattr(main, "validated_private_storage_key", lambda asset: asset["metadata"]["storage_key"])
+    monkeypatch.setattr(main, "download_bytes", lambda key, limit: b"source-video")
+    monkeypatch.setattr(main, "probe_video", lambda path: {"duration_seconds": 90.0, "format": "mov,mp4"})
+    def fake_render(source_path, output_path, start, duration):
+        output_path.write_bytes(b"rendered-mp4")
+    monkeypatch.setattr(main, "render_clip", fake_render)
+    monkeypatch.setattr(main, "upload_bytes", lambda key, body, content_type: uploaded.update({"key": key, "body": body, "type": content_type}))
+    monkeypatch.setenv("S3_BUCKET", "private-bucket")
+    monkeypatch.setattr(main, "create_asset", lambda asset: asset)
+
+    with TestClient(main.app) as client:
+        response = client.post("/api/clips", json={
+            "source_asset_id": "source-1", "start_seconds": 10, "duration_seconds": 15,
+        })
+
+    assert response.status_code == 201
+    assert uploaded["body"] == b"rendered-mp4"
+    assert uploaded["type"] == "video/mp4"
+    assert response.json()["asset"]["metadata"]["source_asset_id"] == "source-1"
+    assert response.json()["clip"]["duration_seconds"] == 15
+
+
+def test_clip_endpoint_does_not_find_another_owners_source(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+
+    monkeypatch.setattr(main, "get_asset", lambda asset_id, owner_id: None)
+    with TestClient(main.app) as client:
+        response = client.post("/api/clips", json={
+            "source_asset_id": "not-owned", "start_seconds": 0, "duration_seconds": 10,
+        })
+    assert response.status_code == 404
+
+
+def test_clip_endpoint_rejects_non_video_source(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+
+    monkeypatch.setattr(main, "get_asset", lambda asset_id, owner_id: {
+        "id": asset_id, "asset_type": "image", "metadata": {},
+    })
+    with TestClient(main.app) as client:
+        response = client.post("/api/clips", json={
+            "source_asset_id": "image-1", "start_seconds": 0, "duration_seconds": 10,
+        })
+    assert response.status_code == 422
