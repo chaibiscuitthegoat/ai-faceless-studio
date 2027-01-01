@@ -7,6 +7,7 @@ def _asset(asset_id="asset-1", key="projects/project-1/videos/asset-1.mp4", **ov
         "asset_type": "video",
         "source_url": f"s3://private-bucket/{key}",
         "metadata": {"storage_key": key, "durable": True},
+        "project_id": "project-1",
     }
     value.update(overrides)
     return value
@@ -88,3 +89,64 @@ def test_audit_rejects_backslash_storage_keys_without_storage_calls():
     )
     assert report["findings"] == [{"asset_id": "asset-1", "issue": "invalid_storage_key"}]
     assert calls == []
+
+
+def test_audit_accepts_private_rendered_video():
+    key = "projects/project-1/renders/render-1.mp4"
+    report = audit_private_assets(
+        [_asset(
+            asset_id="render-1",
+            key=key,
+            project_id="project-1",
+            provider="auto-studio-render",
+        )],
+        "private-bucket",
+        lambda checked_key: checked_key == key,
+    )
+    assert report["findings"] == []
+    assert report["private_objects_checked"] == 1
+
+
+def test_audit_accepts_private_rendered_document():
+    key = "projects/project-1/renders/subtitles-1.srt"
+    report = audit_private_assets(
+        [_asset(
+            asset_id="subtitles-1",
+            key=key,
+            asset_type="document",
+            project_id="project-1",
+        )],
+        "private-bucket",
+        lambda checked_key: checked_key == key,
+    )
+    assert report["findings"] == []
+    assert report["private_objects_checked"] == 1
+
+
+def test_audit_rejects_project_path_mismatch_without_storage_call():
+    calls = []
+    report = audit_private_assets(
+        [_asset(project_id="different-project")],
+        "private-bucket",
+        lambda key: calls.append(key) or True,
+    )
+    assert report["findings"] == [
+        {"asset_id": "asset-1", "issue": "invalid_storage_key"}
+    ]
+    assert calls == []
+
+
+def test_audit_accepts_unassigned_audio():
+    key = "projects/unassigned/audio/audio-1.mp3"
+    report = audit_private_assets(
+        [_asset(
+            asset_id="audio-1",
+            key=key,
+            asset_type="audio",
+            project_id=None,
+        )],
+        "private-bucket",
+        lambda checked_key: checked_key == key,
+    )
+    assert report["findings"] == []
+    assert report["private_objects_checked"] == 1

@@ -13,7 +13,7 @@ def iter_asset_batches(batch_size: int = 250) -> Iterator[list[dict[str, Any]]]:
     while True:
         with connect() as db:
             rows = db.execute(
-                "SELECT id, asset_type, source_url, metadata FROM assets WHERE id > ? ORDER BY id LIMIT ?",
+                "SELECT id, asset_type, source_url, metadata, project_id FROM assets WHERE id > ? ORDER BY id LIMIT ?",
                 (last_id, batch_size),
             ).fetchall()
         if not rows:
