@@ -67,7 +67,7 @@ def connect():
         return PostgresConnection(psycopg.connect(
             host=database_host, port=port, **required, row_factory=dict_row
         ))
-    connection = sqlite3.connect(Path(os.getenv('DATABASE_PATH', str(DB_PATH))))
+    connection = sqlite3.connect(DB_PATH)
     connection.row_factory = sqlite3.Row
     return connection
 

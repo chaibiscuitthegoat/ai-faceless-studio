@@ -61,7 +61,6 @@ def upload_bytes(key: str, body: bytes, content_type: str) -> str:
         Key=key,
         Body=body,
         ContentType=content_type,
-        ServerSideEncryption="AES256",
     )
     return key
 

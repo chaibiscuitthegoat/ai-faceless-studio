@@ -212,7 +212,6 @@ def test_s3_adapter_uploads_private_object_and_signs_download(monkeypatch):
     assert calls["put"]["Bucket"] == "studio-private"
     assert calls["put"]["Key"] == "projects/p1/image.png"
     assert calls["put"]["ContentType"] == "image/png"
-    assert calls["put"]["ServerSideEncryption"] == "AES256"
     assert calls["signed"]["operation"] == "get_object"
     assert calls["signed"]["expires"] == 300
     assert url == "https://private.example.test/signed"

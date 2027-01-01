@@ -3,6 +3,14 @@ from datetime import datetime, timezone
 from app import storage
 
 
+def _use_test_database(tmp_path, monkeypatch, filename: str):
+    database_path = tmp_path / filename
+    monkeypatch.setenv("DATABASE_PATH", str(database_path))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_HOST", raising=False)
+    monkeypatch.setattr(storage, "DB_PATH", database_path)
+
+
 def _job(job_id: str, owner_id: str, status: str):
     now = datetime.now(timezone.utc).isoformat()
     return {
@@ -14,8 +22,7 @@ def _job(job_id: str, owner_id: str, status: str):
 
 
 def test_operations_summary_is_owner_scoped_and_counts_queue_states(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "operations.db"))
-    monkeypatch.delenv("DATABASE_URL", raising=False)
+    _use_test_database(tmp_path, monkeypatch, "operations.db")
     storage.initialize()
     storage.create_auto_job(_job("queued-a", "owner-a", "queued"))
     storage.create_auto_job(_job("running-a", "owner-a", "running"))
@@ -34,8 +41,7 @@ def test_operations_summary_is_owner_scoped_and_counts_queue_states(tmp_path, mo
 
 
 def test_stale_worker_heartbeat_is_not_counted_as_active(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "stale.db"))
-    monkeypatch.delenv("DATABASE_URL", raising=False)
+    _use_test_database(tmp_path, monkeypatch, "stale.db")
     storage.initialize()
     storage.record_worker_heartbeat("worker-old", "idle")
     with storage.connect() as db:
@@ -51,8 +57,7 @@ def test_stale_worker_heartbeat_is_not_counted_as_active(tmp_path, monkeypatch):
 
 
 def test_operations_summary_reports_queue_and_worker_health(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "health.db"))
-    monkeypatch.delenv("DATABASE_URL", raising=False)
+    _use_test_database(tmp_path, monkeypatch, "health.db")
     storage.initialize()
     storage.create_auto_job(_job("queued-health", "owner-a", "queued"))
 
@@ -69,8 +74,7 @@ def test_operations_summary_reports_queue_and_worker_health(tmp_path, monkeypatc
 
 
 def test_operations_summary_emits_worker_backlog_and_expired_lease_alerts(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "alerts.db"))
-    monkeypatch.delenv("DATABASE_URL", raising=False)
+    _use_test_database(tmp_path, monkeypatch, "alerts.db")
     storage.initialize()
     storage.create_auto_job(_job("queued-alert", "owner-a", "queued"))
     storage.create_auto_job(_job("running-alert", "owner-a", "running"))
@@ -93,8 +97,7 @@ def test_operations_summary_emits_worker_backlog_and_expired_lease_alerts(tmp_pa
 
 
 def test_stale_job_recovery_creates_owner_scoped_incident_and_review_is_idempotent(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "incidents.db"))
-    monkeypatch.delenv("DATABASE_URL", raising=False)
+    _use_test_database(tmp_path, monkeypatch, "incidents.db")
     storage.initialize()
     storage.create_auto_job(_job("safe-job", "owner-a", "running"))
     storage.create_auto_job(_job("paid-job", "owner-a", "running"))
@@ -118,8 +121,7 @@ def test_stale_job_recovery_creates_owner_scoped_incident_and_review_is_idempote
 
 
 def test_stale_recovery_incident_creation_is_idempotent(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "incident-idempotent.db"))
-    monkeypatch.delenv("DATABASE_URL", raising=False)
+    _use_test_database(tmp_path, monkeypatch, "incident-idempotent.db")
     storage.initialize()
     storage.create_auto_job(_job("once-job", "owner-a", "running"))
     with storage.connect() as db:
@@ -130,8 +132,7 @@ def test_stale_recovery_incident_creation_is_idempotent(tmp_path, monkeypatch):
 
 
 def test_auto_analytics_are_owner_scoped_and_summarize_terminal_jobs(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "analytics.db"))
-    monkeypatch.delenv("DATABASE_URL", raising=False)
+    _use_test_database(tmp_path, monkeypatch, "analytics.db")
     storage.initialize()
     storage.create_auto_job(_job("done-a", "owner-a", "completed") | {"style": "cinematic", "output_format": "youtube-short"})
     storage.create_auto_job(_job("failed-a", "owner-a", "failed") | {"style": "cinematic", "output_format": "youtube-short"})
@@ -156,8 +157,7 @@ def test_auto_analytics_are_owner_scoped_and_summarize_terminal_jobs(tmp_path, m
 
 
 def test_auto_analytics_handles_empty_history(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "analytics-empty.db"))
-    monkeypatch.delenv("DATABASE_URL", raising=False)
+    _use_test_database(tmp_path, monkeypatch, "analytics-empty.db")
     storage.initialize()
     analytics = storage.get_owner_auto_analytics("owner-empty")
     assert analytics["sample_size"] == 0
@@ -169,8 +169,7 @@ def test_admin_operations_health_requires_admin_secret_and_exposes_no_credential
     from fastapi.testclient import TestClient
     from app.main import app
 
-    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "admin-health.db"))
-    monkeypatch.delenv("DATABASE_URL", raising=False)
+    _use_test_database(tmp_path, monkeypatch, "admin-health.db")
     monkeypatch.setenv("STUDIO_ADMIN_SECRET", "test-admin-secret")
     monkeypatch.setenv("SUPABASE_URL", "https://auth.example.test")
     monkeypatch.setenv("STUDIO_PAYMENTS_ENABLED", "false")
@@ -205,8 +204,7 @@ def test_admin_operations_health_reports_database_failure_without_secrets(tmp_pa
     import app.main as main_module
     from app.main import app
 
-    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "admin-health-failure.db"))
-    monkeypatch.delenv("DATABASE_URL", raising=False)
+    _use_test_database(tmp_path, monkeypatch, "admin-health-failure.db")
     monkeypatch.setenv("STUDIO_ADMIN_SECRET", "health-secret")
     monkeypatch.setattr(
         main_module,
