@@ -37,7 +37,8 @@ docker compose exec -T db pg_restore --list < "$temporary_file" >/dev/null
 
 (
   cd "$backup_dir"
-  sha256sum "$(basename "$temporary_file")" > "$(basename "$temporary_checksum")"
+  checksum="$(sha256sum < "$(basename "$temporary_file")")"
+  printf '%s  %s\n' "${checksum%% *}" "$(basename "$backup_file")" > "$(basename "$temporary_checksum")"
   mv "$(basename "$temporary_file")" "$(basename "$backup_file")"
   mv "$(basename "$temporary_checksum")" "$(basename "$checksum_file")"
 )
